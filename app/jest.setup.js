@@ -37,6 +37,27 @@ jest.mock('expo-auth-session', () => {
   };
 });
 
+// react-native's Switch renders a platform-specific codegen native
+// component (SwitchNativeComponent/AndroidSwitchNativeComponent) that
+// has no host view manager registered under Jest, unlike View/Text/
+// ScrollView which @react-native/jest-preset mocks generically -
+// crashes with "Element type is invalid" on render otherwise. Stood
+// in with a Pressable-based equivalent that honors the same
+// value/onValueChange contract, since nothing else about Switch needs
+// exercising in tests.
+jest.mock('react-native/Libraries/Components/Switch/Switch', () => {
+  const React = require('react');
+  const { Pressable, Text } = require('react-native');
+  function MockSwitch({ value, onValueChange, ...props }) {
+    return React.createElement(
+      Pressable,
+      { onPress: () => onValueChange && onValueChange(!value), ...props },
+      React.createElement(Text, null, value ? 'On' : 'Off'),
+    );
+  }
+  return { __esModule: true, default: MockSwitch };
+});
+
 // TanStack Query batches subscriber notifications through a setTimeout
 // by default, which can fire after a test's synchronous body has
 // already returned control past RNTL's act() wrapper - not a bug in

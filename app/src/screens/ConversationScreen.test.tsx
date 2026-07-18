@@ -1,5 +1,5 @@
 import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
@@ -28,6 +28,14 @@ const NO_FLOW_PROGRESS: ConversationDetail['flow_progress'] = { current_step: nu
 
 let activeQueryClient: QueryClient | undefined;
 
+function CustomerSheetRouteProbe({ route }: NativeStackScreenProps<InboxStackParamList, 'CustomerSheet'>) {
+  return (
+    <Text>
+      customer-sheet:{route.params.customerId}/{route.params.customerName}
+    </Text>
+  );
+}
+
 beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
@@ -46,6 +54,7 @@ function renderConversation(conversationId = 'c1', customerName = 'Jamal') {
       <NavigationContainer>
         <Stack.Navigator initialRouteName="Conversation">
           <Stack.Screen name="Conversation" component={ConversationScreen} initialParams={{ conversationId, customerName }} />
+          <Stack.Screen name="CustomerSheet" component={CustomerSheetRouteProbe} />
         </Stack.Navigator>
       </NavigationContainer>
     </QueryClientProvider>,
@@ -238,5 +247,26 @@ describe('ConversationScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('Could not send this message. Try again.')).toBeTruthy());
+  });
+
+  it('shows a Customer header button once loaded, and navigates to the customer sheet on tap', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Customer')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Customer'));
+    });
+
+    await waitFor(() => expect(screen.getByText('customer-sheet:cust1/Jamal')).toBeTruthy());
   });
 });
