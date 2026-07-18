@@ -43,6 +43,15 @@ def _seed_conversation(conn, tenant_id, conversation_id, customer_name, unread_c
     return customer_id
 
 
+def _seed_flow_step(conn, tenant_id, order, key, required=True, enabled=True):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            'INSERT INTO flow_steps (id, tenant_id, "order", key, required, enabled) '
+            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s)",
+            (tenant_id, order, key, required, enabled),
+        )
+
+
 def _insert_message(conn, tenant_id, conversation_id, content, sent_at, author="customer"):
     with tenant_scope(conn, tenant_id):
         conn.execute(
@@ -202,6 +211,31 @@ def test_fetch_conversation_detail_returns_none_for_another_tenant_conversation(
         detail = fetch_conversation_detail(db_conn, str(tenant_id), str(other_conversation_id))
 
     assert detail is None
+
+
+def test_fetch_conversation_detail_includes_flow_progress(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _seed_flow_step(db_conn, tenant_id, 1, "greeting")
+    _seed_flow_step(db_conn, tenant_id, 2, "propose_services")
+    _seed_flow_step(db_conn, tenant_id, 3, "schedule", enabled=False)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE conversations SET current_step = 'propose_services', completed_steps = %s WHERE id = %s",
+            (Jsonb(["greeting"]), conversation_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert detail["flow_progress"]["current_step"] == "propose_services"
+    assert detail["flow_progress"]["completed_steps"] == ["greeting"]
+    assert detail["flow_progress"]["steps"] == [
+        {"key": "greeting", "required": True},
+        {"key": "propose_services", "required": True},
+    ]
 
 
 def test_handle_get_conversation_request_happy_path(db_conn):

@@ -57,14 +57,20 @@ def handle_list_conversations_request(conn: psycopg.Connection, event: dict[str,
 
 def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> dict[str, Any] | None:
     conv_row = conn.execute(
-        "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status "
+        "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status, "
+        "conv.current_step, conv.completed_steps "
         "FROM conversations conv JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "WHERE conv.tenant_id = %s AND conv.id = %s",
         (tenant_id, conversation_id),
     ).fetchone()
     if conv_row is None:
         return None
-    row_id, customer_name, ai_status = conv_row
+    row_id, customer_name, ai_status, current_step, completed_steps = conv_row
+
+    flow_step_rows = conn.execute(
+        'SELECT key, required FROM flow_steps WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
+        (tenant_id,),
+    ).fetchall()
 
     message_rows = conn.execute(
         "SELECT id, author, kind, content, sent_at FROM messages "
@@ -99,6 +105,11 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
         "ai_status": ai_status,
         "messages": messages,
         "pending_draft": pending_draft,
+        "flow_progress": {
+            "current_step": current_step,
+            "completed_steps": list(completed_steps or []),
+            "steps": [{"key": key, "required": required} for key, required in flow_step_rows],
+        },
     }
 
 
