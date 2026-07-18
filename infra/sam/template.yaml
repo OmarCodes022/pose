@@ -168,6 +168,9 @@ Resources:
       FunctionName: !Sub rdv-agent-runner-${Env}
       CodeUri: ../../services/agent_runner
       Handler: agent_runner.handler.handler
+      Environment:
+        Variables:
+          OUTBOUND_QUEUE_URL: !Ref OutboundQueue
       Events:
         InboundMessages:
           Type: SQS
