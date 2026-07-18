@@ -1,14 +1,122 @@
 /**
- * Baileys worker entrypoint. Real session linking, SQS wiring
- * (inbound-queue producer, outbound-queue consumer), typing/delay
- * dispatch (§9.3), and ban detection (§9.4) are Phase 1 per the
- * roadmap (§15) - this stub only exists so the service has a runnable
- * entrypoint once that work lands.
+ * Baileys worker entrypoint (SPEC.md section 9, section 11.1). The
+ * composition root: wires session persistence, the real transport,
+ * human-like dispatch, and SQS into one running worker for a tenant's
+ * WhatsApp session. main() itself is not started automatically on
+ * import (see the RUN_BAILEYS_WORKER guard at the bottom) and is not
+ * unit tested - it only constructs real clients and an infinite
+ * consume loop. The three make*Handler functions it wires together
+ * are the testable core, exercised with fakes in index.test.ts.
  */
-export type { Transport, OutboundMessage, InboundMessage, ConnectionEvent, ConnectionState } from './transport.js';
+import { KMSClient } from '@aws-sdk/client-kms';
+import { SQSClient } from '@aws-sdk/client-sqs';
+import { initAuthCreds } from '@whiskeysockets/baileys';
+import { Pool } from 'pg';
 
-function main(): void {
-  console.log('baileys-worker: not implemented yet (Phase 1)');
+import { BaileysTransport, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
+import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
+import { PgConversationDirectory } from './directory.js';
+import { SqsQueueClient, type InboundEnvelope, type OutboundEnvelope } from './queue.js';
+import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
+import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage } from './transport.js';
+
+export function makeInboundForwarder(
+  publishInbound: (message: InboundEnvelope) => Promise<void>,
+): (message: InboundMessage) => Promise<void> {
+  return async (message) => {
+    await publishInbound({
+      tenantId: message.tenantId,
+      fromPhoneNumber: message.fromPhoneNumber,
+      waMessageId: message.waMessageId,
+      content: message.text ?? '',
+      sentAt: message.sentAt,
+    });
+  };
 }
 
-main();
+export function makeConnectionStatusHandler(
+  updateStatus: (tenantId: string, status: SessionStatus) => Promise<void>,
+  tenantId: string,
+): (event: ConnectionEvent) => Promise<void> {
+  return async (event) => {
+    await updateStatus(tenantId, toSessionStatus(event.state));
+  };
+}
+
+export function makeOutboundDispatchHandler(
+  sendTyping: (tenantId: string, conversationId: string) => Promise<void>,
+  sendMessage: (message: OutboundMessage) => Promise<{ waMessageId: string }>,
+  dispatchOptions: DispatchOptions = {},
+): (envelope: OutboundEnvelope) => Promise<void> {
+  return (envelope) =>
+    dispatchWithPacing(
+      envelope.text,
+      {
+        sendTyping: () => sendTyping(envelope.tenantId, envelope.conversationId),
+        send: async () => {
+          await sendMessage({
+            tenantId: envelope.tenantId,
+            conversationId: envelope.conversationId,
+            kind: 'text',
+            text: envelope.text,
+          });
+        },
+      },
+      dispatchOptions,
+    );
+}
+
+function toSessionStatus(state: ConnectionState): SessionStatus {
+  return state; // ConnectionState and SessionStatus share the same values by design
+}
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`missing required env var: ${name}`);
+  return value;
+}
+
+async function main(): Promise<void> {
+  const tenantId = requireEnv('TENANT_ID');
+  const databaseUrl = requireEnv('DATABASE_URL');
+  const kmsKeyId = requireEnv('KMS_KEY_ID');
+  const inboundQueueUrl = requireEnv('INBOUND_QUEUE_URL');
+  const outboundQueueUrl = requireEnv('OUTBOUND_QUEUE_URL');
+
+  const pool = new Pool({ connectionString: databaseUrl });
+  // Session rows are the one table this worker touches directly (RLS,
+  // SPEC.md section 8.2); every other tenant-scoped table it reaches
+  // through goes via agent-runner on the other side of the queues.
+  await pool.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
+
+  const kms = new AwsKmsClient(new KMSClient({}), kmsKeyId);
+  const sessions = new EncryptedPgSessionRepository(pool, kms);
+  const directory = new PgConversationDirectory(pool);
+  const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl);
+
+  const existingAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null;
+  const authState: BaileysAuthState = existingAuthState ?? { creds: initAuthCreds(), keys: {} };
+
+  const transport = new BaileysTransport(tenantId, authState, createBaileysSocketFactory(), directory, async (state) => {
+    await sessions.save(tenantId, state, 'linked');
+  });
+
+  transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
+  transport.onConnectionEvent(makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), tenantId));
+
+  const handleOutbound = makeOutboundDispatchHandler(
+    (t, c) => transport.sendTyping(t, c),
+    (message) => transport.sendMessage(message),
+  );
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    await queue.consumeOutbound(handleOutbound);
+  }
+}
+
+if (process.env.RUN_BAILEYS_WORKER === 'true') {
+  main().catch((error: unknown) => {
+    console.error('baileys-worker fatal error', error);
+    process.exitCode = 1;
+  });
+}
