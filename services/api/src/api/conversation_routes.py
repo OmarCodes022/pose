@@ -57,7 +57,7 @@ def handle_list_conversations_request(conn: psycopg.Connection, event: dict[str,
 
 def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> dict[str, Any] | None:
     conv_row = conn.execute(
-        "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status, "
+        "SELECT conv.id, conv.customer_id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status, "
         "conv.current_step, conv.completed_steps "
         "FROM conversations conv JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "WHERE conv.tenant_id = %s AND conv.id = %s",
@@ -65,7 +65,7 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
     ).fetchone()
     if conv_row is None:
         return None
-    row_id, customer_name, ai_status, current_step, completed_steps = conv_row
+    row_id, customer_id, customer_name, ai_status, current_step, completed_steps = conv_row
 
     flow_step_rows = conn.execute(
         'SELECT key, required FROM flow_steps WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
@@ -101,6 +101,7 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
 
     return {
         "conversation_id": str(row_id),
+        "customer_id": str(customer_id),
         "customer_name": customer_name,
         "ai_status": ai_status,
         "messages": messages,
