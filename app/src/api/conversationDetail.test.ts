@@ -1,0 +1,50 @@
+import { fetchConversationDetail, type ConversationDetail } from './conversationDetail';
+import type { ApiClient } from './client';
+
+describe('fetchConversationDetail', () => {
+  it('fetches a conversation with messages and a pending draft', async () => {
+    const detail: ConversationDetail = {
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        {
+          message_id: 'm1',
+          author: 'customer',
+          kind: 'text',
+          content: 'salut',
+          sent_at: '2026-01-01T10:00:00+00:00',
+        },
+      ],
+      pending_draft: {
+        draft_id: 'd1',
+        purpose: 'confirm_approve',
+        path_chosen: null,
+        booking_id: null,
+        text: 'Parfait, merci de votre confirmation !',
+      },
+    };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
+
+    const result = await fetchConversationDetail(client, 'c1');
+
+    expect(result).toEqual(detail);
+    expect(client.get).toHaveBeenCalledWith('/conversations/c1');
+  });
+
+  it('fetches a conversation with no pending draft', async () => {
+    const detail: ConversationDetail = {
+      conversation_id: 'c2',
+      customer_name: null,
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+    };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
+
+    const result = await fetchConversationDetail(client, 'c2');
+
+    expect(result).toEqual(detail);
+    expect(client.get).toHaveBeenCalledWith('/conversations/c2');
+  });
+});
