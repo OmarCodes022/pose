@@ -1,15 +1,18 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
+import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { resumeConversation, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
 import { ConversationScreen } from './ConversationScreen';
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
+jest.mock('../api/takeover');
 
 // Jest hoists jest.mock() above imports, but allows referencing
 // identifiers prefixed with "mock" across that boundary - avoids the
@@ -21,7 +24,14 @@ jest.mock('../components/ApprovalCard', () => ({ ApprovalCard: mockApprovalCard 
 
 const Stack = createNativeStackNavigator<InboxStackParamList>();
 
+const NO_FLOW_PROGRESS: ConversationDetail['flow_progress'] = { current_step: null, completed_steps: [], steps: [] };
+
 let activeQueryClient: QueryClient | undefined;
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
+});
 
 afterEach(() => {
   activeQueryClient?.clear();
@@ -29,7 +39,6 @@ afterEach(() => {
 });
 
 function renderConversation(conversationId = 'c1', customerName = 'Jamal') {
-  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   activeQueryClient = queryClient;
   return render(
@@ -54,6 +63,7 @@ describe('ConversationScreen', () => {
         { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z' },
       ],
       pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
     });
 
     await renderConversation();
@@ -70,6 +80,7 @@ describe('ConversationScreen', () => {
       ai_status: 'paused',
       messages: [],
       pending_draft: { draft_id: 'd1', purpose: 'confirm_approve', path_chosen: null, booking_id: 'b1', text: 'Parfait !' },
+      flow_progress: NO_FLOW_PROGRESS,
     });
 
     await renderConversation();
@@ -85,6 +96,7 @@ describe('ConversationScreen', () => {
       ai_status: 'auto',
       messages: [{ message_id: 'm1', author: 'customer', kind: 'image', content: null, sent_at: '2026-01-01T10:00:00Z' }],
       pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
     });
 
     await renderConversation();
@@ -98,5 +110,125 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('Could not load this conversation.')).toBeTruthy());
+  });
+
+  it('renders the flow progress steps when the conversation has a configured flow', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: {
+        current_step: 'schedule',
+        completed_steps: ['greeting'],
+        steps: [
+          { key: 'greeting', required: true },
+          { key: 'schedule', required: true },
+        ],
+      },
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('✓ Accueil')).toBeTruthy());
+    expect(screen.getByText('⏳ Créneau')).toBeTruthy();
+  });
+
+  it('shows a Take over button when ai_status is auto, and calls takeoverConversation on tap', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (takeoverConversation as jest.Mock).mockResolvedValue({ ai_status: 'manual' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Take over')).toBeTruthy());
+    expect(screen.queryByText('Resume AI')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Take over'));
+    });
+
+    await waitFor(() => expect(takeoverConversation).toHaveBeenCalledWith(expect.anything(), 'c1'));
+  });
+
+  it('shows a Resume AI button when ai_status is manual, and calls resumeConversation on tap', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (resumeConversation as jest.Mock).mockResolvedValue({ ai_status: 'auto' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Resume AI')).toBeTruthy());
+    expect(screen.queryByText('Take over')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Resume AI'));
+    });
+
+    await waitFor(() => expect(resumeConversation).toHaveBeenCalledWith(expect.anything(), 'c1'));
+  });
+
+  it('typing a message and tapping Send calls sendManualMessage and clears the input', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (sendManualMessage as jest.Mock).mockResolvedValue({ message_id: 'm1' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByPlaceholderText('Type a message...')).toBeTruthy());
+    const input = screen.getByPlaceholderText('Type a message...');
+
+    await act(async () => {
+      fireEvent.changeText(input, 'On my way');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Send'));
+    });
+
+    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way'));
+    expect(input.props.value).toBe('');
+  });
+
+  it('shows an error message when sending a manual message fails', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (sendManualMessage as jest.Mock).mockRejectedValue(new Error('network error'));
+
+    await renderConversation();
+
+    const input = await screen.findByPlaceholderText('Type a message...');
+    await act(async () => {
+      fireEvent.changeText(input, 'On my way');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Send'));
+    });
+
+    await waitFor(() => expect(screen.getByText('Could not send this message. Try again.')).toBeTruthy());
   });
 });
