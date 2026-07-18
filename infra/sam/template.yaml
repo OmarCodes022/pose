@@ -336,6 +336,7 @@ Resources:
       Environment:
         Variables:
           DRAFT_ACTIONS_QUEUE_URL: !Ref DraftActionsQueue
+          OUTBOUND_QUEUE_URL: !Ref OutboundQueue
       Events:
         Proxy:
           Type: Api
@@ -355,6 +356,13 @@ Resources:
               Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt DraftActionsQueue.Arn
+            # Manual provider messages (§10.2 takeover) need no LLM work,
+            # so api sends straight to outbound rather than routing
+            # through agent-runner.
+            - Sid: SendOutboundFromApi
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt OutboundQueue.Arn
         - VPCAccessPolicy: {}
 
   WebSocketApi:
