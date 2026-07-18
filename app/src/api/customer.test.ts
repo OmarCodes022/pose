@@ -1,4 +1,4 @@
-import { fetchCustomerDetail, updateCustomer, type CustomerDetail } from './customer';
+import { fetchCustomerDetail, searchCustomers, updateCustomer, type CustomerDetail, type CustomerSearchResult } from './customer';
 import type { ApiClient } from './client';
 
 describe('fetchCustomerDetail', () => {
@@ -98,5 +98,27 @@ describe('updateCustomer', () => {
 
     expect(client.patch).toHaveBeenCalledWith('/customers/cust3', { blocked: true });
     expect(result).toEqual(detail);
+  });
+});
+
+describe('searchCustomers', () => {
+  it('searches by query and unwraps the customers envelope', async () => {
+    const results: CustomerSearchResult[] = [
+      { customer_id: 'cust1', display_name: 'Jamal Benali', phone_number: '+15551234567' },
+    ];
+    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: results }), post: jest.fn(), patch: jest.fn() };
+
+    const result = await searchCustomers(client, 'jamal');
+
+    expect(client.get).toHaveBeenCalledWith('/customers?search=jamal');
+    expect(result).toEqual(results);
+  });
+
+  it('url-encodes the search query', async () => {
+    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: [] }), post: jest.fn(), patch: jest.fn() };
+
+    await searchCustomers(client, 'a b&c');
+
+    expect(client.get).toHaveBeenCalledWith('/customers?search=a%20b%26c');
   });
 });
