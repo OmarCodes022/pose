@@ -39,7 +39,11 @@ from .customer_routes import (
     handle_update_customer_request,
 )
 from .draft_routes import QueueSender, handle_draft_action_request
-from .service_routes import handle_list_services_request
+from .service_routes import (
+    handle_create_service_request,
+    handle_list_services_request,
+    handle_update_service_request,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -79,6 +83,10 @@ def route_request(
         return handle_update_customer_request(conn, event)
     if path == "/services" and method == "GET":
         return handle_list_services_request(conn, event)
+    if path == "/services" and method == "POST":
+        return handle_create_service_request(conn, event)
+    if method == "PATCH" and path.startswith("/services/"):
+        return handle_update_service_request(conn, event)
     if path == "/bookings" and method == "GET":
         return handle_list_bookings_request(conn, event)
     if path == "/bookings" and method == "POST":
