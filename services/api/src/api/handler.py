@@ -5,10 +5,11 @@ WebSocket for live inbox/thread updates, behind API Gateway.
 Real routing exists so far for the five draft-action endpoints
 (SPEC.md section 6), the conversations list (section 10.1 Inbox),
 conversation detail, takeover/resume/manual-message (section 10.2),
-and the customer sheet (section 10.3) - the rest of the CRUD surface
-is app-driven work, built alongside the screens that need it (section
-15 Phase 3). route_request() is the testable core; handler() only
-builds the real DB connection and SQS senders.
+the customer sheet (section 10.3), and bookings/calendar (section
+10.4) - the rest of the CRUD surface is app-driven work, built
+alongside the screens that need it (section 15 Phase 3).
+route_request() is the testable core; handler() only builds the real
+DB connection and SQS senders.
 """
 import json
 import logging
@@ -19,6 +20,12 @@ import boto3
 import psycopg
 from shared.db import get_connection
 
+from .booking_routes import (
+    handle_create_booking_request,
+    handle_get_booking_request,
+    handle_list_bookings_request,
+    handle_update_booking_request,
+)
 from .conversation_actions import (
     OutboundSender,
     handle_resume_request,
@@ -63,6 +70,14 @@ def route_request(
         return handle_get_customer_request(conn, event)
     if method == "PATCH" and path.startswith("/customers/"):
         return handle_update_customer_request(conn, event)
+    if path == "/bookings" and method == "GET":
+        return handle_list_bookings_request(conn, event)
+    if path == "/bookings" and method == "POST":
+        return handle_create_booking_request(conn, event)
+    if method == "GET" and path.startswith("/bookings/"):
+        return handle_get_booking_request(conn, event)
+    if method == "PATCH" and path.startswith("/bookings/"):
+        return handle_update_booking_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
