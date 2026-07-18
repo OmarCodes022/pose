@@ -1,0 +1,156 @@
+import json
+import uuid
+
+from psycopg.types.json import Jsonb
+from shared.db import tenant_scope
+
+from api.tenant_routes import fetch_tenant_settings, handle_get_tenant_request, handle_update_tenant_request
+
+
+def _seed_tenant(conn, tenant_id):
+    cognito_sub = f"sub-{uuid.uuid4()}"
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO tenants (id, business_name, languages, default_language, timezone, cognito_sub) "
+            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s)",
+            (tenant_id, Jsonb(["fr"]), cognito_sub),
+        )
+    return cognito_sub
+
+
+def _event(cognito_sub, path="/tenant", method="GET", body=None):
+    event = {"path": path, "httpMethod": method, "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}}
+    if body is not None:
+        event["body"] = body
+    return event
+
+
+def test_fetch_tenant_settings_returns_defaults(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        settings = fetch_tenant_settings(db_conn, str(tenant_id))
+
+    assert settings["business_name"] == "Chez Test"
+    assert settings["languages"] == ["fr"]
+    assert settings["confirmation_window_min"] == 45
+    assert settings["approval_timeout_behavior"] == "hold"
+    assert settings["overbook_ratio"] == 2
+
+
+def test_handle_get_tenant_request_happy_path(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_get_tenant_request(db_conn, _event(cognito_sub))
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["business_name"] == "Chez Test"
+
+
+def test_handle_get_tenant_request_rejects_unlinked_user(db_conn):
+    result = handle_get_tenant_request(db_conn, _event("no-such-sub"))
+
+    assert result["statusCode"] == 403
+
+
+def test_handle_update_tenant_request_updates_languages_and_default(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn,
+        _event(cognito_sub, method="PATCH", body=json.dumps({"languages": ["fr", "en", "es"], "default_language": "en"})),
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["languages"] == ["fr", "en", "es"]
+    assert body["default_language"] == "en"
+
+
+def test_handle_update_tenant_request_updates_quiet_hours_and_ai_personality(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn,
+        _event(
+            cognito_sub,
+            method="PATCH",
+            body=json.dumps(
+                {
+                    "quiet_hours": {"start": "22:00", "end": "08:00"},
+                    "ai_personality": {"tone": "friendly", "tutoiement": True, "length": "short", "emoji": True},
+                }
+            ),
+        ),
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["quiet_hours"] == {"start": "22:00", "end": "08:00"}
+    assert body["ai_personality"]["tone"] == "friendly"
+
+
+def test_handle_update_tenant_request_updates_scalar_settings(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn,
+        _event(
+            cognito_sub,
+            method="PATCH",
+            body=json.dumps(
+                {
+                    "confirmation_window_min": 60,
+                    "approval_timeout_min": 30,
+                    "approval_timeout_behavior": "auto_approve",
+                    "overbook_ratio": 3,
+                }
+            ),
+        ),
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["confirmation_window_min"] == 60
+    assert body["approval_timeout_min"] == 30
+    assert body["approval_timeout_behavior"] == "auto_approve"
+    assert body["overbook_ratio"] == 3
+
+
+def test_handle_update_tenant_request_rejects_invalid_approval_timeout_behavior(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"approval_timeout_behavior": "banana"}))
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_tenant_request_rejects_empty_body(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(db_conn, _event(cognito_sub, method="PATCH", body="{}"))
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_tenant_request_only_updates_its_own_tenant(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+
+    handle_update_tenant_request(db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"business_name": "Renamed"})))
+
+    with tenant_scope(db_conn, other_tenant_id):
+        other_settings = fetch_tenant_settings(db_conn, str(other_tenant_id))
+    assert other_settings["business_name"] == "Chez Test"

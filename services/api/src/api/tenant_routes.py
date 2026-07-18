@@ -1,0 +1,111 @@
+"""Tenant-level settings (SPEC.md section 10.5): languages whitelist +
+default, confirmation window, approval timeout + behavior, overbook
+ratio, quiet hours, and the guided AI personality fields. Always
+"my own tenant" - resolved from the authenticated Cognito user, never
+a path parameter, so there is nothing here for RLS/ownership checks
+to get wrong.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import psycopg
+from psycopg.types.json import Jsonb
+from shared.db import tenant_scope
+
+from .auth import RequestError, authenticated_tenant_id
+
+_PATCHABLE_FIELDS = {
+    "business_name",
+    "owner_name",
+    "app_locale",
+    "languages",
+    "default_language",
+    "timezone",
+    "confirmation_window_min",
+    "approval_timeout_min",
+    "approval_timeout_behavior",
+    "overbook_ratio",
+    "quiet_hours",
+    "ai_personality",
+}
+_JSONB_FIELDS = {"languages", "quiet_hours", "ai_personality"}
+_APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
+
+
+def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT business_name, owner_name, app_locale, languages, default_language, timezone, "
+        "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
+        "quiet_hours, ai_personality FROM tenants WHERE id = %s",
+        (tenant_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    (
+        business_name,
+        owner_name,
+        app_locale,
+        languages,
+        default_language,
+        timezone_name,
+        confirmation_window_min,
+        approval_timeout_min,
+        approval_timeout_behavior,
+        overbook_ratio,
+        quiet_hours,
+        ai_personality,
+    ) = row
+    return {
+        "business_name": business_name,
+        "owner_name": owner_name,
+        "app_locale": app_locale,
+        "languages": list(languages or []),
+        "default_language": default_language,
+        "timezone": timezone_name,
+        "confirmation_window_min": confirmation_window_min,
+        "approval_timeout_min": approval_timeout_min,
+        "approval_timeout_behavior": approval_timeout_behavior,
+        "overbook_ratio": overbook_ratio,
+        "quiet_hours": quiet_hours,
+        "ai_personality": ai_personality,
+    }
+
+
+def handle_get_tenant_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    with tenant_scope(conn, tenant_id):
+        settings = fetch_tenant_settings(conn, tenant_id)
+    return {"statusCode": 200, "body": json.dumps(settings)}
+
+
+def handle_update_tenant_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
+
+    updates = {field: body[field] for field in _PATCHABLE_FIELDS if field in body}
+    if not updates:
+        return {"statusCode": 400, "body": json.dumps({"error": "no updatable fields provided"})}
+    if "approval_timeout_behavior" in updates and updates["approval_timeout_behavior"] not in _APPROVAL_TIMEOUT_BEHAVIORS:
+        return {"statusCode": 400, "body": json.dumps({"error": "approval_timeout_behavior must be 'hold' or 'auto_approve'"})}
+
+    assignments = ", ".join(f"{field} = %s" for field in updates)
+    values = [Jsonb(value) if field in _JSONB_FIELDS else value for field, value in updates.items()]
+
+    with tenant_scope(conn, tenant_id):
+        conn.execute(f"UPDATE tenants SET {assignments} WHERE id = %s", (*values, tenant_id))
+        settings = fetch_tenant_settings(conn, tenant_id)
+
+    return {"statusCode": 200, "body": json.dumps(settings)}

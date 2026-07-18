@@ -53,6 +53,7 @@ from .service_routes import (
     handle_list_services_request,
     handle_update_service_request,
 )
+from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -118,6 +119,10 @@ def route_request(
         return handle_update_exception_request(conn, event)
     if method == "DELETE" and path.startswith("/availability/exceptions/"):
         return handle_delete_exception_request(conn, event)
+    if path == "/tenant" and method == "GET":
+        return handle_get_tenant_request(conn, event)
+    if path == "/tenant" and method == "PATCH":
+        return handle_update_tenant_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
