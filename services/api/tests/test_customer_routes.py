@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -7,7 +8,9 @@ from shared.db import tenant_scope
 from api.customer_routes import (
     fetch_customer_detail,
     handle_get_customer_request,
+    handle_search_customers_request,
     handle_update_customer_request,
+    search_customers,
 )
 
 
@@ -50,10 +53,12 @@ def _seed_booking(conn, tenant_id, customer_id, service_id, starts_at, state="co
         )
 
 
-def _event(cognito_sub, path, method="GET", body=None):
+def _event(cognito_sub, path, method="GET", body=None, query=None):
     event = {"path": path, "httpMethod": method, "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}}
     if body is not None:
         event["body"] = body
+    if query is not None:
+        event["queryStringParameters"] = query
     return event
 
 
@@ -180,3 +185,69 @@ def test_handle_update_customer_request_404_for_another_tenant_customer(db_conn)
     )
 
     assert result["statusCode"] == 404
+
+
+def test_search_customers_matches_display_name(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Jamal Benali")
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Aicha Idrissi")
+
+    with tenant_scope(db_conn, tenant_id):
+        results = search_customers(db_conn, str(tenant_id), "jamal")
+
+    assert [c["display_name"] for c in results] == ["Jamal Benali"]
+
+
+def test_search_customers_matches_phone_number(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO customers (id, tenant_id, phone_number, display_name) VALUES (%s, %s, %s, %s)",
+            (customer_id, tenant_id, "+33612345678", "No Name"),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        results = search_customers(db_conn, str(tenant_id), "612345")
+
+    assert [c["customer_id"] for c in results] == [str(customer_id)]
+
+
+def test_search_customers_only_returns_its_own_tenant(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Jamal Mine")
+    _seed_customer(db_conn, other_tenant_id, uuid.uuid4(), "Jamal Other")
+
+    with tenant_scope(db_conn, tenant_id):
+        results = search_customers(db_conn, str(tenant_id), "jamal")
+
+    assert [c["display_name"] for c in results] == ["Jamal Mine"]
+
+
+def test_handle_search_customers_request_happy_path(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Jamal Benali")
+
+    result = handle_search_customers_request(db_conn, _event(cognito_sub, "/customers", query={"search": "jamal"}))
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert len(body["customers"]) == 1
+
+
+def test_handle_search_customers_request_returns_empty_for_blank_query(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Jamal Benali")
+
+    result = handle_search_customers_request(db_conn, _event(cognito_sub, "/customers", query={"search": "  "}))
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["customers"] == []
