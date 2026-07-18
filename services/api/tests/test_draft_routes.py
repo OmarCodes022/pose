@@ -5,12 +5,11 @@ import pytest
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
+from api.auth import RequestError, resolve_tenant_id
 from api.draft_routes import (
-    RequestError,
     build_draft_action_message,
     handle_draft_action_request,
     parse_draft_action_request,
-    resolve_tenant_id,
 )
 
 
