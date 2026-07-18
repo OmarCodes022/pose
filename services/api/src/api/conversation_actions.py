@@ -1,0 +1,105 @@
+"""Conversation-scoped write actions (SPEC.md section 10.2 takeover):
+take over (AI auto-pauses the moment the provider sends a manual
+message, or the provider explicitly takes over), resume (one tap back
+to auto), and sending a manual message as the provider. Separate from
+conversation_routes.py, which is read-only.
+"""
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+import psycopg
+from shared.db import tenant_scope
+
+from .auth import RequestError, authenticated_tenant_id
+
+# tenant_id, conversation_id, text, message_id
+OutboundSender = Callable[[str, str, str, str], None]
+
+_TAKEOVER_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/takeover$")
+_RESUME_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/resume$")
+_SEND_MESSAGE_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/messages$")
+
+
+def _set_ai_status(conn: psycopg.Connection, tenant_id: str, conversation_id: str, new_status: str) -> bool:
+    row = conn.execute(
+        "UPDATE conversations SET ai_status = %s WHERE tenant_id = %s AND id = %s RETURNING id",
+        (new_status, tenant_id, conversation_id),
+    ).fetchone()
+    return row is not None
+
+
+def _handle_status_change(conn: psycopg.Connection, event: dict[str, Any], pattern: re.Pattern[str], new_status: str) -> dict[str, Any]:
+    path = event.get("path") or event.get("rawPath") or ""
+    match = pattern.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    with tenant_scope(conn, tenant_id):
+        updated = _set_ai_status(conn, tenant_id, match.group("conversation_id"), new_status)
+
+    if not updated:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+    return {"statusCode": 200, "body": json.dumps({"ai_status": new_status})}
+
+
+def handle_takeover_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    return _handle_status_change(conn, event, _TAKEOVER_PATTERN, "manual")
+
+
+def handle_resume_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    return _handle_status_change(conn, event, _RESUME_PATTERN, "auto")
+
+
+def handle_send_manual_message_request(conn: psycopg.Connection, sender: OutboundSender, event: dict[str, Any]) -> dict[str, Any]:
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _SEND_MESSAGE_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
+
+    text = (body.get("text") or "").strip()
+    if not text:
+        return {"statusCode": 400, "body": json.dumps({"error": "text is required"})}
+
+    conversation_id = match.group("conversation_id")
+    message_id = str(uuid.uuid4())
+
+    with tenant_scope(conn, tenant_id):
+        conv_row = conn.execute(
+            "SELECT id FROM conversations WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        ).fetchone()
+        if conv_row is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+        conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (%s, %s, %s, 'provider', 'text', %s, now())",
+            (message_id, tenant_id, conversation_id, text),
+        )
+        conn.execute(
+            "UPDATE conversations SET ai_status = 'manual', last_message_at = now() WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        )
+
+    sender(tenant_id, conversation_id, text, message_id)
+    return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

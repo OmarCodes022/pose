@@ -1,0 +1,152 @@
+import uuid
+
+from psycopg.types.json import Jsonb
+from shared.db import tenant_scope
+
+from api.conversation_actions import (
+    handle_resume_request,
+    handle_send_manual_message_request,
+    handle_takeover_request,
+)
+
+
+def _seed_tenant(conn, tenant_id):
+    cognito_sub = f"sub-{uuid.uuid4()}"
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO tenants (id, business_name, languages, default_language, timezone, cognito_sub) "
+            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s)",
+            (tenant_id, Jsonb(["fr"]), cognito_sub),
+        )
+    return cognito_sub
+
+
+def _seed_conversation(conn, tenant_id, conversation_id, customer_name, ai_status="auto"):
+    customer_id = uuid.uuid4()
+    phone_number = f"+336{str(uuid.uuid4().int)[:8]}"
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO customers (id, tenant_id, phone_number, display_name) VALUES (%s, %s, %s, %s)",
+            (customer_id, tenant_id, phone_number, customer_name),
+        )
+        conn.execute(
+            "INSERT INTO conversations (id, tenant_id, customer_id, active_language, ai_status) "
+            "VALUES (%s, %s, %s, 'fr', %s)",
+            (conversation_id, tenant_id, customer_id, ai_status),
+        )
+
+
+def _event(cognito_sub, path, body=None):
+    event = {"path": path, "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}}
+    if body is not None:
+        event["body"] = body
+    return event
+
+
+def _ai_status(conn, tenant_id, conversation_id):
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute("SELECT ai_status FROM conversations WHERE id = %s", (conversation_id,)).fetchone()
+    return row[0]
+
+
+def test_takeover_sets_ai_status_manual(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{conversation_id}/takeover"))
+
+    assert result["statusCode"] == 200
+    assert _ai_status(db_conn, tenant_id, conversation_id) == "manual"
+
+
+def test_takeover_404_for_unknown_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{uuid.uuid4()}/takeover"))
+
+    assert result["statusCode"] == 404
+
+
+def test_takeover_404_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{other_conversation_id}/takeover"))
+
+    assert result["statusCode"] == 404
+
+
+def test_resume_sets_ai_status_auto(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal", ai_status="manual")
+
+    result = handle_resume_request(db_conn, _event(cognito_sub, f"/conversations/{conversation_id}/resume"))
+
+    assert result["statusCode"] == 200
+    assert _ai_status(db_conn, tenant_id, conversation_id) == "auto"
+
+
+def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    sent = []
+
+    def sender(sent_tenant_id, sent_conversation_id, text, message_id):
+        sent.append((sent_tenant_id, sent_conversation_id, text, message_id))
+
+    result = handle_send_manual_message_request(
+        db_conn, sender, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "a bientot"}')
+    )
+
+    assert result["statusCode"] == 202
+    assert _ai_status(db_conn, tenant_id, conversation_id) == "manual"
+    assert len(sent) == 1
+    assert sent[0][0] == str(tenant_id)
+    assert sent[0][1] == str(conversation_id)
+    assert sent[0][2] == "a bientot"
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT author, kind, content FROM messages WHERE conversation_id = %s", (conversation_id,)
+        ).fetchone()
+    assert row == ("provider", "text", "a bientot")
+
+
+def test_send_manual_message_rejects_blank_text(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_send_manual_message_request(
+        db_conn, lambda *a: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "   "}')
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_send_manual_message_404_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    result = handle_send_manual_message_request(
+        db_conn, lambda *a: None, _event(cognito_sub, f"/conversations/{other_conversation_id}/messages", body='{"text": "hi"}')
+    )
+
+    assert result["statusCode"] == 404
