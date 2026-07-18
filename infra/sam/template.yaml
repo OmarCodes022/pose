@@ -424,6 +424,16 @@ Resources:
           RequireNumbers: true
           RequireSymbols: true
 
+  # Hosted UI domain the app authenticates against (§10.5's WhatsApp
+  # link/re-link is a separate, in-app QR flow - this is provider login).
+  # Domain prefixes must be globally unique across all of AWS, hence the
+  # account id suffix rather than a plain rdv-providers-{env} literal.
+  ProviderUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub rdv-${Env}-${AWS::AccountId}
+      UserPoolId: !Ref ProviderUserPool
+
   ProviderUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -433,6 +443,14 @@ Resources:
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
+      AllowedOAuthFlows: [code]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - rdv://redirect
+      LogoutURLs:
+        - rdv://redirect
 
   # ---------------------------------------------------------------
   # Database (§11.2, §12) - defined as IaC, not deployed in Phase 0
@@ -527,6 +545,8 @@ Outputs:
     Value: !Ref ProviderUserPool
   UserPoolClientId:
     Value: !Ref ProviderUserPoolClient
+  UserPoolHostedUiDomain:
+    Value: !Sub https://${ProviderUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com
   InboundQueueUrl:
     Value: !Ref InboundQueue
   OutboundQueueUrl:
