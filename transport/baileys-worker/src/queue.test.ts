@@ -25,7 +25,7 @@ describe('SqsQueueClient.publishInbound', () => {
     const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url');
     await client.publishInbound({
       tenantId: 't1',
-      conversationId: 'c1',
+      fromPhoneNumber: '+33600000001',
       waMessageId: 'wa1',
       content: 'salut',
       sentAt: '2026-01-01T00:00:00Z',
@@ -37,7 +37,7 @@ describe('SqsQueueClient.publishInbound', () => {
     expect(command.input.QueueUrl).toBe('inbound-url');
     expect(JSON.parse(command.input.MessageBody as string)).toEqual({
       tenantId: 't1',
-      conversationId: 'c1',
+      fromPhoneNumber: '+33600000001',
       waMessageId: 'wa1',
       content: 'salut',
       sentAt: '2026-01-01T00:00:00Z',
