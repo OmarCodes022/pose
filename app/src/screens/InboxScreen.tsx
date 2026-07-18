@@ -1,7 +1,10 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { fetchConversations, type AiStatus, type ConversationSummary } from '../api/conversations';
 import { useApiClient } from '../api/useApiClient';
+import type { InboxStackParamList } from '../navigation/types';
 
 // SPEC.md section 10.1: all conversations, sorted by last activity,
 // unread badges, per-conversation AI status chip.
@@ -13,6 +16,7 @@ const AI_STATUS_ICON: Record<AiStatus, string> = {
 
 export function InboxScreen() {
   const client = useApiClient();
+  const navigation = useNavigation<NativeStackNavigationProp<InboxStackParamList, 'InboxList'>>();
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['conversations'],
     queryFn: () => fetchConversations(client),
@@ -44,14 +48,24 @@ export function InboxScreen() {
           <Text>No conversations yet.</Text>
         </View>
       }
-      renderItem={({ item }) => <ConversationRow item={item} />}
+      renderItem={({ item }) => (
+        <ConversationRow
+          item={item}
+          onPress={() =>
+            navigation.navigate('Conversation', {
+              conversationId: item.conversation_id,
+              customerName: item.customer_name ?? 'Unknown',
+            })
+          }
+        />
+      )}
     />
   );
 }
 
-function ConversationRow({ item }: { item: ConversationSummary }) {
+function ConversationRow({ item, onPress }: { item: ConversationSummary; onPress: () => void }) {
   return (
-    <View style={styles.row} testID={`conversation-${item.conversation_id}`}>
+    <Pressable onPress={onPress} testID={`conversation-${item.conversation_id}`} style={styles.row}>
       <Text style={styles.statusIcon}>{AI_STATUS_ICON[item.ai_status]}</Text>
       <View style={styles.rowContent}>
         <View style={styles.rowHeader}>
@@ -68,7 +82,7 @@ function ConversationRow({ item }: { item: ConversationSummary }) {
           </Text>
         )}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
