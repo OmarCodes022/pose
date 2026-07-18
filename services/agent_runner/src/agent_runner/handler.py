@@ -25,9 +25,9 @@ from shared.language import LanguageGate
 from .bedrock_client import AnthropicFallback, ConverseClient
 from .burst import collect_unprocessed_messages, is_latest_unprocessed_message, last_agent_reply_at
 from .confirmation import handle_confirmation_trigger
+from .context import load_conversation_context
 from .executor import TOOL_SPECS, Executor
 from .outbound_gate import validate_outbound, write_language_gate_draft
-from .prompt import CustomerSheet, FlowState, ProviderProfile, ServiceSummary, assemble_system_blocks
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -75,89 +75,20 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         if not is_latest_unprocessed_message(conn, tenant_id, conversation_id, sent_at):
             return {"status": "skipped_burst"}
 
-        conv_row = conn.execute(
-            "SELECT customer_id, active_language, ai_status, current_step, completed_steps, "
-            "captured_data, summary FROM conversations WHERE tenant_id = %s AND id = %s",
-            (tenant_id, conversation_id),
-        ).fetchone()
-        if conv_row is None:
-            return {"status": "unknown_conversation"}
-        (customer_id, active_language, ai_status, current_step, completed_steps, captured_data, summary) = conv_row
-
-        if ai_status != "auto":
-            return {"status": "skipped_not_auto"}
-
         since = last_agent_reply_at(conn, tenant_id, conversation_id)
         batch = collect_unprocessed_messages(conn, tenant_id, conversation_id, since)
         batch_text = "\n".join(m["content"] for m in batch if m["content"])
 
-        tenant_row = conn.execute(
-            "SELECT business_name, owner_name, ai_personality, languages, default_language "
-            "FROM tenants WHERE id = %s",
-            (tenant_id,),
-        ).fetchone()
-        (business_name, owner_name, ai_personality, languages, default_language) = tenant_row
+    ctx = load_conversation_context(conn, tenant_id, conversation_id, inbound_text=batch_text)
+    if ctx is None:
+        return {"status": "unknown_conversation"}
+    if ctx.ai_status != "auto":
+        return {"status": "skipped_not_auto"}
 
-        services_rows = conn.execute(
-            "SELECT labels, duration_min, price_min, price_max FROM services "
-            "WHERE tenant_id = %s AND active = true ORDER BY sort_order NULLS LAST",
-            (tenant_id,),
-        ).fetchall()
-        flow_rows = conn.execute(
-            'SELECT key, goal, required, data_captured FROM flow_steps '
-            'WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
-            (tenant_id,),
-        ).fetchall()
-        customer_row = conn.execute(
-            "SELECT display_name, first_name, notes, tags, no_show_count, visit_count, vip_note, blocked "
-            "FROM customers WHERE tenant_id = %s AND id = %s",
-            (tenant_id, customer_id),
-        ).fetchone()
-
-    gate = LanguageGate(whitelist=languages, default_language=default_language)
-    new_active_language = gate.next_active_language(active_language, batch_text)
-    if new_active_language != active_language:
-        with tenant_scope(conn, tenant_id):
-            conn.execute(
-                "UPDATE conversations SET active_language = %s WHERE tenant_id = %s AND id = %s",
-                (new_active_language, tenant_id, conversation_id),
-            )
-        active_language = new_active_language
-
-    provider = ProviderProfile(
-        business_name=business_name,
-        owner_name=owner_name,
-        tone_instructions=_render_personality(ai_personality),
-        languages=languages,
-        default_language=default_language,
-    )
-    services = ServiceSummary(
-        services_text=_render_services(services_rows, active_language),
-        horaires_text="see check_availability for live slots",
-    )
-    missing_required = [
-        key
-        for key, _goal, required, _data_captured in flow_rows
-        if required and key not in (completed_steps or []) and key != "confirmation_notice"
-    ]
-    flow = FlowState(
-        flow_definition_text=_render_flow_definition(flow_rows),
-        current_step=current_step,
-        captured_data=captured_data or {},
-        missing_required=missing_required,
-    )
-    (display_name, first_name, notes, tags, no_show_count, visit_count, vip_note, blocked) = customer_row
-    customer = CustomerSheet(
-        name=display_name or first_name,
-        notes=notes,
-        tags=tags or [],
-        booking_highlights=f"{visit_count} visites",
-        no_show_count=no_show_count,
-        vip_note=vip_note,
-        blocked=bool(blocked),
-    )
-
-    system_blocks = assemble_system_blocks(provider, services, flow, customer, active_language, summary)
+    customer_id = ctx.customer_id
+    active_language = ctx.active_language
+    system_blocks = ctx.system_blocks
+    gate = LanguageGate(whitelist=ctx.languages, default_language=ctx.default_language)
 
     with tenant_scope(conn, tenant_id):
         trigger_result = handle_confirmation_trigger(
@@ -244,23 +175,3 @@ def _sqs_notif_sender() -> NotifSender:
         )
 
     return send
-
-
-def _render_personality(ai_personality: dict[str, Any] | None) -> str | None:
-    if not ai_personality:
-        return None
-    return ", ".join(f"{key}: {value}" for key, value in ai_personality.items())
-
-
-def _render_services(rows: list[tuple[Any, ...]], active_language: str) -> str:
-    lines = []
-    for labels, duration_min, price_min, price_max in rows:
-        label = (labels or {}).get(active_language) or next(iter((labels or {}).values()), {})
-        price = f"{price_min}" if price_min == price_max else f"{price_min}-{price_max}"
-        lines.append(f"- {label.get('name')} ({duration_min}min, {price} EUR)")
-    return "\n".join(lines) or "no active services"
-
-
-def _render_flow_definition(rows: list[tuple[Any, ...]]) -> str:
-    lines = [f"- {key}: {goal or ''} (required={required})" for key, goal, required, _data in rows]
-    return "\n".join(lines) or "no flow defined"
