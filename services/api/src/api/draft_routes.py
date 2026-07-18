@@ -19,6 +19,8 @@ from typing import Any
 
 import psycopg
 
+from .auth import RequestError, authenticated_tenant_id
+
 QueueSender = Callable[[dict[str, Any]], None]
 
 _ROUTE_PATTERN = re.compile(
@@ -40,13 +42,6 @@ _REQUIRED_BODY_FIELDS = {
 }
 
 
-class RequestError(Exception):
-    def __init__(self, status_code: int, message: str) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.message = message
-
-
 @dataclass
 class AuthenticatedRequest:
     tenant_id: str
@@ -55,25 +50,13 @@ class AuthenticatedRequest:
     body: dict[str, Any]
 
 
-def resolve_tenant_id(conn: psycopg.Connection, cognito_sub: str) -> str | None:
-    row = conn.execute("SELECT id FROM tenants WHERE cognito_sub = %s", (cognito_sub,)).fetchone()
-    return str(row[0]) if row else None
-
-
 def parse_draft_action_request(conn: psycopg.Connection, event: dict[str, Any]) -> tuple[str, AuthenticatedRequest]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _ROUTE_PATTERN.match(path)
     if match is None:
         raise RequestError(404, f"no such route: {path}")
 
-    claims = event.get("requestContext", {}).get("authorizer", {}).get("claims", {})
-    cognito_sub = claims.get("sub")
-    if not cognito_sub:
-        raise RequestError(401, "missing authenticated user")
-
-    tenant_id = resolve_tenant_id(conn, cognito_sub)
-    if tenant_id is None:
-        raise RequestError(403, "authenticated user is not linked to a tenant")
+    tenant_id = authenticated_tenant_id(conn, event)
 
     try:
         body = json.loads(event.get("body") or "{}")
