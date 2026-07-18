@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { BaileysTransport, type BaileysAuthState, type BaileysSocketLike } from './baileys-transport.js';
+import type { ConversationDirectory } from './directory.js';
+import type { ConnectionEvent, InboundMessage } from './transport.js';
+
+class FakeBaileysSocket implements BaileysSocketLike {
+  sentMessages: { jid: string; content: { text: string } }[] = [];
+  presenceUpdates: { type: string; jid?: string }[] = [];
+  private handlers: Record<string, ((arg?: unknown) => void)[]> = {};
+
+  async sendMessage(jid: string, content: { text: string }) {
+    this.sentMessages.push({ jid, content });
+    return { key: { id: `wa-${this.sentMessages.length}` } };
+  }
+
+  async sendPresenceUpdate(type: 'composing' | 'paused', jid?: string) {
+    this.presenceUpdates.push({ type, jid });
+  }
+
+  ev = {
+    on: (event: string, handler: (arg?: unknown) => void) => {
+      (this.handlers[event] ??= []).push(handler);
+    },
+  } as BaileysSocketLike['ev'];
+
+  emit(event: string, arg?: unknown) {
+    for (const handler of this.handlers[event] ?? []) handler(arg);
+  }
+}
+
+class FakeDirectory implements ConversationDirectory {
+  constructor(private readonly phoneNumber: string) {}
+  async getCustomerPhoneNumber(): Promise<string> {
+    return this.phoneNumber;
+  }
+}
+
+function setup(phoneNumber = '+33600000001') {
+  const socket = new FakeBaileysSocket();
+  const directory = new FakeDirectory(phoneNumber);
+  const authUpdates: BaileysAuthState[] = [];
+  const authState = { creds: {}, keys: {} } as BaileysAuthState;
+  const transport = new BaileysTransport('tenant-1', authState, () => socket, directory, async (state) => {
+    authUpdates.push(state);
+  });
+  return { socket, directory, transport, authUpdates, authState };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('BaileysTransport.sendMessage', () => {
+  it('resolves the phone number into a jid and sends a text message', async () => {
+    const { socket, transport } = setup();
+    const result = await transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'text', text: 'salut' });
+    expect(socket.sentMessages).toEqual([{ jid: '33600000001@s.whatsapp.net', content: { text: 'salut' } }]);
+    expect(result.waMessageId).toBe('wa-1');
+  });
+
+  it('throws for a non-text message this pass', async () => {
+    const { transport } = setup();
+    await expect(transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'image' })).rejects.toThrow();
+  });
+});
+
+describe('BaileysTransport.sendTyping', () => {
+  it('sends a composing presence update to the resolved jid', async () => {
+    const { socket, transport } = setup();
+    await transport.sendTyping('tenant-1', 'c1');
+    expect(socket.presenceUpdates).toEqual([{ type: 'composing', jid: '33600000001@s.whatsapp.net' }]);
+  });
+});
+
+describe('BaileysTransport inbound messages', () => {
+  it('translates a text message and ignores our own echoed messages', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          message: { conversation: 'dispo demain?' },
+          messageTimestamp: 1700000000,
+        },
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa2', fromMe: true },
+          message: { conversation: 'echo of our own reply' },
+          messageTimestamp: 1700000001,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ fromPhoneNumber: '+33600000002', kind: 'text', text: 'dispo demain?' });
+  });
+
+  it('ignores messages with no recognizable content', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+    socket.emit('messages.upsert', {
+      messages: [{ key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false }, message: {} }],
+    });
+    await flushMicrotasks();
+    expect(received).toHaveLength(0);
+  });
+});
+
+describe('BaileysTransport connection events', () => {
+  const cases: [Record<string, unknown>, string][] = [
+    [{ connection: 'open' }, 'linked'],
+    [{ connection: 'connecting' }, 'connecting'],
+    [{ connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } }, 'banned'],
+    [{ connection: 'close', lastDisconnect: { error: { output: { statusCode: 500 } } } }, 'disconnected'],
+  ];
+
+  it.each(cases)('maps %o to %s', async (update, expected) => {
+    const { socket, transport } = setup();
+    const events: ConnectionEvent[] = [];
+    transport.onConnectionEvent(async (e) => {
+      events.push(e);
+    });
+    socket.emit('connection.update', update);
+    await flushMicrotasks();
+    expect(events[0]?.state).toBe(expected);
+  });
+});
+
+describe('BaileysTransport auth state updates', () => {
+  it('invokes onAuthStateUpdate when baileys reports creds.update', async () => {
+    const { socket, authUpdates, authState } = setup();
+    socket.emit('creds.update');
+    await flushMicrotasks();
+    expect(authUpdates).toEqual([authState]);
+  });
+});
+
+describe('BaileysTransport unimplemented operations', () => {
+  it('editMessage and deleteMessage reject this pass', async () => {
+    const { transport } = setup();
+    await expect(transport.editMessage('tenant-1', 'wa1', 'new text')).rejects.toThrow();
+    await expect(transport.deleteMessage('tenant-1', 'wa1')).rejects.toThrow();
+  });
+});
