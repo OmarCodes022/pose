@@ -148,13 +148,14 @@ def test_fetch_conversation_detail_returns_messages_in_order_and_no_pending_draf
     _seed_tenant(db_conn, tenant_id)
     conversation_id = uuid.uuid4()
     now = datetime.now(timezone.utc)
-    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    customer_id = _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
     _insert_message(db_conn, tenant_id, conversation_id, "salut", now - timedelta(minutes=5), author="customer")
     _insert_message(db_conn, tenant_id, conversation_id, "bonjour !", now, author="agent")
 
     with tenant_scope(db_conn, tenant_id):
         detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
 
+    assert detail["customer_id"] == str(customer_id)
     assert detail["customer_name"] == "Jamal"
     assert detail["ai_status"] == "auto"
     assert [m["content"] for m in detail["messages"]] == ["salut", "bonjour !"]
