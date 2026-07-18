@@ -17,8 +17,18 @@ export type CalendarStackParamList = {
   CustomerSheet: { customerId: string; customerName: string };
 };
 
+// ServiceEdit with no serviceId is "create new"; with one is "edit
+// existing" - same screen, same form, prefilled or not.
+export type SettingsStackParamList = {
+  SettingsHome: undefined;
+  Services: undefined;
+  ServiceEdit: { serviceId: string } | undefined;
+  Hours: undefined;
+  TenantSettings: undefined;
+};
+
 export type RootTabParamList = {
   InboxStack: NavigatorScreenParams<InboxStackParamList> | undefined;
   Calendar: NavigatorScreenParams<CalendarStackParamList> | undefined;
-  Settings: undefined;
+  Settings: NavigatorScreenParams<SettingsStackParamList> | undefined;
 };
