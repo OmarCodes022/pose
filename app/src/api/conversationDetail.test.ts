@@ -23,6 +23,15 @@ describe('fetchConversationDetail', () => {
         booking_id: null,
         text: 'Parfait, merci de votre confirmation !',
       },
+      flow_progress: {
+        current_step: 'schedule',
+        completed_steps: ['greeting', 'propose_services'],
+        steps: [
+          { key: 'greeting', required: true },
+          { key: 'propose_services', required: true },
+          { key: 'schedule', required: true },
+        ],
+      },
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
 
@@ -39,6 +48,7 @@ describe('fetchConversationDetail', () => {
       ai_status: 'manual',
       messages: [],
       pending_draft: null,
+      flow_progress: { current_step: null, completed_steps: [], steps: [] },
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
 

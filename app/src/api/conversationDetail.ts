@@ -17,12 +17,24 @@ export interface PendingDraft {
   text: string;
 }
 
+export interface FlowStepInfo {
+  key: string;
+  required: boolean;
+}
+
+export interface FlowProgress {
+  current_step: string | null;
+  completed_steps: string[];
+  steps: FlowStepInfo[];
+}
+
 export interface ConversationDetail {
   conversation_id: string;
   customer_name: string | null;
   ai_status: 'auto' | 'paused' | 'manual';
   messages: ConversationMessage[];
   pending_draft: PendingDraft | null;
+  flow_progress: FlowProgress;
 }
 
 export async function fetchConversationDetail(client: ApiClient, conversationId: string): Promise<ConversationDetail> {
