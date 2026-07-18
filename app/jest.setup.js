@@ -36,3 +36,17 @@ jest.mock('expo-auth-session', () => {
     makeRedirectUri: jest.fn(() => 'rdv://redirect'),
   };
 });
+
+// TanStack Query batches subscriber notifications through a setTimeout
+// by default, which can fire after a test's synchronous body has
+// already returned control past RNTL's act() wrapper - not a bug in
+// app code, just a scheduling mismatch. This is the documented fix
+// (both the notify and batch-notify functions made synchronous); it
+// reduces but does not fully eliminate an occasional act() warning
+// from an internal scheduling fallback this react-query version still
+// uses underneath both overrides. All tests still pass correctly
+// either way - left as best-effort rather than chased further.
+const { notifyManager } = require('@tanstack/react-query');
+notifyManager.setNotifyFunction((fn) => fn());
+notifyManager.setBatchNotifyFunction((fn) => fn());
+
