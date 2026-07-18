@@ -11,7 +11,7 @@ describe('fetchConversations', () => {
       unread_count: 2,
       ai_status: 'auto',
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue({ conversations: [summary] }) };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue({ conversations: [summary] }), post: jest.fn() };
 
     const result = await fetchConversations(client);
 

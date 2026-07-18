@@ -41,4 +41,25 @@ describe('createApiClient', () => {
     await expect(client.get('/conversations')).rejects.toThrow(ApiError);
     await expect(client.get('/conversations')).rejects.toMatchObject({ status: 403 });
   });
+
+  it('post sends a json body with a bearer token', async () => {
+    const fetchFn = fakeFetch({ ok: true, json: async () => ({ status: 'accepted' }) });
+    const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
+
+    const result = await client.post('/conversations/c1/drafts/d1/approve', { booking_id: 'b1' });
+
+    expect(result).toEqual({ status: 'accepted' });
+    expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/conversations/c1/drafts/d1/approve', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer token-123', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ booking_id: 'b1' }),
+    });
+  });
+
+  it('post throws ApiError with the status code on a non-ok response', async () => {
+    const fetchFn = fakeFetch({ ok: false, status: 400, json: async () => ({}) });
+    const client = createApiClient('https://api.example.com', () => 'token', fetchFn);
+
+    await expect(client.post('/conversations/c1/drafts/d1/approve', {})).rejects.toMatchObject({ status: 400 });
+  });
 });

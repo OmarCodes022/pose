@@ -13,6 +13,7 @@ export class ApiError extends Error {
 
 export interface ApiClient {
   get<T>(path: string): Promise<T>;
+  post<T>(path: string, body: unknown): Promise<T>;
 }
 
 type FetchFn = typeof fetch;
@@ -22,18 +23,31 @@ export function createApiClient(
   getAccessToken: () => string | null,
   fetchFn: FetchFn = fetch,
 ): ApiClient {
+  function authHeaders(): Record<string, string> {
+    const token = getAccessToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  async function parse<T>(response: Response, method: string, path: string): Promise<T> {
+    if (!response.ok) {
+      throw new ApiError(response.status, `${method} ${path} failed with status ${response.status}`);
+    }
+    return (await response.json()) as T;
+  }
+
   return {
     async get<T>(path: string): Promise<T> {
-      const token = getAccessToken();
+      const response = await fetchFn(`${baseUrl}${path}`, { headers: authHeaders() });
+      return parse<T>(response, 'GET', path);
+    },
+
+    async post<T>(path: string, body: unknown): Promise<T> {
       const response = await fetchFn(`${baseUrl}${path}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
       });
-
-      if (!response.ok) {
-        throw new ApiError(response.status, `GET ${path} failed with status ${response.status}`);
-      }
-
-      return (await response.json()) as T;
+      return parse<T>(response, 'POST', path);
     },
   };
 }
