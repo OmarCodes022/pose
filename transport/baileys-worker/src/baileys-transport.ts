@@ -1,0 +1,210 @@
+/**
+ * Real WhatsApp transport, implementation #1 behind the pluggable
+ * Transport interface (transport.ts, SPEC.md section 9.5), backed by
+ * @whiskeysockets/baileys. Never actually connects to WhatsApp this
+ * pass (SPEC.md section 15 Phase 1 is code-only) - BaileysTransport
+ * itself is exercised with a fake BaileysSocketLike; the real
+ * createBaileysSocketFactory() at the bottom is the one function that
+ * touches the actual library, isolated so it is the only thing left
+ * to verify against a live QR scan later.
+ */
+import makeWASocket, {
+  makeCacheableSignalKeyStore,
+  type AuthenticationCreds,
+  type AuthenticationState,
+  type SignalDataSet,
+  type SignalDataTypeMap,
+  type SignalKeyStore,
+} from '@whiskeysockets/baileys';
+import type { ConnectionEvent, ConnectionState, InboundMessage, MessageKind, OutboundMessage, Transport } from './transport.js';
+import type { ConversationDirectory } from './directory.js';
+
+export interface BaileysAuthState {
+  creds: AuthenticationCreds;
+  keys: Record<string, Record<string, unknown>>;
+}
+
+export interface BaileysSocketLike {
+  sendMessage(jid: string, content: { text: string }): Promise<{ key: { id?: string | null } } | undefined>;
+  sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
+  ev: {
+    on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
+    on(event: 'connection.update', handler: (arg: BaileysConnectionUpdate) => void): void;
+    on(event: 'creds.update', handler: () => void): void;
+  };
+}
+
+export interface BaileysConnectionUpdate {
+  connection?: 'open' | 'connecting' | 'close';
+  lastDisconnect?: { error?: { output?: { statusCode?: number } } };
+}
+
+export type SocketFactory = (authState: BaileysAuthState) => BaileysSocketLike;
+
+export class BaileysTransport implements Transport {
+  private readonly socket: BaileysSocketLike;
+  private inboundHandler?: (message: InboundMessage) => Promise<void>;
+  private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
+
+  constructor(
+    private readonly tenantId: string,
+    private readonly authState: BaileysAuthState,
+    socketFactory: SocketFactory,
+    private readonly directory: ConversationDirectory,
+    private readonly onAuthStateUpdate: (state: BaileysAuthState) => Promise<void> = async () => {},
+  ) {
+    this.socket = socketFactory(authState);
+    this.socket.ev.on('creds.update', () => {
+      void this.onAuthStateUpdate(this.authState);
+    });
+    this.socket.ev.on('messages.upsert', (arg) => this.handleInboundUpsert(arg));
+    this.socket.ev.on('connection.update', (arg) => this.handleConnectionUpdate(arg));
+  }
+
+  async sendMessage(message: OutboundMessage): Promise<{ waMessageId: string }> {
+    if (message.kind !== 'text' || !message.text) {
+      throw new Error(`unsupported outbound message kind for this pass: ${message.kind}`);
+    }
+    const jid = await this.jidFor(message.tenantId, message.conversationId);
+    const result = await this.socket.sendMessage(jid, { text: message.text });
+    return { waMessageId: result?.key.id ?? '' };
+  }
+
+  async sendTyping(tenantId: string, conversationId: string): Promise<void> {
+    const jid = await this.jidFor(tenantId, conversationId);
+    await this.socket.sendPresenceUpdate('composing', jid);
+  }
+
+  async editMessage(_tenantId: string, _waMessageId: string, _newText: string): Promise<void> {
+    throw new Error('editMessage is not implemented this pass');
+  }
+
+  async deleteMessage(_tenantId: string, _waMessageId: string): Promise<void> {
+    throw new Error('deleteMessage is not implemented this pass');
+  }
+
+  onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void {
+    this.inboundHandler = handler;
+  }
+
+  onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void {
+    this.connectionHandler = handler;
+  }
+
+  private async jidFor(tenantId: string, conversationId: string): Promise<string> {
+    const phoneNumber = await this.directory.getCustomerPhoneNumber(tenantId, conversationId);
+    return phoneNumberToJid(phoneNumber);
+  }
+
+  private handleInboundUpsert(arg: { messages: unknown[] }): void {
+    for (const raw of arg.messages) {
+      const message = fromBaileysMessage(raw as RawBaileysMessage, this.tenantId);
+      if (message) void this.inboundHandler?.(message);
+    }
+  }
+
+  private handleConnectionUpdate(arg: BaileysConnectionUpdate): void {
+    const state = toConnectionState(arg);
+    if (state) void this.connectionHandler?.({ tenantId: this.tenantId, state, at: new Date().toISOString() });
+  }
+}
+
+function phoneNumberToJid(phoneNumber: string): string {
+  return `${phoneNumber.replace(/^\+/, '')}@s.whatsapp.net`;
+}
+
+function jidToPhoneNumber(jid: string): string {
+  return `+${jid.split('@')[0]!.split(':')[0]}`;
+}
+
+interface RawBaileysMessage {
+  key?: { remoteJid?: string | null; id?: string | null; fromMe?: boolean | null };
+  message?: {
+    conversation?: string;
+    extendedTextMessage?: { text?: string };
+    imageMessage?: unknown;
+    audioMessage?: unknown;
+    documentMessage?: unknown;
+  } | null;
+  messageTimestamp?: number | string | null;
+}
+
+function fromBaileysMessage(raw: RawBaileysMessage, tenantId: string): InboundMessage | null {
+  if (raw.key?.fromMe) return null;
+  const remoteJid = raw.key?.remoteJid;
+  if (!remoteJid) return null;
+
+  const waMessageId = raw.key?.id ?? '';
+  const timestampSeconds = Number(raw.messageTimestamp) || Math.floor(Date.now() / 1000);
+  const sentAt = new Date(timestampSeconds * 1000).toISOString();
+  const fromPhoneNumber = jidToPhoneNumber(remoteJid);
+  const content = raw.message ?? {};
+
+  const kind = classifyKind(content);
+  if (!kind) return null;
+
+  const text = content.conversation ?? content.extendedTextMessage?.text;
+  return { tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt };
+}
+
+function classifyKind(content: NonNullable<RawBaileysMessage['message']>): MessageKind | null {
+  if (typeof content.conversation === 'string' || content.extendedTextMessage?.text) return 'text';
+  if (content.imageMessage) return 'image';
+  if (content.audioMessage) return 'audio';
+  if (content.documentMessage) return 'document';
+  return null;
+}
+
+function toConnectionState(update: BaileysConnectionUpdate): ConnectionState | null {
+  if (update.connection === 'open') return 'linked';
+  if (update.connection === 'connecting') return 'connecting';
+  if (update.connection === 'close') {
+    // 401 is Baileys' logged-out signal (SPEC.md section 9.4): distinguish
+    // a real ban/logout from an ordinary network flap.
+    return update.lastDisconnect?.error?.output?.statusCode === 401 ? 'banned' : 'disconnected';
+  }
+  return null;
+}
+
+/**
+ * Wraps a plain {category: {id: value}} object - the shape we persist
+ * as JSON through EncryptedPgSessionRepository - as a Baileys
+ * SignalKeyStore. Mutates `keys` in place so the caller's authState
+ * object stays the single source of truth to persist from.
+ */
+function makeObjectSignalKeyStore(keys: Record<string, Record<string, unknown>>): SignalKeyStore {
+  return {
+    get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
+      const category = keys[type as string] ?? {};
+      const result = {} as { [id: string]: SignalDataTypeMap[T] };
+      for (const id of ids) {
+        if (category[id] !== undefined) result[id] = category[id] as SignalDataTypeMap[T];
+      }
+      return result;
+    },
+    set: async (data: SignalDataSet) => {
+      for (const type of Object.keys(data)) {
+        keys[type] ??= {};
+        const category = data[type as keyof SignalDataSet] ?? {};
+        for (const [id, value] of Object.entries(category)) {
+          if (value === null) delete keys[type]![id];
+          else keys[type]![id] = value;
+        }
+      }
+    },
+    clear: async () => {
+      for (const key of Object.keys(keys)) delete keys[key];
+    },
+  };
+}
+
+/** The one real, un-exercised-this-pass boundary: actually calls makeWASocket. */
+export function createBaileysSocketFactory(logger?: Parameters<typeof makeCacheableSignalKeyStore>[1]): SocketFactory {
+  return (authState: BaileysAuthState): BaileysSocketLike => {
+    const auth: AuthenticationState = {
+      creds: authState.creds,
+      keys: makeCacheableSignalKeyStore(makeObjectSignalKeyStore(authState.keys), logger),
+    };
+    return makeWASocket({ auth }) as unknown as BaileysSocketLike;
+  };
+}
