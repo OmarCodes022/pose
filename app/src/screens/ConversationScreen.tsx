@@ -34,15 +34,26 @@ export function ConversationScreen() {
   const client = useApiClient();
   const queryClient = useQueryClient();
 
-  useLayoutEffect(() => {
-    navigation.setOptions({ title: customerName });
-  }, [navigation, customerName]);
-
   const queryKey = ['conversation', conversationId];
   const { data, isLoading, isError } = useQuery({
     queryKey,
     queryFn: () => fetchConversationDetail(client, conversationId),
   });
+
+  const customerId = data?.customer_id;
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      title: customerName,
+      headerRight: customerId
+        ? () => (
+            <Button
+              title="Customer"
+              onPress={() => navigation.navigate('CustomerSheet', { customerId, customerName })}
+            />
+          )
+        : undefined,
+    });
+  }, [navigation, customerName, customerId]);
 
   if (isLoading) {
     return (
