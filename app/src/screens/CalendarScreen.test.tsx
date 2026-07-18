@@ -1,0 +1,143 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Text } from 'react-native';
+import { fetchBookings } from '../api/bookings';
+import { useApiClient } from '../api/useApiClient';
+import type { CalendarStackParamList } from '../navigation/types';
+import { CalendarScreen } from './CalendarScreen';
+
+jest.mock('../api/useApiClient');
+jest.mock('../api/bookings');
+
+const Stack = createNativeStackNavigator<CalendarStackParamList>();
+
+let activeQueryClient: QueryClient | undefined;
+
+function BookingDetailRouteProbe({ route }: NativeStackScreenProps<CalendarStackParamList, 'BookingDetail'>) {
+  return <Text>booking-detail:{route.params.bookingId}</Text>;
+}
+
+function NewBookingRouteProbe({ route }: NativeStackScreenProps<CalendarStackParamList, 'NewBooking'>) {
+  return <Text>new-booking:{route.params.initialDate}</Text>;
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn() });
+});
+
+afterEach(() => {
+  activeQueryClient?.clear();
+  activeQueryClient = undefined;
+});
+
+function renderCalendar() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  activeQueryClient = queryClient;
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <NavigationContainer>
+        <Stack.Navigator initialRouteName="CalendarList">
+          <Stack.Screen name="CalendarList" component={CalendarScreen} />
+          <Stack.Screen name="BookingDetail" component={BookingDetailRouteProbe} />
+          <Stack.Screen name="NewBooking" component={NewBookingRouteProbe} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </QueryClientProvider>,
+  );
+}
+
+describe('CalendarScreen', () => {
+  it('renders bookings for the selected day', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([
+      {
+        booking_id: 'b1',
+        customer_id: 'cust1',
+        customer_name: 'Jamal',
+        service_id: 's1',
+        service_name: 'Haircut',
+        starts_at: '2026-03-05T09:00:00Z',
+        ends_at: '2026-03-05T09:30:00Z',
+        state: 'confirmed',
+      },
+    ]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
+    expect(screen.getByText('Haircut')).toBeTruthy();
+    expect(screen.getByText('confirmed')).toBeTruthy();
+  });
+
+  it('shows the empty state when there are no bookings that day', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText('No bookings for this day.')).toBeTruthy());
+  });
+
+  it('shows an error state when the request fails', async () => {
+    (fetchBookings as jest.Mock).mockRejectedValue(new Error('network error'));
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText('Could not load bookings.')).toBeTruthy());
+  });
+
+  it('navigates to Next day when the Next button is pressed, refetching bookings', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(1));
+    const firstCallDate = (fetchBookings as jest.Mock).mock.calls[0][1];
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Next >'));
+    });
+
+    await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(2));
+    const secondCallDate = (fetchBookings as jest.Mock).mock.calls[1][1];
+    expect(secondCallDate).not.toBe(firstCallDate);
+  });
+
+  it('tapping a booking row navigates to its detail screen', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([
+      {
+        booking_id: 'b1',
+        customer_id: 'cust1',
+        customer_name: 'Jamal',
+        service_id: 's1',
+        service_name: 'Haircut',
+        starts_at: '2026-03-05T09:00:00Z',
+        ends_at: '2026-03-05T09:30:00Z',
+        state: 'confirmed',
+      },
+    ]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByTestId('booking-b1')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('booking-b1'));
+    });
+
+    await waitFor(() => expect(screen.getByText('booking-detail:b1')).toBeTruthy());
+  });
+
+  it('tapping New booking navigates to the new-booking screen with the selected date', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText('New booking')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('New booking'));
+    });
+
+    await waitFor(() => expect(screen.getByText(/new-booking:/)).toBeTruthy());
+  });
+});
