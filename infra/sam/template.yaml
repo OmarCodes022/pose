@@ -1,0 +1,486 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AI Receptionist - Phase 0 foundation skeleton (SPEC.md §11).
+  Lambda services (agent-runner, booking-sweeper, notifier, api), SQS
+  queues, IAM least-privilege roles (§11.5), Cognito, and RDS/RDS Proxy
+  as IaC. Not deployed as part of Phase 0 - definitions only.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment. Drives naming (rdv-{resource}-{env}) and SSM path (/app/{env}/...).
+  LambdaSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Private subnets Lambdas run in to reach RDS Proxy.
+  LambdaSecurityGroupIds:
+    Type: List<AWS::EC2::SecurityGroup::Id>
+    Description: Security groups attached to VPC-connected Lambdas.
+  DbSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Private subnets for the RDS instance and RDS Proxy.
+  DbSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group allowing Postgres (5432) from LambdaSecurityGroupIds.
+  DbMasterUsername:
+    Type: String
+    Default: rdv_admin
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-sonnet-4-5-20250929-v1:0
+    Description: Conversation agent model (§7.1). Configuration, not a constant.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        APP_ENV: !Ref Env
+    VpcConfig:
+      SubnetIds: !Ref LambdaSubnetIds
+      SecurityGroupIds: !Ref LambdaSecurityGroupIds
+    Tags:
+      env: !Ref Env
+      project: ai-receptionist
+
+Resources:
+
+  # ---------------------------------------------------------------
+  # Ops alerting (§11.4)
+  # ---------------------------------------------------------------
+  OpsAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub rdv-ops-alerts-${Env}
+
+  # ---------------------------------------------------------------
+  # Queues (§11.3)
+  # ---------------------------------------------------------------
+  InboundQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-inbound-dlq-${Env}
+      MessageRetentionPeriod: 1209600 # 14 days
+
+  InboundQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-inbound-${Env}
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt InboundQueueDLQ.Arn
+        maxReceiveCount: 5
+
+  OutboundQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-outbound-dlq-${Env}.fifo
+      FifoQueue: true
+      MessageRetentionPeriod: 1209600
+
+  OutboundQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-outbound-${Env}.fifo
+      FifoQueue: true
+      ContentBasedDeduplication: false
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt OutboundQueueDLQ.Arn
+        maxReceiveCount: 5
+      # Consumed by Baileys ECS workers (§9), not by a Lambda in this
+      # template. Message group id = conversation_id, set by producers.
+
+  NotifQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-notif-dlq-${Env}
+      MessageRetentionPeriod: 1209600
+
+  NotifQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-notif-${Env}
+      VisibilityTimeout: 30
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NotifQueueDLQ.Arn
+        maxReceiveCount: 5
+
+  # DLQ depth alarms (§11.4: "DLQ depth > 0")
+  InboundDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-inbound-dlq-depth-${Env}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt InboundQueueDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
+  OutboundDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-outbound-dlq-depth-${Env}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt OutboundQueueDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
+  NotifDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-notif-dlq-depth-${Env}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt NotifQueueDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
+  # ---------------------------------------------------------------
+  # agent-runner (§7, §11.2, §11.5)
+  # Bedrock invoke + RDS + its queues. The only function allowed Bedrock.
+  # ---------------------------------------------------------------
+  AgentRunnerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub rdv-agent-runner-${Env}
+      CodeUri: ../../services/agent_runner
+      Handler: agent_runner.handler.handler
+      Events:
+        InboundMessages:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt InboundQueue.Arn
+            BatchSize: 1 # burst collection is handled in-code (§11.3), not via SQS batching
+      Policies:
+        - Statement:
+            - Sid: BedrockInvoke
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+            - Sid: SsmRead
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+            - Sid: SendOutbound
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt OutboundQueue.Arn
+            - Sid: SendNotif
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt NotifQueue.Arn
+        - VPCAccessPolicy: {}
+
+  # ---------------------------------------------------------------
+  # booking-sweeper (§5.2, §11.2, §11.5)
+  # RDS + notif queue ONLY. No Bedrock permission at the IAM level -
+  # it must never be able to make an LLM call. Do not add a Bedrock
+  # statement to this function's policy, ever.
+  # ---------------------------------------------------------------
+  BookingSweeperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub rdv-booking-sweeper-${Env}
+      CodeUri: ../../services/booking_sweeper
+      Handler: booking_sweeper.handler.handler
+      Events:
+        Tick:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Description: State transitions per §5.2 - one sweep, not per-booking schedules.
+      Policies:
+        - Statement:
+            - Sid: SsmRead
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+            - Sid: SendNotif
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt NotifQueue.Arn
+        - VPCAccessPolicy: {}
+
+  BookingSweeperErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-booking-sweeper-errors-${Env}
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BookingSweeperFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+      TreatMissingData: notBreaching
+      # §11.4: "a dead sweeper silently freezes every booking transition"
+
+  # ---------------------------------------------------------------
+  # notifier (§13, §11.2, §11.5)
+  # ---------------------------------------------------------------
+  NotifierFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub rdv-notifier-${Env}
+      CodeUri: ../../services/notifier
+      Handler: notifier.handler.handler
+      Events:
+        Notifications:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt NotifQueue.Arn
+            BatchSize: 10
+      Policies:
+        - Statement:
+            - Sid: SsmRead
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+        - VPCAccessPolicy: {}
+
+  # ---------------------------------------------------------------
+  # api (§10, §11.2, §11.5) - REST + WebSocket, no Bedrock
+  # ---------------------------------------------------------------
+  RestApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub rdv-api-${Env}
+      StageName: !Ref Env
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt ProviderUserPool.Arn
+        DefaultAuthorizer: CognitoAuthorizer
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub rdv-api-${Env}
+      CodeUri: ../../services/api
+      Handler: api.handler.handler
+      Events:
+        Proxy:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RestApi
+            Path: /{proxy+}
+            Method: ANY
+      Policies:
+        - Statement:
+            - Sid: SsmRead
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+        - VPCAccessPolicy: {}
+
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub rdv-ws-${Env}
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+
+  WebSocketIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApiFunction.Arn}/invocations
+
+  WebSocketConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $connect
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  WebSocketDisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $disconnect
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  WebSocketDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $default
+      Target: !Sub integrations/${WebSocketIntegration}
+
+  WebSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: !Ref Env
+      AutoDeploy: true
+
+  WebSocketInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ApiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*
+
+  # ---------------------------------------------------------------
+  # Auth (§8.3, §11.2) - provider accounts, JWT app<->API
+  # ---------------------------------------------------------------
+  ProviderUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub rdv-providers-${Env}
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  ProviderUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub rdv-mobile-app-${Env}
+      UserPoolId: !Ref ProviderUserPool
+      GenerateSecret: false # public client (mobile app), PKCE for auth code flow
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # ---------------------------------------------------------------
+  # Database (§11.2, §12) - defined as IaC, not deployed in Phase 0
+  # ---------------------------------------------------------------
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: !Sub rdv-db-subnets-${Env}
+      DBSubnetGroupDescription: Private subnets for RDS + RDS Proxy
+      SubnetIds: !Ref DbSubnetIds
+
+  DbInstance:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub rdv-db-${Env}
+      Engine: postgres
+      EngineVersion: '16.10'
+      DBInstanceClass: db.t4g.medium
+      AllocatedStorage: '20'
+      StorageEncrypted: true
+      MasterUsername: !Ref DbMasterUsername
+      ManageMasterUserPassword: true # Secrets Manager-managed, no plaintext password param (§8.3)
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroupId]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+
+  DbProxyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub rdv-db-proxy-role-${Env}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: rds.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SecretsAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt DbInstance.MasterUserSecret.SecretArn
+
+  DbProxy:
+    Type: AWS::RDS::DBProxy
+    Properties:
+      DBProxyName: !Sub rdv-db-proxy-${Env}
+      EngineFamily: POSTGRESQL
+      RoleArn: !GetAtt DbProxyRole.Arn
+      VpcSubnetIds: !Ref DbSubnetIds
+      VpcSecurityGroupIds: [!Ref DbSecurityGroupId]
+      RequireTLS: true
+      Auth:
+        - AuthScheme: SECRETS
+          SecretArn: !GetAtt DbInstance.MasterUserSecret.SecretArn
+          IAMAuth: DISABLED
+
+  DbProxyTargetGroup:
+    Type: AWS::RDS::DBProxyTargetGroup
+    Properties:
+      DBProxyName: !Ref DbProxy
+      DBInstanceIdentifiers: [!Ref DbInstance]
+      TargetGroupName: default
+
+  RdsConnectionSaturationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-rds-connections-${Env}
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref DbInstance
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
+Outputs:
+  RestApiUrl:
+    Value: !Sub https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${Env}/
+  WebSocketUrl:
+    Value: !Sub wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${Env}/
+  UserPoolId:
+    Value: !Ref ProviderUserPool
+  UserPoolClientId:
+    Value: !Ref ProviderUserPoolClient
+  InboundQueueUrl:
+    Value: !Ref InboundQueue
+  OutboundQueueUrl:
+    Value: !Ref OutboundQueue
+  NotifQueueUrl:
+    Value: !Ref NotifQueue
+  DbEndpoint:
+    Value: !GetAtt DbInstance.Endpoint.Address
+  DbProxyEndpoint:
+    Value: !GetAtt DbProxy.Endpoint
+  OpsAlertsTopicArn:
+    Value: !Ref OpsAlertsTopic

@@ -1,0 +1,32 @@
+version = 0.1
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[dev.deploy.parameters]
+stack_name = "rdv-dev"
+region = "eu-west-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = "Env=dev"
+# LambdaSubnetIds / LambdaSecurityGroupIds / DbSubnetIds / DbSecurityGroupId
+# have no defaults on purpose - supply real VPC networking via --parameter-overrides
+# or a local samconfig override before deploying (§11: not created by this repo).
+
+[staging.deploy.parameters]
+stack_name = "rdv-staging"
+region = "eu-west-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = "Env=staging"
+
+[prod.deploy.parameters]
+stack_name = "rdv-prod"
+region = "eu-west-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = "Env=prod"
