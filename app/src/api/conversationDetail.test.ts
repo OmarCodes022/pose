@@ -5,6 +5,7 @@ describe('fetchConversationDetail', () => {
   it('fetches a conversation with messages and a pending draft', async () => {
     const detail: ConversationDetail = {
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [
@@ -44,6 +45,7 @@ describe('fetchConversationDetail', () => {
   it('fetches a conversation with no pending draft', async () => {
     const detail: ConversationDetail = {
       conversation_id: 'c2',
+      customer_id: 'cust2',
       customer_name: null,
       ai_status: 'manual',
       messages: [],

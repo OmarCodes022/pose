@@ -56,6 +56,7 @@ describe('ConversationScreen', () => {
   it('renders messages oldest first and no approval card when there is no pending draft', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [
@@ -76,6 +77,7 @@ describe('ConversationScreen', () => {
   it('renders the approval card when there is a pending draft', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'paused',
       messages: [],
@@ -92,6 +94,7 @@ describe('ConversationScreen', () => {
   it('renders non-text messages as an attachment label', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [{ message_id: 'm1', author: 'customer', kind: 'image', content: null, sent_at: '2026-01-01T10:00:00Z' }],
@@ -115,6 +118,7 @@ describe('ConversationScreen', () => {
   it('renders the flow progress steps when the conversation has a configured flow', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [],
@@ -138,6 +142,7 @@ describe('ConversationScreen', () => {
   it('shows a Take over button when ai_status is auto, and calls takeoverConversation on tap', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [],
@@ -161,6 +166,7 @@ describe('ConversationScreen', () => {
   it('shows a Resume AI button when ai_status is manual, and calls resumeConversation on tap', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'manual',
       messages: [],
@@ -184,6 +190,7 @@ describe('ConversationScreen', () => {
   it('typing a message and tapping Send calls sendManualMessage and clears the input', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [],
@@ -211,6 +218,7 @@ describe('ConversationScreen', () => {
   it('shows an error message when sending a manual message fails', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
+      customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'auto',
       messages: [],

@@ -30,6 +30,7 @@ export interface FlowProgress {
 
 export interface ConversationDetail {
   conversation_id: string;
+  customer_id: string;
   customer_name: string | null;
   ai_status: 'auto' | 'paused' | 'manual';
   messages: ConversationMessage[];
