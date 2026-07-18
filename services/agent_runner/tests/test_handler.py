@@ -68,7 +68,9 @@ def test_process_message_sends_reply_and_persists_it(db_conn):
     deps = HandlerDeps(
         conn=db_conn,
         converse_client=FakeConverseClient("Bonjour, comment puis-je vous aider ?"),
+        classification_client=FakeConverseClient("unused"),
         outbound_sender=lambda t, c, text: sent.append((t, c, text)),
+        notif_sender=lambda *a: None,
     )
     result = process_message(_message(tenant_id, conversation_id), deps)
 
@@ -88,7 +90,13 @@ def test_process_message_skips_when_conversation_not_auto(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
 
-    deps = HandlerDeps(conn=db_conn, converse_client=FakeConverseClient("unused"), outbound_sender=lambda *a: None)
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
     result = process_message(_message(tenant_id, conversation_id), deps)
     assert result["status"] == "skipped_not_auto"
 
@@ -105,7 +113,13 @@ def test_process_message_skips_when_a_newer_message_already_arrived(db_conn):
         )
 
     fake_client = FakeConverseClient("unused")
-    deps = HandlerDeps(conn=db_conn, converse_client=fake_client, outbound_sender=lambda *a: None)
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=fake_client,
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
     older = _message(tenant_id, conversation_id, wa_message_id="wa-older", content="salut")
     older["sent_at"] = datetime(2020, 1, 1, tzinfo=timezone.utc).isoformat()
 
@@ -120,7 +134,11 @@ def test_process_message_escalates_on_persistent_language_mismatch(db_conn):
 
     sent = []
     deps = HandlerDeps(
-        conn=db_conn, converse_client=AlwaysWrongLanguageClient(), outbound_sender=lambda t, c, text: sent.append(text)
+        conn=db_conn,
+        converse_client=AlwaysWrongLanguageClient(),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda t, c, text: sent.append(text),
+        notif_sender=lambda *a: None,
     )
     result = process_message(_message(tenant_id, conversation_id), deps)
 
@@ -132,3 +150,37 @@ def test_process_message_escalates_on_persistent_language_mismatch(db_conn):
             "SELECT purpose FROM drafts WHERE tenant_id = %s AND conversation_id = %s", (tenant_id, conversation_id)
         ).fetchone()
     assert row == ("language_gate",)
+
+
+def test_process_message_routes_to_confirmation_trigger_instead_of_a_normal_reply(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO bookings (id, tenant_id, customer_id, service_id, conversation_id, starts_at, ends_at, "
+            "state, state_history, created_by) VALUES (gen_random_uuid(), %s, %s, %s, %s, now() + interval '20 minutes', "
+            "now() + interval '80 minutes', 'awaiting_customer_confirmation', '[]', 'agent')",
+            (tenant_id, customer_id, service_id, conversation_id),
+        )
+
+    notified = []
+    main_client = FakeConverseClient("Parfait, merci de votre confirmation !")
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=main_client,
+        classification_client=FakeConverseClient("CONFIRMATION"),
+        outbound_sender=lambda *a: (_ for _ in ()).throw(AssertionError("must not send autonomously")),
+        notif_sender=lambda tenant, event, payload: notified.append((tenant, event, payload)),
+    )
+    result = process_message(_message(tenant_id, conversation_id, content="oui je confirme pour tout a l heure"), deps)
+
+    assert result["status"] == "confirmation_pending_approval"
+    assert main_client.calls == 1  # the draft, not a full reply
+    assert notified and notified[0][1] == "confirmation_approval_ready"
+
+    with tenant_scope(db_conn, tenant_id):
+        ai_status = db_conn.execute(
+            "SELECT ai_status FROM conversations WHERE tenant_id = %s AND id = %s", (tenant_id, conversation_id)
+        ).fetchone()[0]
+    assert ai_status == "paused"
