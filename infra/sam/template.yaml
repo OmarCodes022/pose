@@ -109,6 +109,24 @@ Resources:
         deadLetterTargetArn: !GetAtt NotifQueueDLQ.Arn
         maxReceiveCount: 5
 
+  DraftActionsQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-draft-actions-dlq-${Env}
+      MessageRetentionPeriod: 1209600
+
+  DraftActionsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-draft-actions-${Env}
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DraftActionsQueueDLQ.Arn
+        maxReceiveCount: 5
+      # api enqueues here (never calls Bedrock itself, §11.5); agent-runner
+      # consumes, since it is the only function with Bedrock permission
+      # (§6, §5.3 step 5 - approve/reject/propose/regenerate all need the LLM).
+
   # DLQ depth alarms (§11.4: "DLQ depth > 0")
   InboundDLQAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -158,6 +176,22 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       AlarmActions: [!Ref OpsAlertsTopic]
 
+  DraftActionsDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-draft-actions-dlq-depth-${Env}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt DraftActionsQueueDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
   # ---------------------------------------------------------------
   # agent-runner (§7, §11.2, §11.5)
   # Bedrock invoke + RDS + its queues. The only function allowed Bedrock.
@@ -178,6 +212,11 @@ Resources:
           Properties:
             Queue: !GetAtt InboundQueue.Arn
             BatchSize: 1 # burst collection is handled in-code (§11.3), not via SQS batching
+        DraftActions:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt DraftActionsQueue.Arn
+            BatchSize: 1
       Policies:
         - Statement:
             - Sid: BedrockInvoke
@@ -294,6 +333,9 @@ Resources:
       FunctionName: !Sub rdv-api-${Env}
       CodeUri: ../../services/api
       Handler: api.handler.handler
+      Environment:
+        Variables:
+          DRAFT_ACTIONS_QUEUE_URL: !Ref DraftActionsQueue
       Events:
         Proxy:
           Type: Api
@@ -307,6 +349,12 @@ Resources:
               Effect: Allow
               Action: ssm:GetParameter
               Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+            # No Bedrock statement here, ever (§11.5) - draft actions are
+            # enqueued for agent-runner to execute, never called directly.
+            - Sid: SendDraftActions
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt DraftActionsQueue.Arn
         - VPCAccessPolicy: {}
 
   WebSocketApi:
@@ -485,6 +533,8 @@ Outputs:
     Value: !Ref OutboundQueue
   NotifQueueUrl:
     Value: !Ref NotifQueue
+  DraftActionsQueueUrl:
+    Value: !Ref DraftActionsQueue
   DbEndpoint:
     Value: !GetAtt DbInstance.Endpoint.Address
   DbProxyEndpoint:
