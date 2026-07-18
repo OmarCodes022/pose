@@ -5,6 +5,12 @@ loop, the outbound language gate, and dispatch into the full
 per-message flow. `handler()` is the real Lambda entrypoint (builds
 real Bedrock/SQS clients); `process_message()` is the testable core -
 everything but the AWS client construction.
+
+This function also consumes the draft-actions queue (SPEC.md section
+6): one Lambda, two SQS event sources, routed in handler() by which
+queue a record came from - agent-runner is the only place with
+Bedrock permission, so it is the only place either kind of message can
+be processed (section 11.5).
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from .bedrock_client import AnthropicFallback, ConverseClient
 from .burst import collect_unprocessed_messages, is_latest_unprocessed_message, last_agent_reply_at
 from .confirmation import handle_confirmation_trigger
 from .context import load_conversation_context
+from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
 from .outbound_gate import validate_outbound, write_language_gate_draft
 
@@ -54,8 +61,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             outbound_sender=_sqs_outbound_sender(),
             notif_sender=_sqs_notif_sender(),
         )
-        results = [process_message(json.loads(record["body"]), deps) for record in event.get("Records", [])]
+        results = [_process_record(record, deps) for record in event.get("Records", [])]
     return {"statusCode": 200, "results": results}
+
+
+def _process_record(record: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
+    body = json.loads(record["body"])
+    if "draft-actions" in record.get("eventSourceARN", ""):
+        return process_draft_action(deps.conn, deps.converse_client, body)
+    return process_message(body, deps)
 
 
 def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
