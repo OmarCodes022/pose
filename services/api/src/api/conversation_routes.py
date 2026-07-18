@@ -1,17 +1,20 @@
-"""Conversations list endpoint (SPEC.md section 10.1 Inbox). Real
-routing for exactly what the Inbox screen needs - the rest of the
-eventual CRUD surface is app-driven work, built alongside the screens
-that need it.
+"""Conversations list and detail endpoints (SPEC.md section 10.1 Inbox,
+section 10.2 conversation view). Real routing for exactly what those
+two screens need - the rest of the eventual CRUD surface is app-driven
+work, built alongside the screens that need it.
 """
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import psycopg
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
+
+_CONVERSATION_DETAIL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)$")
 
 
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
@@ -50,3 +53,72 @@ def handle_list_conversations_request(conn: psycopg.Connection, event: dict[str,
     with tenant_scope(conn, tenant_id):
         conversations = list_conversations(conn, tenant_id)
     return {"statusCode": 200, "body": json.dumps({"conversations": conversations})}
+
+
+def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> dict[str, Any] | None:
+    conv_row = conn.execute(
+        "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status "
+        "FROM conversations conv JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
+        "WHERE conv.tenant_id = %s AND conv.id = %s",
+        (tenant_id, conversation_id),
+    ).fetchone()
+    if conv_row is None:
+        return None
+    row_id, customer_name, ai_status = conv_row
+
+    message_rows = conn.execute(
+        "SELECT id, author, kind, content, sent_at FROM messages "
+        "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
+        (tenant_id, conversation_id),
+    ).fetchall()
+    messages = [
+        {"message_id": str(message_id), "author": author, "kind": kind, "content": content, "sent_at": sent_at.isoformat()}
+        for message_id, author, kind, content, sent_at in message_rows
+    ]
+
+    draft_row = conn.execute(
+        "SELECT id, purpose, path_chosen, booking_id, versions FROM drafts "
+        "WHERE tenant_id = %s AND conversation_id = %s AND status = 'pending_approval' "
+        "ORDER BY created_at DESC LIMIT 1",
+        (tenant_id, conversation_id),
+    ).fetchone()
+    pending_draft = None
+    if draft_row is not None:
+        draft_id, purpose, path_chosen, booking_id, versions = draft_row
+        pending_draft = {
+            "draft_id": str(draft_id),
+            "purpose": purpose,
+            "path_chosen": path_chosen,
+            "booking_id": str(booking_id) if booking_id else None,
+            "text": versions[-1]["text"] if versions else "",
+        }
+
+    return {
+        "conversation_id": str(row_id),
+        "customer_name": customer_name,
+        "ai_status": ai_status,
+        "messages": messages,
+        "pending_draft": pending_draft,
+    }
+
+
+def handle_get_conversation_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _CONVERSATION_DETAIL_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    with tenant_scope(conn, tenant_id):
+        detail = fetch_conversation_detail(conn, tenant_id, match.group("conversation_id"))
+
+    # A conversation that does not exist and one that belongs to another
+    # tenant look identical here (RLS already filters it out of the
+    # query) - both a plain 404, never a 403 that would confirm the id.
+    if detail is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+    return {"statusCode": 200, "body": json.dumps(detail)}

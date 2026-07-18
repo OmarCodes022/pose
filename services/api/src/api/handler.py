@@ -3,11 +3,11 @@
 WebSocket for live inbox/thread updates, behind API Gateway.
 
 Real routing exists so far for the five draft-action endpoints
-(SPEC.md section 6) and the conversations list (section 10.1 Inbox) -
-the rest of the CRUD surface is app-driven work, built alongside the
-screens that need it (section 15 Phase 3). route_request() is the
-testable core; handler() only builds the real DB connection and SQS
-sender.
+(SPEC.md section 6), the conversations list (section 10.1 Inbox), and
+conversation detail (section 10.2) - the rest of the CRUD surface is
+app-driven work, built alongside the screens that need it (section 15
+Phase 3). route_request() is the testable core; handler() only builds
+the real DB connection and SQS sender.
 """
 import json
 import logging
@@ -18,7 +18,7 @@ import boto3
 import psycopg
 from shared.db import get_connection
 
-from .conversation_routes import handle_list_conversations_request
+from .conversation_routes import handle_get_conversation_request, handle_list_conversations_request
 from .draft_routes import QueueSender, handle_draft_action_request
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,8 @@ def route_request(conn: psycopg.Connection, sender: QueueSender, event: dict[str
         return handle_draft_action_request(conn, sender, event)
     if path == "/conversations" and method == "GET":
         return handle_list_conversations_request(conn, event)
+    if method == "GET" and path.startswith("/conversations/"):
+        return handle_get_conversation_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}

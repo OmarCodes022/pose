@@ -1,10 +1,16 @@
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
-from api.conversation_routes import handle_list_conversations_request, list_conversations
+from api.conversation_routes import (
+    fetch_conversation_detail,
+    handle_get_conversation_request,
+    handle_list_conversations_request,
+    list_conversations,
+)
 
 
 def _seed_tenant(conn, tenant_id):
@@ -43,6 +49,15 @@ def _insert_message(conn, tenant_id, conversation_id, content, sent_at, author="
             "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
             "VALUES (gen_random_uuid(), %s, %s, %s, 'text', %s, %s)",
             (tenant_id, conversation_id, author, content, sent_at),
+        )
+
+
+def _seed_draft(conn, tenant_id, conversation_id, text, purpose="confirm_approve", path_chosen=None, booking_id=None, status="pending_approval"):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO drafts (id, tenant_id, conversation_id, booking_id, purpose, path_chosen, versions, status) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s)",
+            (tenant_id, conversation_id, booking_id, purpose, path_chosen, Jsonb([{"text": text, "source": "generated", "at": "2026-01-01T00:00:00Z"}]), status),
         )
 
 
@@ -117,3 +132,117 @@ def test_handle_list_conversations_request_rejects_unauthenticated(db_conn):
 def test_handle_list_conversations_request_rejects_unlinked_user(db_conn):
     result = handle_list_conversations_request(db_conn, _event("no-such-sub"))
     assert result["statusCode"] == 403
+
+
+def test_fetch_conversation_detail_returns_messages_in_order_and_no_pending_draft(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _insert_message(db_conn, tenant_id, conversation_id, "salut", now - timedelta(minutes=5), author="customer")
+    _insert_message(db_conn, tenant_id, conversation_id, "bonjour !", now, author="agent")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert detail["customer_name"] == "Jamal"
+    assert detail["ai_status"] == "auto"
+    assert [m["content"] for m in detail["messages"]] == ["salut", "bonjour !"]
+    assert detail["pending_draft"] is None
+
+
+def test_fetch_conversation_detail_includes_pending_draft(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal", ai_status="paused")
+    _seed_draft(db_conn, tenant_id, conversation_id, "Parfait, merci de votre confirmation !")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert detail["pending_draft"]["text"] == "Parfait, merci de votre confirmation !"
+    assert detail["pending_draft"]["purpose"] == "confirm_approve"
+    assert detail["pending_draft"]["path_chosen"] is None
+
+
+def test_fetch_conversation_detail_ignores_non_pending_drafts(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _seed_draft(db_conn, tenant_id, conversation_id, "deja envoye", status="sent")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert detail["pending_draft"] is None
+
+
+def test_fetch_conversation_detail_returns_none_for_unknown_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(uuid.uuid4()))
+
+    assert detail is None
+
+
+def test_fetch_conversation_detail_returns_none_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(other_conversation_id))
+
+    assert detail is None
+
+
+def test_handle_get_conversation_request_happy_path(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_get_conversation_request(db_conn, _event(cognito_sub, path=f"/conversations/{conversation_id}"))
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["customer_name"] == "Jamal"
+
+
+def test_handle_get_conversation_request_404_for_unknown_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_get_conversation_request(db_conn, _event(cognito_sub, path=f"/conversations/{uuid.uuid4()}"))
+
+    assert result["statusCode"] == 404
+
+
+def test_handle_get_conversation_request_404_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    result = handle_get_conversation_request(db_conn, _event(cognito_sub, path=f"/conversations/{other_conversation_id}"))
+
+    assert result["statusCode"] == 404
+
+
+def test_handle_get_conversation_request_404_for_unmatched_route(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_get_conversation_request(db_conn, _event(cognito_sub, path="/conversations/x/extra"))
+
+    assert result["statusCode"] == 404
