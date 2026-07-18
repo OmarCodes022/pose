@@ -31,6 +31,12 @@ export interface CustomerUpdate {
   blocked?: boolean;
 }
 
+export interface CustomerSearchResult {
+  customer_id: string;
+  display_name: string | null;
+  phone_number: string;
+}
+
 export async function fetchCustomerDetail(client: ApiClient, customerId: string): Promise<CustomerDetail> {
   return client.get<CustomerDetail>(`/customers/${customerId}`);
 }
@@ -41,4 +47,11 @@ export async function updateCustomer(
   updates: CustomerUpdate,
 ): Promise<CustomerDetail> {
   return client.patch<CustomerDetail>(`/customers/${customerId}`, updates);
+}
+
+export async function searchCustomers(client: ApiClient, query: string): Promise<CustomerSearchResult[]> {
+  const { customers } = await client.get<{ customers: CustomerSearchResult[] }>(
+    `/customers?search=${encodeURIComponent(query)}`,
+  );
+  return customers;
 }
