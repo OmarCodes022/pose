@@ -20,6 +20,15 @@ import boto3
 import psycopg
 from shared.db import get_connection
 
+from .availability_routes import (
+    handle_create_exception_request,
+    handle_create_rule_request,
+    handle_delete_exception_request,
+    handle_delete_rule_request,
+    handle_get_availability_request,
+    handle_update_exception_request,
+    handle_update_rule_request,
+)
 from .booking_routes import (
     handle_create_booking_request,
     handle_get_booking_request,
@@ -95,6 +104,20 @@ def route_request(
         return handle_get_booking_request(conn, event)
     if method == "PATCH" and path.startswith("/bookings/"):
         return handle_update_booking_request(conn, event)
+    if path == "/availability" and method == "GET":
+        return handle_get_availability_request(conn, event)
+    if path == "/availability/rules" and method == "POST":
+        return handle_create_rule_request(conn, event)
+    if method == "PATCH" and path.startswith("/availability/rules/"):
+        return handle_update_rule_request(conn, event)
+    if method == "DELETE" and path.startswith("/availability/rules/"):
+        return handle_delete_rule_request(conn, event)
+    if path == "/availability/exceptions" and method == "POST":
+        return handle_create_exception_request(conn, event)
+    if method == "PATCH" and path.startswith("/availability/exceptions/"):
+        return handle_update_exception_request(conn, event)
+    if method == "DELETE" and path.startswith("/availability/exceptions/"):
+        return handle_delete_exception_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
