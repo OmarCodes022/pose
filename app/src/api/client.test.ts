@@ -83,4 +83,23 @@ describe('createApiClient', () => {
 
     await expect(client.patch('/customers/c1', {})).rejects.toMatchObject({ status: 400 });
   });
+
+  it('delete sends a bearer token and no body', async () => {
+    const fetchFn = fakeFetch({ ok: true, json: async () => ({}) });
+    const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
+
+    await client.delete('/availability/rules/r1');
+
+    expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/availability/rules/r1', {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer token-123' },
+    });
+  });
+
+  it('delete throws ApiError with the status code on a non-ok response, without parsing the body', async () => {
+    const fetchFn = fakeFetch({ ok: false, status: 404, json: async () => ({}) });
+    const client = createApiClient('https://api.example.com', () => 'token', fetchFn);
+
+    await expect(client.delete('/availability/rules/r1')).rejects.toMatchObject({ status: 404 });
+  });
 });

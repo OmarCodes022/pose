@@ -7,6 +7,7 @@ describe('draftActions', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ status: 'accepted', action: 'approve' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await approveDraft(client, 'c1', 'd1', 'b1');
@@ -20,6 +21,7 @@ describe('draftActions', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ status: 'accepted', action: 'reject' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await rejectDraft(client, 'c1', 'd1', 'b1');
@@ -33,6 +35,7 @@ describe('draftActions', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ status: 'accepted', action: 'propose' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await proposeDraft(client, 'c1', 'd1', 'b1', '2026-01-02T10:00:00+00:00');
@@ -49,6 +52,7 @@ describe('draftActions', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ status: 'accepted', action: 'regenerate' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await regenerateDraft(client, 'c1', 'd1', 'be more formal');
@@ -64,6 +68,7 @@ describe('draftActions', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ status: 'accepted', action: 'send' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await sendDraft(client, 'c1', 'd1', 'Parfait, merci !');
