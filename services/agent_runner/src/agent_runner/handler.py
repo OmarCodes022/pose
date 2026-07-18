@@ -24,6 +24,7 @@ from shared.language import LanguageGate
 
 from .bedrock_client import AnthropicFallback, ConverseClient
 from .burst import collect_unprocessed_messages, is_latest_unprocessed_message, last_agent_reply_at
+from .confirmation import handle_confirmation_trigger
 from .executor import TOOL_SPECS, Executor
 from .outbound_gate import validate_outbound, write_language_gate_draft
 from .prompt import CustomerSheet, FlowState, ProviderProfile, ServiceSummary, assemble_system_blocks
@@ -32,19 +33,26 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 OutboundSender = Callable[[str, str, str], None]  # (tenant_id, conversation_id, text) -> None
+NotifSender = Callable[[str, str, dict[str, Any]], None]  # (tenant_id, event, payload) -> None
 
 
 @dataclass
 class HandlerDeps:
     conn: psycopg.Connection
     converse_client: ConverseClient
+    classification_client: ConverseClient
     outbound_sender: OutboundSender
+    notif_sender: NotifSender
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     with get_connection() as conn:
         deps = HandlerDeps(
-            conn=conn, converse_client=_build_converse_client(), outbound_sender=_sqs_outbound_sender()
+            conn=conn,
+            converse_client=_build_converse_client(),
+            classification_client=_build_classification_client(),
+            outbound_sender=_sqs_outbound_sender(),
+            notif_sender=_sqs_notif_sender(),
         )
         results = [process_message(json.loads(record["body"]), deps) for record in event.get("Records", [])]
     return {"statusCode": 200, "results": results}
@@ -150,6 +158,27 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     )
 
     system_blocks = assemble_system_blocks(provider, services, flow, customer, active_language, summary)
+
+    with tenant_scope(conn, tenant_id):
+        trigger_result = handle_confirmation_trigger(
+            conn,
+            deps.classification_client,
+            deps.converse_client,
+            tenant_id,
+            conversation_id,
+            customer_id,
+            batch_text,
+            system_blocks,
+            active_language,
+        )
+    if trigger_result.triggered:
+        deps.notif_sender(
+            tenant_id,
+            "confirmation_approval_ready",
+            {"conversation_id": conversation_id, "draft_id": trigger_result.draft_id},
+        )
+        return {"status": "confirmation_pending_approval", "draft_id": trigger_result.draft_id}
+
     conversation_messages = [{"role": "user", "content": [{"text": batch_text}]}]
     executor = Executor(conn, tenant_id, conversation_id, customer_id, active_language)
 
@@ -183,6 +212,13 @@ def _build_converse_client() -> ConverseClient:
     return ConverseClient(model_id, TOOL_SPECS, anthropic_fallback=fallback)
 
 
+def _build_classification_client() -> ConverseClient:
+    # No tools, no fallback: this is a cheap one-word classification call
+    # (section 7.1), not the main conversation - if it is unavailable the
+    # confirmation trigger simply cannot fire, which is a safe failure mode.
+    return ConverseClient(config.get_bedrock_haiku_model_id(), tool_specs=[])
+
+
 def _sqs_outbound_sender() -> OutboundSender:
     sqs = boto3.client("sqs")
     queue_url = os.environ["OUTBOUND_QUEUE_URL"]
@@ -192,6 +228,19 @@ def _sqs_outbound_sender() -> OutboundSender:
             QueueUrl=queue_url,
             MessageBody=json.dumps({"tenant_id": tenant_id, "conversation_id": conversation_id, "text": text}),
             MessageGroupId=conversation_id,
+        )
+
+    return send
+
+
+def _sqs_notif_sender() -> NotifSender:
+    sqs = boto3.client("sqs")
+    queue_url = os.environ["NOTIF_QUEUE_URL"]
+
+    def send(tenant_id: str, event: str, payload: dict[str, Any]) -> None:
+        sqs.send_message(
+            QueueUrl=queue_url,
+            MessageBody=json.dumps({"tenant_id": tenant_id, "event": event, "payload": payload}),
         )
 
     return send

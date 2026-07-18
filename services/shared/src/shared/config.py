@@ -34,5 +34,11 @@ def get_bedrock_model_id() -> str:
     return get_param("bedrock/model_id", with_decryption=False)
 
 
+def get_bedrock_haiku_model_id() -> str:
+    """Cheap side jobs (SPEC.md section 7.1): confirmation-intent
+    classification, draft-edit analysis. Never the main conversation."""
+    return get_param("bedrock/haiku_model_id", with_decryption=False)
+
+
 def get_anthropic_api_key() -> str:
     return get_param("anthropic/api_key")

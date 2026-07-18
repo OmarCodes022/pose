@@ -171,6 +171,7 @@ Resources:
       Environment:
         Variables:
           OUTBOUND_QUEUE_URL: !Ref OutboundQueue
+          NOTIF_QUEUE_URL: !Ref NotifQueue
       Events:
         InboundMessages:
           Type: SQS
