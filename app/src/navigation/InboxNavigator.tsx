@@ -1,0 +1,19 @@
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { ConversationScreen } from '../screens/ConversationScreen';
+import { CustomerSheetScreen } from '../screens/CustomerSheetScreen';
+import { InboxScreen } from '../screens/InboxScreen';
+import type { InboxStackParamList } from './types';
+
+// SPEC.md section 10.1 -> 10.2 -> 10.3: list, drill into a
+// conversation, drill into that customer's sheet.
+const Stack = createNativeStackNavigator<InboxStackParamList>();
+
+export function InboxNavigator() {
+  return (
+    <Stack.Navigator>
+      <Stack.Screen name="InboxList" component={InboxScreen} options={{ title: 'Inbox' }} />
+      <Stack.Screen name="Conversation" component={ConversationScreen} options={{ title: 'Conversation' }} />
+      <Stack.Screen name="CustomerSheet" component={CustomerSheetScreen} options={{ title: 'Customer' }} />
+    </Stack.Navigator>
+  );
+}
