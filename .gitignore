@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Node
+node_modules/
+npm-debug.log*
+*.tsbuildinfo
+
+# SAM / AWS
+.aws-sam/
+samconfig.local.toml
+
+# Env / secrets
+.env
+.env.*
+*.pem
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+
+# Expo / React Native (app scaffold arrives Phase 3)
+.expo/
