@@ -1,6 +1,8 @@
-"""Phase 1 agent tools (SPEC.md section 7.3, scoped to section 15's
-Phase 1 tool list: get_services, check_availability,
-set_captured_data, create_tentative_booking).
+"""Agent tools (SPEC.md section 7.3): get_services, check_availability,
+set_captured_data, create_tentative_booking (Phase 1), plus
+save_customer_detail (section 10.3's CRM auto-enrichment - the agent
+picks up a name or preference naturally in conversation and it
+persists to the customer sheet).
 
 Every tool takes a ToolContext plus the arguments the model supplied
 and talks to Postgres directly - `executor.py` is what wraps each
@@ -229,6 +231,33 @@ def create_tentative_booking(ctx: ToolContext, *, service_id: str, starts_at: st
             "the confirmation_notice step."
         ),
     }
+
+
+_CUSTOMER_DETAIL_FIELDS = {"display_name", "notes"}
+
+
+def save_customer_detail(ctx: ToolContext, *, field: str, value: str) -> dict[str, Any]:
+    if field not in _CUSTOMER_DETAIL_FIELDS:
+        raise ToolError(f"field '{field}' cannot be set via save_customer_detail")
+
+    if field == "notes":
+        # Notes accumulate across conversations rather than overwrite -
+        # a preference picked up today should not erase one from last
+        # month.
+        row = ctx.conn.execute(
+            "SELECT notes FROM customers WHERE tenant_id = %s AND id = %s",
+            (ctx.tenant_id, ctx.customer_id),
+        ).fetchone()
+        existing = (row[0] or "").strip() if row else ""
+        new_value = f"{existing}\n{value}".strip() if existing else value
+    else:
+        new_value = value
+
+    ctx.conn.execute(
+        f"UPDATE customers SET {field} = %s WHERE tenant_id = %s AND id = %s",
+        (new_value, ctx.tenant_id, ctx.customer_id),
+    )
+    return {"field": field, "value": new_value}
 
 
 def _fetch_weekly_rules(conn: psycopg.Connection, tenant_id: str, service_id: str) -> dict[int, list[Interval]]:

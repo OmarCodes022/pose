@@ -22,6 +22,7 @@ from .tools import (
     check_availability,
     create_tentative_booking,
     get_services,
+    save_customer_detail,
     set_captured_data,
 )
 
@@ -89,6 +90,26 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
         }
     },
+    {
+        "toolSpec": {
+            "name": "save_customer_detail",
+            "description": (
+                "Record a customer detail picked up naturally in conversation - their name, or a "
+                "preference/note - so it persists on their customer sheet for future conversations."
+            ),
+            "inputSchema": {
+                "json": {
+                    "type": "object",
+                    "properties": {
+                        "field": {"type": "string", "enum": ["display_name", "notes"]},
+                        "value": {"type": "string"},
+                    },
+                    "required": ["field", "value"],
+                    "additionalProperties": False,
+                }
+            },
+        }
+    },
 ]
 
 _TOOL_FUNCTIONS = {
@@ -96,6 +117,7 @@ _TOOL_FUNCTIONS = {
     "check_availability": lambda ctx, args: check_availability(ctx, **args),
     "set_captured_data": lambda ctx, args: set_captured_data(ctx, **args),
     "create_tentative_booking": lambda ctx, args: create_tentative_booking(ctx, **args),
+    "save_customer_detail": lambda ctx, args: save_customer_detail(ctx, **args),
 }
 
 _TOOL_PARAM_NAMES = {

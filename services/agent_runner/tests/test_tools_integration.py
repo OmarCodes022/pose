@@ -17,6 +17,7 @@ from agent_runner.tools import (
     check_availability,
     create_tentative_booking,
     get_services,
+    save_customer_detail,
     set_captured_data,
 )
 
@@ -232,3 +233,53 @@ def test_executor_only_returns_its_own_tenant_services(db_conn, fixture_ids):
     result = executor("get_services", {})
     assert result.is_error is not True
     assert len(result.content["services"]) == 1
+
+
+def test_save_customer_detail_sets_display_name(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        result = save_customer_detail(ctx, field="display_name", value="Jamal")
+        row = db_conn.execute(
+            "SELECT display_name FROM customers WHERE id = %s", (fixture_ids["customer_id"],)
+        ).fetchone()
+    assert result == {"field": "display_name", "value": "Jamal"}
+    assert row[0] == "Jamal"
+
+
+def test_save_customer_detail_appends_to_existing_notes(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        save_customer_detail(ctx, field="notes", value="prefers evenings")
+        result = save_customer_detail(ctx, field="notes", value="allergic to lavender oil")
+        row = db_conn.execute("SELECT notes FROM customers WHERE id = %s", (fixture_ids["customer_id"],)).fetchone()
+    assert result["value"] == "prefers evenings\nallergic to lavender oil"
+    assert row[0] == "prefers evenings\nallergic to lavender oil"
+
+
+def test_save_customer_detail_rejects_undeclared_field(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])), pytest.raises(ToolError):
+        save_customer_detail(ctx, field="blocked", value="true")
+
+
+def test_executor_save_customer_detail_only_touches_its_own_tenant_customer(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    other_tenant_id = uuid.uuid4()
+    other_customer_id = uuid.uuid4()
+    _seed_tenant(db_conn, other_tenant_id)
+    _seed_customer(db_conn, other_tenant_id, other_customer_id)
+
+    executor = Executor(
+        db_conn, str(fixture_ids["tenant_id"]), str(fixture_ids["conversation_id"]), str(fixture_ids["customer_id"]), "fr"
+    )
+    result = executor("save_customer_detail", {"field": "display_name", "value": "Jamal"})
+    assert result.is_error is not True
+
+    with tenant_scope(db_conn, str(other_tenant_id)):
+        other_row = db_conn.execute(
+            "SELECT display_name FROM customers WHERE id = %s", (other_customer_id,)
+        ).fetchone()
+    assert other_row[0] is None
