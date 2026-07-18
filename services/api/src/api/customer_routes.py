@@ -1,6 +1,8 @@
 """Customer sheet endpoints (SPEC.md section 10.3 CRM): detail with
-booking history, and provider overrides (tags, notes, VIP note,
-block). Same tenant-resolution posture as every other route.
+booking history, provider overrides (tags, notes, VIP note, block),
+and a name/phone search used by the section 10.4 calendar's new-
+booking customer picker. Same tenant-resolution posture as every
+other route.
 """
 from __future__ import annotations
 
@@ -76,6 +78,34 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         "visit_count": visit_count,
         "bookings": bookings,
     }
+
+
+def search_customers(conn: psycopg.Connection, tenant_id: str, query: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, display_name, phone_number FROM customers "
+        "WHERE tenant_id = %s AND (display_name ILIKE %s OR phone_number ILIKE %s) "
+        "ORDER BY display_name NULLS LAST LIMIT 20",
+        (tenant_id, f"%{query}%", f"%{query}%"),
+    ).fetchall()
+    return [
+        {"customer_id": str(customer_id), "display_name": display_name, "phone_number": phone_number}
+        for customer_id, display_name, phone_number in rows
+    ]
+
+
+def handle_search_customers_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    query = (event.get("queryStringParameters") or {}).get("search") or ""
+    if not query.strip():
+        return {"statusCode": 200, "body": json.dumps({"customers": []})}
+
+    with tenant_scope(conn, tenant_id):
+        customers = search_customers(conn, tenant_id, query.strip())
+    return {"statusCode": 200, "body": json.dumps({"customers": customers})}
 
 
 def handle_get_customer_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
