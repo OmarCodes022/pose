@@ -1,9 +1,9 @@
-import { render, screen } from '@testing-library/react-native';
+import { render, screen, waitFor } from '@testing-library/react-native';
 import App from './App';
 
 describe('App', () => {
-  it('renders the inbox tab by default', async () => {
+  it('shows the login screen when signed out', async () => {
     await render(<App />);
-    expect(screen.getAllByText('Inbox').length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText('AI Receptionist')).toBeTruthy());
   });
 });
