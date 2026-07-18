@@ -24,7 +24,7 @@ describe('fetchCustomerDetail', () => {
         },
       ],
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     const result = await fetchCustomerDetail(client, 'cust1');
 
@@ -46,7 +46,7 @@ describe('fetchCustomerDetail', () => {
       visit_count: 0,
       bookings: [],
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     const result = await fetchCustomerDetail(client, 'cust2');
 
@@ -70,7 +70,7 @@ describe('updateCustomer', () => {
       visit_count: 5,
       bookings: [],
     };
-    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail) };
+    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail), delete: jest.fn() };
 
     const result = await updateCustomer(client, 'cust1', { display_name: 'Jamal B.', tags: ['vip'] });
 
@@ -92,7 +92,7 @@ describe('updateCustomer', () => {
       visit_count: 1,
       bookings: [],
     };
-    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail) };
+    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail), delete: jest.fn() };
 
     const result = await updateCustomer(client, 'cust3', { blocked: true });
 
@@ -106,7 +106,7 @@ describe('searchCustomers', () => {
     const results: CustomerSearchResult[] = [
       { customer_id: 'cust1', display_name: 'Jamal Benali', phone_number: '+15551234567' },
     ];
-    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: results }), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: results }), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     const result = await searchCustomers(client, 'jamal');
 
@@ -115,7 +115,7 @@ describe('searchCustomers', () => {
   });
 
   it('url-encodes the search query', async () => {
-    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: [] }), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue({ customers: [] }), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     await searchCustomers(client, 'a b&c');
 

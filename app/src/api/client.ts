@@ -15,6 +15,7 @@ export interface ApiClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
   patch<T>(path: string, body: unknown): Promise<T>;
+  delete(path: string): Promise<void>;
 }
 
 type FetchFn = typeof fetch;
@@ -58,6 +59,13 @@ export function createApiClient(
         body: JSON.stringify(body),
       });
       return parse<T>(response, 'PATCH', path);
+    },
+
+    async delete(path: string): Promise<void> {
+      const response = await fetchFn(`${baseUrl}${path}`, { method: 'DELETE', headers: authHeaders() });
+      if (!response.ok) {
+        throw new ApiError(response.status, `DELETE ${path} failed with status ${response.status}`);
+      }
     },
   };
 }

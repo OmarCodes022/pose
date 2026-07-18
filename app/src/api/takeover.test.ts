@@ -7,6 +7,7 @@ describe('takeover', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ ai_status: 'manual' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await takeoverConversation(client, 'c1');
@@ -20,6 +21,7 @@ describe('takeover', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ ai_status: 'auto' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await resumeConversation(client, 'c1');
@@ -33,6 +35,7 @@ describe('takeover', () => {
       get: jest.fn(),
       post: jest.fn().mockResolvedValue({ message_id: 'm1' }),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await sendManualMessage(client, 'c1', 'On my way, be there in 10.');

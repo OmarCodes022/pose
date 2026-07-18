@@ -26,6 +26,7 @@ describe('fetchBookings', () => {
       get: jest.fn().mockResolvedValue({ bookings }),
       post: jest.fn(),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await fetchBookings(client, '2026-01-01', '2026-01-31');
@@ -39,6 +40,7 @@ describe('fetchBookings', () => {
       get: jest.fn().mockResolvedValue({ bookings: [] }),
       post: jest.fn(),
       patch: jest.fn(),
+      delete: jest.fn(),
     };
 
     const result = await fetchBookings(client, '2026-02-01', '2026-02-28');
@@ -62,7 +64,7 @@ describe('fetchBookingDetail', () => {
       state_history: [{ state: 'confirmed', at: '2026-01-05T09:00:00+00:00', actor: 'provider' }],
       conversation_id: 'conv1',
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     const result = await fetchBookingDetail(client, 'b1');
 
@@ -83,7 +85,7 @@ describe('fetchBookingDetail', () => {
       state_history: [],
       conversation_id: null,
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
     const result = await fetchBookingDetail(client, 'b2');
 
@@ -106,7 +108,7 @@ describe('createBooking', () => {
       state_history: [{ state: 'tentative', at: '2026-01-07T09:00:00+00:00', actor: 'customer' }],
       conversation_id: 'conv2',
     };
-    const client: ApiClient = { get: jest.fn(), post: jest.fn().mockResolvedValue(detail), patch: jest.fn() };
+    const client: ApiClient = { get: jest.fn(), post: jest.fn().mockResolvedValue(detail), patch: jest.fn(), delete: jest.fn() };
     const input = { customer_id: 'cust1', service_id: 'svc1', starts_at: '2026-01-07T10:00:00+00:00' };
 
     const result = await createBooking(client, input);
@@ -130,7 +132,7 @@ describe('updateBooking', () => {
       state_history: [{ state: 'confirmed', at: '2026-01-05T09:00:00+00:00', actor: 'provider' }],
       conversation_id: 'conv1',
     };
-    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail) };
+    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail), delete: jest.fn() };
 
     const result = await updateBooking(client, 'b1', { starts_at: '2026-01-08T12:00:00+00:00' });
 
@@ -154,7 +156,7 @@ describe('updateBooking', () => {
       ],
       conversation_id: 'conv1',
     };
-    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail) };
+    const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(detail), delete: jest.fn() };
 
     const result = await updateBooking(client, 'b1', { state: 'cancelled_manual' });
 
