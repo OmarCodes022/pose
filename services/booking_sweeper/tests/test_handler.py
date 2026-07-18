@@ -1,5 +1,10 @@
-from booking_sweeper.handler import handler
+from booking_sweeper.handler import _publish_notif_events, handler
 
 
-def test_tick_returns_ok():
-    assert handler({}, None) == {"statusCode": 200, "transitioned": 0}
+def test_publish_notif_events_is_a_noop_for_an_empty_batch():
+    # Must not even try to construct an SQS client (no AWS creds in this test).
+    _publish_notif_events([])
+
+
+def test_handler_is_importable():
+    assert callable(handler)

@@ -211,6 +211,9 @@ Resources:
       FunctionName: !Sub rdv-booking-sweeper-${Env}
       CodeUri: ../../services/booking_sweeper
       Handler: booking_sweeper.handler.handler
+      Environment:
+        Variables:
+          NOTIF_QUEUE_URL: !Ref NotifQueue
       Events:
         Tick:
           Type: Schedule
