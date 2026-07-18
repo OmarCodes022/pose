@@ -1,0 +1,136 @@
+"""Customer sheet endpoints (SPEC.md section 10.3 CRM): detail with
+booking history, and provider overrides (tags, notes, VIP note,
+block). Same tenant-resolution posture as every other route.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+import psycopg
+from psycopg.types.json import Jsonb
+from shared.db import tenant_scope
+
+from .auth import RequestError, authenticated_tenant_id
+
+_CUSTOMER_DETAIL_PATTERN = re.compile(r"^/customers/(?P<customer_id>[^/]+)$")
+
+_PATCHABLE_FIELDS = {"display_name", "tags", "notes", "vip_note", "blocked"}
+
+
+def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id: str) -> dict[str, Any] | None:
+    customer_row = conn.execute(
+        "SELECT id, display_name, phone_number, tags, notes, vip_note, blocked, "
+        "no_show_count, expired_count, visit_count "
+        "FROM customers WHERE tenant_id = %s AND id = %s",
+        (tenant_id, customer_id),
+    ).fetchone()
+    if customer_row is None:
+        return None
+    (
+        row_id,
+        display_name,
+        phone_number,
+        tags,
+        notes,
+        vip_note,
+        blocked,
+        no_show_count,
+        expired_count,
+        visit_count,
+    ) = customer_row
+
+    tenant_row = conn.execute("SELECT default_language FROM tenants WHERE id = %s", (tenant_id,)).fetchone()
+    default_language = tenant_row[0] if tenant_row else None
+
+    booking_rows = conn.execute(
+        "SELECT b.id, s.labels, b.starts_at, b.ends_at, b.state "
+        "FROM bookings b JOIN services s ON s.id = b.service_id AND s.tenant_id = b.tenant_id "
+        "WHERE b.tenant_id = %s AND b.customer_id = %s ORDER BY b.starts_at DESC",
+        (tenant_id, customer_id),
+    ).fetchall()
+    bookings = []
+    for booking_id, labels, starts_at, ends_at, state in booking_rows:
+        label = (labels or {}).get(default_language) or next(iter((labels or {}).values()), {})
+        bookings.append(
+            {
+                "booking_id": str(booking_id),
+                "service_name": label.get("name"),
+                "starts_at": starts_at.isoformat(),
+                "ends_at": ends_at.isoformat(),
+                "state": state,
+            }
+        )
+
+    return {
+        "customer_id": str(row_id),
+        "display_name": display_name,
+        "phone_number": phone_number,
+        "tags": list(tags or []),
+        "notes": notes,
+        "vip_note": vip_note,
+        "blocked": blocked,
+        "no_show_count": no_show_count,
+        "expired_count": expired_count,
+        "visit_count": visit_count,
+        "bookings": bookings,
+    }
+
+
+def handle_get_customer_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _CUSTOMER_DETAIL_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    with tenant_scope(conn, tenant_id):
+        detail = fetch_customer_detail(conn, tenant_id, match.group("customer_id"))
+
+    # Unknown and cross-tenant look identical here (RLS already filters
+    # it out of the query) - both a plain 404, never a 403 that would
+    # confirm the id.
+    if detail is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+    return {"statusCode": 200, "body": json.dumps(detail)}
+
+
+def handle_update_customer_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _CUSTOMER_DETAIL_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
+
+    updates = {field: body[field] for field in _PATCHABLE_FIELDS if field in body}
+    if not updates:
+        return {"statusCode": 400, "body": json.dumps({"error": "no updatable fields provided"})}
+
+    customer_id = match.group("customer_id")
+    assignments = ", ".join(f"{field} = %s" for field in updates)
+    values = [Jsonb(value) if field == "tags" else value for field, value in updates.items()]
+
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute(
+            f"UPDATE customers SET {assignments} WHERE tenant_id = %s AND id = %s RETURNING id",
+            (*values, tenant_id, customer_id),
+        ).fetchone()
+        if row is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+        detail = fetch_customer_detail(conn, tenant_id, customer_id)
+
+    return {"statusCode": 200, "body": json.dumps(detail)}
