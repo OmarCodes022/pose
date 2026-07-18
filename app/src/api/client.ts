@@ -14,6 +14,7 @@ export class ApiError extends Error {
 export interface ApiClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
+  patch<T>(path: string, body: unknown): Promise<T>;
 }
 
 type FetchFn = typeof fetch;
@@ -48,6 +49,15 @@ export function createApiClient(
         body: JSON.stringify(body),
       });
       return parse<T>(response, 'POST', path);
+    },
+
+    async patch<T>(path: string, body: unknown): Promise<T> {
+      const response = await fetchFn(`${baseUrl}${path}`, {
+        method: 'PATCH',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return parse<T>(response, 'PATCH', path);
     },
   };
 }

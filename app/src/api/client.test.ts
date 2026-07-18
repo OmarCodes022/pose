@@ -62,4 +62,25 @@ describe('createApiClient', () => {
 
     await expect(client.post('/conversations/c1/drafts/d1/approve', {})).rejects.toMatchObject({ status: 400 });
   });
+
+  it('patch sends a json body with a bearer token', async () => {
+    const fetchFn = fakeFetch({ ok: true, json: async () => ({ blocked: true }) });
+    const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
+
+    const result = await client.patch('/customers/c1', { blocked: true });
+
+    expect(result).toEqual({ blocked: true });
+    expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/customers/c1', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer token-123', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocked: true }),
+    });
+  });
+
+  it('patch throws ApiError with the status code on a non-ok response', async () => {
+    const fetchFn = fakeFetch({ ok: false, status: 400, json: async () => ({}) });
+    const client = createApiClient('https://api.example.com', () => 'token', fetchFn);
+
+    await expect(client.patch('/customers/c1', {})).rejects.toMatchObject({ status: 400 });
+  });
 });

@@ -34,7 +34,7 @@ describe('fetchConversationDetail', () => {
         ],
       },
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
 
     const result = await fetchConversationDetail(client, 'c1');
 
@@ -52,7 +52,7 @@ describe('fetchConversationDetail', () => {
       pending_draft: null,
       flow_progress: { current_step: null, completed_steps: [], steps: [] },
     };
-    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn() };
+    const client: ApiClient = { get: jest.fn().mockResolvedValue(detail), post: jest.fn(), patch: jest.fn() };
 
     const result = await fetchConversationDetail(client, 'c2');
 
