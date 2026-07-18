@@ -1,5 +1,10 @@
-from api.handler import handler
+from api.handler import handler, route_request
 
 
-def test_returns_ok_for_unknown_route():
-    assert handler({}, None) == {"statusCode": 200, "body": "{}"}
+def test_handler_is_importable():
+    assert callable(handler)
+
+
+def test_route_request_returns_404_for_unmatched_route(db_conn):
+    result = route_request(db_conn, lambda message: None, {"path": "/services", "requestContext": {}})
+    assert result["statusCode"] == 404
