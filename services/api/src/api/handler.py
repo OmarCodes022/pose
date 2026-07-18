@@ -2,11 +2,12 @@
 10). REST for CRUD (services, horaires, flow, settings, calendar) and
 WebSocket for live inbox/thread updates, behind API Gateway.
 
-Real routing exists so far only for the five draft-action endpoints
-(SPEC.md section 6) - the rest of the CRUD surface is app-driven work,
-built alongside the screens that need it (section 15 Phase 3).
-route_request() is the testable core; handler() only builds the real
-DB connection and SQS sender.
+Real routing exists so far for the five draft-action endpoints
+(SPEC.md section 6) and the conversations list (section 10.1 Inbox) -
+the rest of the CRUD surface is app-driven work, built alongside the
+screens that need it (section 15 Phase 3). route_request() is the
+testable core; handler() only builds the real DB connection and SQS
+sender.
 """
 import json
 import logging
@@ -17,6 +18,7 @@ import boto3
 import psycopg
 from shared.db import get_connection
 
+from .conversation_routes import handle_list_conversations_request
 from .draft_routes import QueueSender, handle_draft_action_request
 
 logger = logging.getLogger(__name__)
@@ -30,9 +32,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 def route_request(conn: psycopg.Connection, sender: QueueSender, event: dict[str, Any]) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
+    method = event.get("httpMethod")
+
     if "/drafts/" in path:
         return handle_draft_action_request(conn, sender, event)
-    logger.info("api received request for unmatched route %s", path)
+    if path == "/conversations" and method == "GET":
+        return handle_list_conversations_request(conn, event)
+
+    logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
 
 
