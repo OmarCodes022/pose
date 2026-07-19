@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { BaileysTransport, type BaileysAuthState, type BaileysSocketLike } from './baileys-transport.js';
+import { BaileysTransport, type BaileysAuthState, type BaileysSendContent, type BaileysSocketLike } from './baileys-transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { ConnectionEvent, InboundMessage } from './transport.js';
 
 class FakeBaileysSocket implements BaileysSocketLike {
-  sentMessages: { jid: string; content: { text: string } }[] = [];
+  sentMessages: { jid: string; content: BaileysSendContent }[] = [];
   presenceUpdates: { type: string; jid?: string }[] = [];
   private handlers: Record<string, ((arg?: unknown) => void)[]> = {};
 
-  async sendMessage(jid: string, content: { text: string }) {
+  async sendMessage(jid: string, content: BaileysSendContent) {
     this.sentMessages.push({ jid, content });
     return { key: { id: `wa-${this.sentMessages.length}` } };
   }
@@ -143,10 +143,28 @@ describe('BaileysTransport auth state updates', () => {
   });
 });
 
-describe('BaileysTransport unimplemented operations', () => {
-  it('editMessage and deleteMessage reject this pass', async () => {
-    const { transport } = setup();
-    await expect(transport.editMessage('tenant-1', 'wa1', 'new text')).rejects.toThrow();
-    await expect(transport.deleteMessage('tenant-1', 'wa1')).rejects.toThrow();
+describe('BaileysTransport.editMessage', () => {
+  it('resolves the phone number into a jid and sends an edit envelope', async () => {
+    const { socket, transport } = setup();
+    await transport.editMessage('tenant-1', 'c1', 'wa1', 'corrected text');
+    expect(socket.sentMessages).toEqual([
+      {
+        jid: '33600000001@s.whatsapp.net',
+        content: { text: 'corrected text', edit: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa1', fromMe: true } },
+      },
+    ]);
+  });
+});
+
+describe('BaileysTransport.deleteMessage', () => {
+  it('resolves the phone number into a jid and sends a delete envelope', async () => {
+    const { socket, transport } = setup();
+    await transport.deleteMessage('tenant-1', 'c1', 'wa1');
+    expect(socket.sentMessages).toEqual([
+      {
+        jid: '33600000001@s.whatsapp.net',
+        content: { delete: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa1', fromMe: true } },
+      },
+    ]);
   });
 });

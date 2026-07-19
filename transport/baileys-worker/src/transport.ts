@@ -36,8 +36,8 @@ export interface ConnectionEvent {
 export interface Transport {
   sendMessage(message: OutboundMessage): Promise<{ waMessageId: string }>;
   sendTyping(tenantId: string, conversationId: string): Promise<void>;
-  editMessage(tenantId: string, waMessageId: string, newText: string): Promise<void>;
-  deleteMessage(tenantId: string, waMessageId: string): Promise<void>;
+  editMessage(tenantId: string, conversationId: string, waMessageId: string, newText: string): Promise<void>;
+  deleteMessage(tenantId: string, conversationId: string, waMessageId: string): Promise<void>;
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void;
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void;
 }

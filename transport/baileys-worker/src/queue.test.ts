@@ -22,7 +22,7 @@ class FakeSqs implements SqsLike {
 describe('SqsQueueClient.publishInbound', () => {
   it('sends the envelope as json to the inbound queue', async () => {
     const fake = new FakeSqs();
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
     await client.publishInbound({
       tenantId: 't1',
       fromPhoneNumber: '+33600000001',
@@ -47,13 +47,13 @@ describe('SqsQueueClient.publishInbound', () => {
 
 describe('SqsQueueClient.consumeOutbound', () => {
   it('invokes the handler for each received message and deletes it afterward', async () => {
-    const envelope: OutboundEnvelope = { tenantId: 't1', conversationId: 'c1', text: 'bonjour' };
+    const envelope: OutboundEnvelope = { action: 'send', tenant_id: 't1', conversation_id: 'c1', message_id: 'm1', text: 'bonjour' };
     const fake = new FakeSqs([
       {
         Messages: [{ Body: JSON.stringify(envelope), ReceiptHandle: 'rh-1' }],
       },
     ]);
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
 
     const handled: OutboundEnvelope[] = [];
     await client.consumeOutbound(async (message) => {
@@ -68,7 +68,7 @@ describe('SqsQueueClient.consumeOutbound', () => {
 
   it('does nothing when there are no messages to receive', async () => {
     const fake = new FakeSqs([{ Messages: [] }]);
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
 
     const handled: OutboundEnvelope[] = [];
     await client.consumeOutbound(async (message) => {
@@ -76,5 +76,23 @@ describe('SqsQueueClient.consumeOutbound', () => {
     });
 
     expect(handled).toEqual([]);
+  });
+});
+
+describe('SqsQueueClient.publishSendResult', () => {
+  it('sends the result as json to the send-result queue', async () => {
+    const fake = new FakeSqs();
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    await client.publishSendResult({ tenant_id: 't1', message_id: 'm1', wa_message_id: 'wa1' });
+
+    expect(fake.sentCommands).toHaveLength(1);
+    const command = fake.sentCommands[0] as SendMessageCommand;
+    expect(command).toBeInstanceOf(SendMessageCommand);
+    expect(command.input.QueueUrl).toBe('send-result-url');
+    expect(JSON.parse(command.input.MessageBody as string)).toEqual({
+      tenant_id: 't1',
+      message_id: 'm1',
+      wa_message_id: 'wa1',
+    });
   });
 });

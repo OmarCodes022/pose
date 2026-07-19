@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler } from './index.js';
-import type { InboundEnvelope, OutboundEnvelope } from './queue.js';
+import type { InboundEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
 import type { InboundMessage, OutboundMessage } from './transport.js';
 
@@ -52,8 +52,9 @@ describe('makeConnectionStatusHandler', () => {
 });
 
 describe('makeOutboundDispatchHandler', () => {
-  it('sends typing then the message for the envelope conversation', async () => {
+  function setup() {
     const calls: string[] = [];
+    const sendResults: SendResultEnvelope[] = [];
     const handle = makeOutboundDispatchHandler(
       async (tenantId, conversationId) => {
         calls.push(`typing:${tenantId}:${conversationId}`);
@@ -62,10 +63,54 @@ describe('makeOutboundDispatchHandler', () => {
         calls.push(`send:${message.conversationId}:${message.text}`);
         return { waMessageId: 'wa1' };
       },
+      async (tenantId, conversationId, waMessageId, newText) => {
+        calls.push(`edit:${tenantId}:${conversationId}:${waMessageId}:${newText}`);
+      },
+      async (tenantId, conversationId, waMessageId) => {
+        calls.push(`delete:${tenantId}:${conversationId}:${waMessageId}`);
+      },
+      async (result) => {
+        sendResults.push(result);
+      },
       { sleep: async () => {}, random: () => 0 },
     );
-    const envelope: OutboundEnvelope = { tenantId: 't1', conversationId: 'c1', text: 'bonjour' };
+    return { calls, sendResults, handle };
+  }
+
+  it('sends typing then the message for a send envelope, and publishes the send result', async () => {
+    const { calls, sendResults, handle } = setup();
+    const envelope: OutboundEnvelope = { action: 'send', tenant_id: 't1', conversation_id: 'c1', message_id: 'm1', text: 'bonjour' };
     await handle(envelope);
     expect(calls).toEqual(['typing:t1:c1', 'send:c1:bonjour']);
+    expect(sendResults).toEqual([{ tenant_id: 't1', message_id: 'm1', wa_message_id: 'wa1' }]);
+  });
+
+  it('calls editMessage for an edit envelope without dispatch pacing', async () => {
+    const { calls, sendResults, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'edit',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      wa_message_id: 'wa1',
+      text: 'corrected',
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['edit:t1:c1:wa1:corrected']);
+    expect(sendResults).toEqual([]);
+  });
+
+  it('calls deleteMessage for a delete envelope without dispatch pacing', async () => {
+    const { calls, sendResults, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'delete',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      wa_message_id: 'wa1',
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['delete:t1:c1:wa1']);
+    expect(sendResults).toEqual([]);
   });
 });

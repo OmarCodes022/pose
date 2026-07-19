@@ -16,7 +16,7 @@ import { Pool } from 'pg';
 import { BaileysTransport, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
 import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
 import { PgConversationDirectory } from './directory.js';
-import { SqsQueueClient, type InboundEnvelope, type OutboundEnvelope } from './queue.js';
+import { SqsQueueClient, type InboundEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
 import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
 import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage } from './transport.js';
 
@@ -46,24 +46,41 @@ export function makeConnectionStatusHandler(
 export function makeOutboundDispatchHandler(
   sendTyping: (tenantId: string, conversationId: string) => Promise<void>,
   sendMessage: (message: OutboundMessage) => Promise<{ waMessageId: string }>,
+  editMessage: (tenantId: string, conversationId: string, waMessageId: string, newText: string) => Promise<void>,
+  deleteMessage: (tenantId: string, conversationId: string, waMessageId: string) => Promise<void>,
+  publishSendResult: (result: SendResultEnvelope) => Promise<void>,
   dispatchOptions: DispatchOptions = {},
 ): (envelope: OutboundEnvelope) => Promise<void> {
-  return (envelope) =>
-    dispatchWithPacing(
+  return async (envelope) => {
+    if (envelope.action === 'edit') {
+      await editMessage(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_id, envelope.text);
+      return;
+    }
+    if (envelope.action === 'delete') {
+      await deleteMessage(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_id);
+      return;
+    }
+    await dispatchWithPacing(
       envelope.text,
       {
-        sendTyping: () => sendTyping(envelope.tenantId, envelope.conversationId),
+        sendTyping: () => sendTyping(envelope.tenant_id, envelope.conversation_id),
         send: async () => {
-          await sendMessage({
-            tenantId: envelope.tenantId,
-            conversationId: envelope.conversationId,
+          const result = await sendMessage({
+            tenantId: envelope.tenant_id,
+            conversationId: envelope.conversation_id,
             kind: 'text',
             text: envelope.text,
+          });
+          await publishSendResult({
+            tenant_id: envelope.tenant_id,
+            message_id: envelope.message_id,
+            wa_message_id: result.waMessageId,
           });
         },
       },
       dispatchOptions,
     );
+  };
 }
 
 function toSessionStatus(state: ConnectionState): SessionStatus {
@@ -82,17 +99,19 @@ async function main(): Promise<void> {
   const kmsKeyId = requireEnv('KMS_KEY_ID');
   const inboundQueueUrl = requireEnv('INBOUND_QUEUE_URL');
   const outboundQueueUrl = requireEnv('OUTBOUND_QUEUE_URL');
+  const sendResultQueueUrl = requireEnv('SEND_RESULT_QUEUE_URL');
 
   const pool = new Pool({ connectionString: databaseUrl });
   // Session rows are the one table this worker touches directly (RLS,
   // SPEC.md section 8.2); every other tenant-scoped table it reaches
-  // through goes via agent-runner on the other side of the queues.
+  // through goes via agent-runner on the other side of the queues -
+  // including recording a wa_message_id, via the send-result queue.
   await pool.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
 
   const kms = new AwsKmsClient(new KMSClient({}), kmsKeyId);
   const sessions = new EncryptedPgSessionRepository(pool, kms);
   const directory = new PgConversationDirectory(pool);
-  const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl);
+  const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl);
 
   const existingAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null;
   const authState: BaileysAuthState = existingAuthState ?? { creds: initAuthCreds(), keys: {} };
@@ -107,6 +126,9 @@ async function main(): Promise<void> {
   const handleOutbound = makeOutboundDispatchHandler(
     (t, c) => transport.sendTyping(t, c),
     (message) => transport.sendMessage(message),
+    (t, c, waMessageId, newText) => transport.editMessage(t, c, waMessageId, newText),
+    (t, c, waMessageId) => transport.deleteMessage(t, c, waMessageId),
+    (result) => queue.publishSendResult(result),
   );
   // eslint-disable-next-line no-constant-condition
   while (true) {
