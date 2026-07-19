@@ -9,6 +9,7 @@ export interface ConversationMessage {
   sent_at: string;
   wa_message_id: string | null;
   deleted_at: string | null;
+  media_url: string | null;
 }
 
 export interface PendingDraft {

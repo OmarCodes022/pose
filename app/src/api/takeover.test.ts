@@ -1,4 +1,4 @@
-import { takeoverConversation, resumeConversation, sendManualMessage } from './takeover';
+import { takeoverConversation, resumeConversation, sendManualImageMessage, sendManualMessage } from './takeover';
 import type { ApiClient } from './client';
 
 describe('takeover', () => {
@@ -44,5 +44,23 @@ describe('takeover', () => {
       text: 'On my way, be there in 10.',
     });
     expect(result).toEqual({ message_id: 'm1' });
+  });
+
+  it('sendManualImageMessage posts kind, media_s3_key and caption to the messages endpoint', async () => {
+    const client: ApiClient = {
+      get: jest.fn(),
+      post: jest.fn().mockResolvedValue({ message_id: 'm2' }),
+      patch: jest.fn(),
+      delete: jest.fn(),
+    };
+
+    const result = await sendManualImageMessage(client, 'c1', 'tenants/t1/outbound/img1', 'voici la photo');
+
+    expect(client.post).toHaveBeenCalledWith('/conversations/c1/messages', {
+      kind: 'image',
+      media_s3_key: 'tenants/t1/outbound/img1',
+      text: 'voici la photo',
+    });
+    expect(result).toEqual({ message_id: 'm2' });
   });
 });
