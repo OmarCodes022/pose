@@ -329,7 +329,7 @@ Provider phone ── WhatsApp ──► Baileys workers (ECS Fargate, long-runn
                      ┌─────────────┼──────────────┐
                      ▼             ▼              ▼
               RDS Postgres    SQS draft/notif   S3 media
-              (via RDS Proxy)  pipeline
+                              pipeline
                                    │
                                    ▼
                           Lambda notifier ──► push (FCM/APNs)
@@ -349,7 +349,7 @@ Sweep job (EventBridge rate 1min) ──► Lambda booking-sweeper
 | booking-sweeper | Lambda + EventBridge rate(1 min) | Pure logic, no LLM. State transitions on time (§5.2). One sweep, not per-booking schedules |
 | notifier | Lambda | Consumes notif queue → push, badge counts |
 | API | API Gateway + Lambda | REST for CRUD, WebSocket for live inbox/thread updates |
-| DB | RDS Postgres 16 + pgvector-ready, RDS Proxy | RLS on (§8.2) |
+| DB | RDS Postgres 16 + pgvector-ready | RLS on (§8.2). `db.t4g.micro`, no RDS Proxy for the pilot stage (1-3 tenants) - deferred until real concurrency needs it |
 | Cache/queues | SQS only to start | Redis/ElastiCache deferred until a real need appears |
 | Media | S3, KMS-encrypted, presigned URLs | |
 | Secrets | SSM `{env}`-scoped | §8.3 |
