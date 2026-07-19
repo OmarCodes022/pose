@@ -6,11 +6,13 @@ import { ServiceEditScreen } from '../screens/ServiceEditScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TenantSettingsScreen } from '../screens/TenantSettingsScreen';
+import { WhatsAppStatusScreen } from '../screens/WhatsAppStatusScreen';
 import type { SettingsStackParamList } from './types';
 
 // SPEC.md section 10.5: a home menu, then one stack screen per
 // settings area built so far (services, horaires, tenant-level
-// scalar/language/personality settings, flow editor, data & privacy).
+// scalar/language/personality settings, flow editor, data & privacy,
+// WhatsApp session status).
 const Stack = createNativeStackNavigator<SettingsStackParamList>();
 
 export function SettingsNavigator() {
@@ -23,6 +25,7 @@ export function SettingsNavigator() {
       <Stack.Screen name="TenantSettings" component={TenantSettingsScreen} options={{ title: 'Languages & behavior' }} />
       <Stack.Screen name="FlowEditor" component={FlowEditorScreen} options={{ title: 'Conversation flow' }} />
       <Stack.Screen name="DataPrivacy" component={DataPrivacyScreen} options={{ title: 'Data & privacy' }} />
+      <Stack.Screen name="WhatsAppStatus" component={WhatsAppStatusScreen} options={{ title: 'WhatsApp' }} />
     </Stack.Navigator>
   );
 }

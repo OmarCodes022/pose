@@ -23,6 +23,7 @@ function renderSettingsHome() {
         <Stack.Screen name="TenantSettings" component={probe('tenant')} />
         <Stack.Screen name="FlowEditor" component={probe('flow')} />
         <Stack.Screen name="DataPrivacy" component={probe('privacy')} />
+        <Stack.Screen name="WhatsAppStatus" component={probe('whatsapp')} />
       </Stack.Navigator>
     </NavigationContainer>,
   );
@@ -37,6 +38,7 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('Languages & behavior')).toBeTruthy();
     expect(screen.getByText('Conversation flow')).toBeTruthy();
     expect(screen.getByText('Data & privacy')).toBeTruthy();
+    expect(screen.getByText('WhatsApp')).toBeTruthy();
   });
 
   it('navigates to Services', async () => {
@@ -87,5 +89,15 @@ describe('SettingsScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('probe:privacy')).toBeTruthy());
+  });
+
+  it('navigates to WhatsApp', async () => {
+    await renderSettingsHome();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('WhatsApp'));
+    });
+
+    await waitFor(() => expect(screen.getByText('probe:whatsapp')).toBeTruthy());
   });
 });
