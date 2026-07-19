@@ -52,12 +52,12 @@ def _seed_flow_step(conn, tenant_id, order, key, required=True, enabled=True):
         )
 
 
-def _insert_message(conn, tenant_id, conversation_id, content, sent_at, author="customer"):
+def _insert_message(conn, tenant_id, conversation_id, content, sent_at, author="customer", kind="text", media_s3_key=None):
     with tenant_scope(conn, tenant_id):
         conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, 'text', %s, %s)",
-            (tenant_id, conversation_id, author, content, sent_at),
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s)",
+            (tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at),
         )
 
 
@@ -188,6 +188,44 @@ def test_fetch_conversation_detail_ignores_non_pending_drafts(db_conn):
         detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
 
     assert detail["pending_draft"] is None
+
+
+def test_fetch_conversation_detail_presigns_media_url_when_a_message_has_media(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _insert_message(
+        db_conn, tenant_id, conversation_id, "", datetime.now(timezone.utc), kind="image", media_s3_key="tenants/t1/inbound/wa1"
+    )
+
+    presigned = []
+
+    def fake_presign_get(key):
+        presigned.append(key)
+        return f"https://example.test/{key}"
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id), fake_presign_get)
+
+    assert presigned == ["tenants/t1/inbound/wa1"]
+    assert detail["messages"][0]["kind"] == "image"
+    assert detail["messages"][0]["media_url"] == "https://example.test/tenants/t1/inbound/wa1"
+
+
+def test_fetch_conversation_detail_media_url_is_none_without_a_presigner(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _insert_message(
+        db_conn, tenant_id, conversation_id, "", datetime.now(timezone.utc), kind="image", media_s3_key="tenants/t1/inbound/wa1"
+    )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert detail["messages"][0]["media_url"] is None
 
 
 def test_fetch_conversation_detail_returns_none_for_unknown_conversation(db_conn):
