@@ -5,6 +5,7 @@ import { useLayoutEffect, useState } from 'react';
 import { ActivityIndicator, Button, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
+import { deleteMessage, editMessage } from '../api/messageActions';
 import { resumeConversation, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import { ApprovalCard } from '../components/ApprovalCard';
@@ -83,7 +84,13 @@ export function ConversationScreen() {
       <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} client={client} onChanged={invalidate} />
       <ScrollView contentContainerStyle={styles.messages}>
         {data.messages.map((message) => (
-          <MessageBubble key={message.message_id} message={message} />
+          <MessageBubble
+            key={message.message_id}
+            message={message}
+            conversationId={conversationId}
+            client={client}
+            onChanged={invalidate}
+          />
         ))}
       </ScrollView>
       {data.pending_draft && (
@@ -177,12 +184,87 @@ function ComposeBar({ conversationId, client, onSent }: { conversationId: string
   );
 }
 
-function MessageBubble({ message }: { message: ConversationMessage }) {
+function MessageBubble({
+  message,
+  conversationId,
+  client,
+  onChanged,
+}: {
+  message: ConversationMessage;
+  conversationId: string;
+  client: ApiClient;
+  onChanged: () => void;
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState(message.content ?? '');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const bubbleStyle = BUBBLE_STYLE[message.author];
+  // Only a message this side already sent, that WhatsApp has confirmed
+  // (wa_message_id present) and is not already deleted, can be edited
+  // or deleted - matches services/api's message_edit_routes.py checks.
+  const canModify = message.author !== 'customer' && message.kind === 'text' && !!message.wa_message_id && !message.deleted_at;
+
+  if (message.deleted_at) {
+    return (
+      <View style={[styles.bubble, { alignSelf: bubbleStyle.align, backgroundColor: bubbleStyle.background }]}>
+        <Text style={[styles.bubbleText, styles.deletedText, { color: bubbleStyle.textColor }]}>Message deleted</Text>
+      </View>
+    );
+  }
+
+  async function handleSaveEdit() {
+    const trimmed = editText.trim();
+    if (!trimmed) return;
+    setIsSubmitting(true);
+    try {
+      await editMessage(client, conversationId, message.message_id, trimmed);
+      setIsEditing(false);
+      onChanged();
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDelete() {
+    setIsSubmitting(true);
+    try {
+      await deleteMessage(client, conversationId, message.message_id);
+      onChanged();
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (isEditing) {
+    return (
+      <View style={[styles.bubble, { alignSelf: bubbleStyle.align, backgroundColor: bubbleStyle.background }]}>
+        <TextInput style={styles.editInput} value={editText} onChangeText={setEditText} multiline />
+        <View style={styles.bubbleActions}>
+          <Button title="Save" onPress={() => void handleSaveEdit()} disabled={isSubmitting || editText.trim().length === 0} />
+          <Button
+            title="Cancel"
+            onPress={() => {
+              setEditText(message.content ?? '');
+              setIsEditing(false);
+            }}
+            disabled={isSubmitting}
+          />
+        </View>
+      </View>
+    );
+  }
+
   const text = message.kind === 'text' ? (message.content ?? '') : `[${message.kind} attachment]`;
   return (
     <View style={[styles.bubble, { alignSelf: bubbleStyle.align, backgroundColor: bubbleStyle.background }]}>
       <Text style={[styles.bubbleText, { color: bubbleStyle.textColor }]}>{text}</Text>
+      {canModify && (
+        <View style={styles.bubbleActions}>
+          <Button title="Edit" onPress={() => setIsEditing(true)} disabled={isSubmitting} />
+          <Button title="Delete" onPress={() => void handleDelete()} disabled={isSubmitting} />
+        </View>
+      )}
     </View>
   );
 }
@@ -247,5 +329,23 @@ const styles = StyleSheet.create({
   },
   bubbleText: {
     fontSize: 15,
+  },
+  deletedText: {
+    fontStyle: 'italic',
+  },
+  bubbleActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  editInput: {
+    minHeight: 40,
+    maxHeight: 100,
+    fontSize: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e0e0e0',
+    borderRadius: 8,
+    padding: 8,
+    backgroundColor: '#ffffff',
   },
 });
