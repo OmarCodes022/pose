@@ -2,11 +2,13 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { Linking, Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { deleteMessage, editMessage } from '../api/messageActions';
-import { resumeConversation, sendManualMessage, takeoverConversation } from '../api/takeover';
+import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
 import { ConversationScreen } from './ConversationScreen';
@@ -15,6 +17,11 @@ jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
 jest.mock('../api/takeover');
 jest.mock('../api/messageActions');
+jest.mock('../api/media');
+jest.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: jest.fn(),
+  launchImageLibraryAsync: jest.fn(),
+}));
 
 // Jest hoists jest.mock() above imports, but allows referencing
 // identifiers prefixed with "mock" across that boundary - avoids the
@@ -367,5 +374,150 @@ describe('ConversationScreen', () => {
     });
 
     await waitFor(() => expect(deleteMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2'));
+  });
+
+  it('renders an image message with its caption inline', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        {
+          message_id: 'm1',
+          author: 'customer',
+          kind: 'image',
+          content: 'regardez ca',
+          sent_at: '2026-01-01T10:00:00Z',
+          wa_message_id: 'wa1',
+          deleted_at: null,
+          media_url: 'https://example.test/photo.jpg',
+        },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('regardez ca')).toBeTruthy());
+    expect(screen.queryByText('[image attachment]')).toBeNull();
+  });
+
+  it('falls back to the attachment label when an image has no media_url yet', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'image', content: null, sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('[image attachment]')).toBeTruthy());
+  });
+
+  it('renders an audio message with a play/pause player', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'audio', content: null, sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: 'https://example.test/note.ogg' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Voice note')).toBeTruthy());
+    expect(screen.getByText('Play')).toBeTruthy();
+    expect(screen.getByText('Pause')).toBeTruthy();
+  });
+
+  it('renders a document message as a button that opens the file', async () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'document', content: 'contrat.pdf', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: 'https://example.test/contrat.pdf' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('contrat.pdf')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('contrat.pdf'));
+    });
+
+    expect(openUrlSpy).toHaveBeenCalledWith('https://example.test/contrat.pdf');
+    openUrlSpy.mockRestore();
+  });
+
+  it('attaching and sending an image uploads it and sends a manual image message', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true });
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///tmp/photo.jpg', mimeType: 'image/jpeg' }],
+    });
+    (requestMediaUploadUrl as jest.Mock).mockResolvedValue({ media_s3_key: 'tenants/t1/outbound/img1', upload_url: 'https://example.test/upload' });
+    (uploadMediaFile as jest.Mock).mockResolvedValue(undefined);
+    (sendManualImageMessage as jest.Mock).mockResolvedValue({ message_id: 'm1' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Attach')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Attach'));
+    });
+
+    await waitFor(() => expect(requestMediaUploadUrl).toHaveBeenCalledWith(expect.anything(), 'c1', 'image/jpeg'));
+    expect(uploadMediaFile).toHaveBeenCalledWith('https://example.test/upload', 'file:///tmp/photo.jpg', 'image/jpeg');
+    expect(sendManualImageMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'tenants/t1/outbound/img1', '');
+  });
+
+  it('does not upload anything when the user cancels the image picker', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true });
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValue({ canceled: true, assets: null });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Attach')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Attach'));
+    });
+
+    expect(requestMediaUploadUrl).not.toHaveBeenCalled();
   });
 });

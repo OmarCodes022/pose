@@ -23,3 +23,16 @@ export async function sendManualMessage(
 ): Promise<{ message_id: string }> {
   return client.post<{ message_id: string }>(`/conversations/${conversationId}/messages`, { text });
 }
+
+export async function sendManualImageMessage(
+  client: ApiClient,
+  conversationId: string,
+  mediaS3Key: string,
+  caption: string,
+): Promise<{ message_id: string }> {
+  return client.post<{ message_id: string }>(`/conversations/${conversationId}/messages`, {
+    kind: 'image',
+    media_s3_key: mediaS3Key,
+    text: caption,
+  });
+}

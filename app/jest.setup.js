@@ -58,6 +58,15 @@ jest.mock('react-native/Libraries/Components/Switch/Switch', () => {
   return { __esModule: true, default: MockSwitch };
 });
 
+// expo-audio's native module (ExpoAudio) has no host binding under
+// Jest at all - importing it throws before a single test even runs,
+// unlike Switch above which at least renders and fails later. Nothing
+// in these tests needs real playback, only that useAudioPlayer can be
+// called and returns something with play/pause on it.
+jest.mock('expo-audio', () => ({
+  useAudioPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn() })),
+}));
+
 // TanStack Query batches subscriber notifications through a setTimeout
 // by default, which can fire after a test's synchronous body has
 // already returned control past RNTL's act() wrapper - not a bug in
