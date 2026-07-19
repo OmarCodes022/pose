@@ -105,13 +105,15 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     tenant_id = message["tenant_id"]
     conversation_id = message["conversation_id"]
     content = message["content"]
+    kind = message.get("kind", "text")
+    media_s3_key = message.get("media_s3_key")
     sent_at = datetime.fromisoformat(message["sent_at"])
 
     with tenant_scope(conn, tenant_id):
         conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', 'text', %s, %s) ON CONFLICT DO NOTHING",
-            (tenant_id, conversation_id, message.get("wa_message_id"), content, sent_at),
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, sent_at),
         )
 
         if not is_latest_unprocessed_message(conn, tenant_id, conversation_id, sent_at):
