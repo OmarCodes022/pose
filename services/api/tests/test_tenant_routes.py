@@ -37,6 +37,7 @@ def test_fetch_tenant_settings_returns_defaults(db_conn):
     assert settings["confirmation_window_min"] == 45
     assert settings["approval_timeout_behavior"] == "hold"
     assert settings["overbook_ratio"] == 2
+    assert settings["ai_globally_paused"] is False
 
 
 def test_handle_get_tenant_request_happy_path(db_conn):
@@ -154,3 +155,16 @@ def test_handle_update_tenant_request_only_updates_its_own_tenant(db_conn):
     with tenant_scope(db_conn, other_tenant_id):
         other_settings = fetch_tenant_settings(db_conn, str(other_tenant_id))
     assert other_settings["business_name"] == "Chez Test"
+
+
+def test_handle_update_tenant_request_toggles_ai_globally_paused(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"ai_globally_paused": True}))
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["ai_globally_paused"] is True

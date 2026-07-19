@@ -1,9 +1,9 @@
 """Tenant-level settings (SPEC.md section 10.5): languages whitelist +
 default, confirmation window, approval timeout + behavior, overbook
-ratio, quiet hours, and the guided AI personality fields. Always
-"my own tenant" - resolved from the authenticated Cognito user, never
-a path parameter, so there is nothing here for RLS/ownership checks
-to get wrong.
+ratio, quiet hours, the guided AI personality fields, and the section
+10.1 global AI kill switch. Always "my own tenant" - resolved from the
+authenticated Cognito user, never a path parameter, so there is
+nothing here for RLS/ownership checks to get wrong.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ _PATCHABLE_FIELDS = {
     "overbook_ratio",
     "quiet_hours",
     "ai_personality",
+    "ai_globally_paused",
 }
 _JSONB_FIELDS = {"languages", "quiet_hours", "ai_personality"}
 _APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
@@ -38,7 +39,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
     row = conn.execute(
         "SELECT business_name, owner_name, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
-        "quiet_hours, ai_personality FROM tenants WHERE id = %s",
+        "quiet_hours, ai_personality, ai_globally_paused FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
     if row is None:
@@ -56,6 +57,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         overbook_ratio,
         quiet_hours,
         ai_personality,
+        ai_globally_paused,
     ) = row
     return {
         "business_name": business_name,
@@ -70,6 +72,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "overbook_ratio": overbook_ratio,
         "quiet_hours": quiet_hours,
         "ai_personality": ai_personality,
+        "ai_globally_paused": ai_globally_paused,
     }
 
 
