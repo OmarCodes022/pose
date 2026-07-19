@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { BaileysTransport, type BaileysAuthState, type BaileysSendContent, type BaileysSocketLike } from './baileys-transport.js';
+import { BaileysTransport, type BaileysAuthState, type BaileysSendContent, type BaileysSocketLike, type DownloadMedia } from './baileys-transport.js';
 import type { ConversationDirectory } from './directory.js';
+import type { MediaStore } from './media-store.js';
 import type { ConnectionEvent, InboundMessage } from './transport.js';
+
+class FakeMediaStore implements MediaStore {
+  uploaded: { key: string; bytes: Buffer; contentType: string }[] = [];
+  downloadResponses = new Map<string, Buffer>();
+
+  async upload(key: string, bytes: Buffer, contentType: string): Promise<void> {
+    this.uploaded.push({ key, bytes, contentType });
+  }
+
+  async download(key: string): Promise<Buffer> {
+    const bytes = this.downloadResponses.get(key);
+    if (!bytes) throw new Error(`no fake download response for ${key}`);
+    return bytes;
+  }
+}
 
 class FakeBaileysSocket implements BaileysSocketLike {
   sentMessages: { jid: string; content: BaileysSendContent }[] = [];
@@ -35,15 +51,16 @@ class FakeDirectory implements ConversationDirectory {
   }
 }
 
-function setup(phoneNumber = '+33600000001') {
+function setup(phoneNumber = '+33600000001', downloadMedia: DownloadMedia = async () => null) {
   const socket = new FakeBaileysSocket();
   const directory = new FakeDirectory(phoneNumber);
+  const mediaStore = new FakeMediaStore();
   const authUpdates: BaileysAuthState[] = [];
   const authState = { creds: {}, keys: {} } as BaileysAuthState;
-  const transport = new BaileysTransport('tenant-1', authState, () => socket, directory, async (state) => {
+  const transport = new BaileysTransport('tenant-1', authState, () => socket, directory, mediaStore, downloadMedia, async (state) => {
     authUpdates.push(state);
   });
-  return { socket, directory, transport, authUpdates, authState };
+  return { socket, directory, mediaStore, transport, authUpdates, authState };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -58,9 +75,38 @@ describe('BaileysTransport.sendMessage', () => {
     expect(result.waMessageId).toBe('wa-1');
   });
 
-  it('throws for a non-text message this pass', async () => {
+  it('throws when a text message is missing text', async () => {
+    const { transport } = setup();
+    await expect(transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'text' })).rejects.toThrow();
+  });
+
+  it('downloads the image from the media store and sends it with a caption', async () => {
+    const { socket, mediaStore, transport } = setup();
+    const bytes = Buffer.from('fake-image-bytes');
+    mediaStore.downloadResponses.set('tenants/tenant-1/outbound/img1', bytes);
+
+    const result = await transport.sendMessage({
+      tenantId: 'tenant-1',
+      conversationId: 'c1',
+      kind: 'image',
+      text: 'voici la photo',
+      mediaS3Key: 'tenants/tenant-1/outbound/img1',
+    });
+
+    expect(socket.sentMessages).toEqual([{ jid: '33600000001@s.whatsapp.net', content: { image: bytes, caption: 'voici la photo' } }]);
+    expect(result.waMessageId).toBe('wa-1');
+  });
+
+  it('throws when an image message is missing mediaS3Key', async () => {
     const { transport } = setup();
     await expect(transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'image' })).rejects.toThrow();
+  });
+
+  it('throws for an audio or document message this pass', async () => {
+    const { transport } = setup();
+    await expect(
+      transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'audio', mediaS3Key: 'k1' }),
+    ).rejects.toThrow();
   });
 });
 
@@ -111,6 +157,57 @@ describe('BaileysTransport inbound messages', () => {
     });
     await flushMicrotasks();
     expect(received).toHaveLength(0);
+  });
+
+  it('downloads and stores inbound media, then reports mediaS3Key and the caption', async () => {
+    const downloadMedia: DownloadMedia = async () => ({ bytes: Buffer.from('fake-bytes'), contentType: 'image/jpeg' });
+    const { socket, mediaStore, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          message: { imageMessage: { mimetype: 'image/jpeg', caption: 'regardez ca' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: 'image',
+      text: 'regardez ca',
+      mediaS3Key: 'tenants/tenant-1/inbound/wa1',
+    });
+    expect(mediaStore.uploaded).toEqual([{ key: 'tenants/tenant-1/inbound/wa1', bytes: Buffer.from('fake-bytes'), contentType: 'image/jpeg' }]);
+  });
+
+  it('still reports the message with no mediaS3Key when the media download fails', async () => {
+    const downloadMedia: DownloadMedia = async () => null;
+    const { socket, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          message: { audioMessage: { mimetype: 'audio/ogg' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'audio', mediaS3Key: undefined });
   });
 });
 

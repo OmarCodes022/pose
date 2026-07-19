@@ -20,11 +20,11 @@ describe('makeInboundForwarder', () => {
     };
     await forward(message);
     expect(published).toEqual([
-      { tenantId: 't1', fromPhoneNumber: '+33600000001', waMessageId: 'wa1', content: 'salut', sentAt: '2026-01-01T00:00:00Z' },
+      { tenantId: 't1', fromPhoneNumber: '+33600000001', waMessageId: 'wa1', kind: 'text', content: 'salut', mediaS3Key: undefined, sentAt: '2026-01-01T00:00:00Z' },
     ]);
   });
 
-  it('defaults content to an empty string for non-text messages', async () => {
+  it('defaults content to an empty string for non-text messages and carries the mediaS3Key through', async () => {
     const published: InboundEnvelope[] = [];
     const forward = makeInboundForwarder(async (message) => {
       published.push(message);
@@ -34,9 +34,26 @@ describe('makeInboundForwarder', () => {
       waMessageId: 'wa1',
       fromPhoneNumber: '+33600000001',
       kind: 'image',
+      mediaS3Key: 'tenants/t1/inbound/wa1',
       sentAt: '2026-01-01T00:00:00Z',
     });
     expect(published[0]?.content).toBe('');
+    expect(published[0]?.mediaS3Key).toBe('tenants/t1/inbound/wa1');
+  });
+
+  it('does not forward reactions, which are not yet classified as a real kind', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa1',
+      fromPhoneNumber: '+33600000001',
+      kind: 'reaction',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published).toEqual([]);
   });
 });
 
@@ -60,7 +77,7 @@ describe('makeOutboundDispatchHandler', () => {
         calls.push(`typing:${tenantId}:${conversationId}`);
       },
       async (message: OutboundMessage) => {
-        calls.push(`send:${message.conversationId}:${message.text}`);
+        calls.push(`send:${message.conversationId}:${message.kind}:${message.text}:${message.mediaS3Key ?? ''}`);
         return { waMessageId: 'wa1' };
       },
       async (tenantId, conversationId, waMessageId, newText) => {
@@ -79,10 +96,32 @@ describe('makeOutboundDispatchHandler', () => {
 
   it('sends typing then the message for a send envelope, and publishes the send result', async () => {
     const { calls, sendResults, handle } = setup();
-    const envelope: OutboundEnvelope = { action: 'send', tenant_id: 't1', conversation_id: 'c1', message_id: 'm1', text: 'bonjour' };
+    const envelope: OutboundEnvelope = {
+      action: 'send',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      kind: 'text',
+      text: 'bonjour',
+    };
     await handle(envelope);
-    expect(calls).toEqual(['typing:t1:c1', 'send:c1:bonjour']);
+    expect(calls).toEqual(['typing:t1:c1', 'send:c1:text:bonjour:']);
     expect(sendResults).toEqual([{ tenant_id: 't1', message_id: 'm1', wa_message_id: 'wa1' }]);
+  });
+
+  it('carries kind and media_s3_key through for an image send envelope', async () => {
+    const { calls, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'send',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      kind: 'image',
+      text: 'voici la photo',
+      media_s3_key: 'tenants/t1/outbound/img1',
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['typing:t1:c1', 'send:c1:image:voici la photo:tenants/t1/outbound/img1']);
   });
 
   it('calls editMessage for an edit envelope without dispatch pacing', async () => {

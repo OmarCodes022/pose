@@ -9,15 +9,18 @@
  * to verify against a live QR scan later.
  */
 import makeWASocket, {
+  downloadMediaMessage,
   makeCacheableSignalKeyStore,
   type AuthenticationCreds,
   type AuthenticationState,
   type SignalDataSet,
   type SignalDataTypeMap,
   type SignalKeyStore,
+  type WAMessage,
 } from '@whiskeysockets/baileys';
 import type { ConnectionEvent, ConnectionState, InboundMessage, MessageKind, OutboundMessage, Transport } from './transport.js';
 import type { ConversationDirectory } from './directory.js';
+import type { MediaStore } from './media-store.js';
 
 export interface BaileysAuthState {
   creds: AuthenticationCreds;
@@ -30,7 +33,13 @@ export interface BaileysMessageKeyLike {
   fromMe: boolean;
 }
 
-export type BaileysSendContent = { text: string } | { text: string; edit: BaileysMessageKeyLike } | { delete: BaileysMessageKeyLike };
+export type BaileysSendContent =
+  | { text: string }
+  | { text: string; edit: BaileysMessageKeyLike }
+  | { delete: BaileysMessageKeyLike }
+  | { image: Buffer; caption?: string };
+
+export type DownloadMedia = (raw: unknown) => Promise<{ bytes: Buffer; contentType: string } | null>;
 
 export interface BaileysSocketLike {
   sendMessage(jid: string, content: BaileysSendContent): Promise<{ key: { id?: string | null } } | undefined>;
@@ -59,6 +68,8 @@ export class BaileysTransport implements Transport {
     private readonly authState: BaileysAuthState,
     socketFactory: SocketFactory,
     private readonly directory: ConversationDirectory,
+    private readonly mediaStore: MediaStore,
+    private readonly downloadMedia: DownloadMedia,
     private readonly onAuthStateUpdate: (state: BaileysAuthState) => Promise<void> = async () => {},
   ) {
     this.socket = socketFactory(authState);
@@ -70,12 +81,19 @@ export class BaileysTransport implements Transport {
   }
 
   async sendMessage(message: OutboundMessage): Promise<{ waMessageId: string }> {
-    if (message.kind !== 'text' || !message.text) {
-      throw new Error(`unsupported outbound message kind for this pass: ${message.kind}`);
-    }
     const jid = await this.jidFor(message.tenantId, message.conversationId);
-    const result = await this.socket.sendMessage(jid, { text: message.text });
-    return { waMessageId: result?.key.id ?? '' };
+    if (message.kind === 'text') {
+      if (!message.text) throw new Error('text message missing text');
+      const result = await this.socket.sendMessage(jid, { text: message.text });
+      return { waMessageId: result?.key.id ?? '' };
+    }
+    if (message.kind === 'image') {
+      if (!message.mediaS3Key) throw new Error('image message missing mediaS3Key');
+      const bytes = await this.mediaStore.download(message.mediaS3Key);
+      const result = await this.socket.sendMessage(jid, { image: bytes, caption: message.text });
+      return { waMessageId: result?.key.id ?? '' };
+    }
+    throw new Error(`unsupported outbound message kind for this pass: ${message.kind}`);
   }
 
   async sendTyping(tenantId: string, conversationId: string): Promise<void> {
@@ -108,9 +126,45 @@ export class BaileysTransport implements Transport {
 
   private handleInboundUpsert(arg: { messages: unknown[] }): void {
     for (const raw of arg.messages) {
-      const message = fromBaileysMessage(raw as RawBaileysMessage, this.tenantId);
-      if (message) void this.inboundHandler?.(message);
+      void this.processInboundRaw(raw as RawBaileysMessage);
     }
+  }
+
+  private async processInboundRaw(raw: RawBaileysMessage): Promise<void> {
+    const message = await this.fromBaileysMessage(raw);
+    if (message) await this.inboundHandler?.(message);
+  }
+
+  private async fromBaileysMessage(raw: RawBaileysMessage): Promise<InboundMessage | null> {
+    if (raw.key?.fromMe) return null;
+    const remoteJid = raw.key?.remoteJid;
+    if (!remoteJid) return null;
+
+    const waMessageId = raw.key?.id ?? '';
+    const timestampSeconds = Number(raw.messageTimestamp) || Math.floor(Date.now() / 1000);
+    const sentAt = new Date(timestampSeconds * 1000).toISOString();
+    const fromPhoneNumber = jidToPhoneNumber(remoteJid);
+    const content = raw.message ?? {};
+
+    const kind = classifyKind(content);
+    if (!kind) return null;
+
+    if (kind === 'text') {
+      const text = content.conversation ?? content.extendedTextMessage?.text;
+      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt };
+    }
+
+    const mediaS3Key = await this.downloadAndStoreInboundMedia(raw, waMessageId);
+    const caption = kind === 'image' ? content.imageMessage?.caption : kind === 'document' ? content.documentMessage?.caption : undefined;
+    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, sentAt };
+  }
+
+  private async downloadAndStoreInboundMedia(raw: RawBaileysMessage, waMessageId: string): Promise<string | undefined> {
+    const downloaded = await this.downloadMedia(raw);
+    if (!downloaded) return undefined;
+    const key = `tenants/${this.tenantId}/inbound/${waMessageId}`;
+    await this.mediaStore.upload(key, downloaded.bytes, downloaded.contentType);
+    return key;
   }
 
   private handleConnectionUpdate(arg: BaileysConnectionUpdate): void {
@@ -132,29 +186,11 @@ interface RawBaileysMessage {
   message?: {
     conversation?: string;
     extendedTextMessage?: { text?: string };
-    imageMessage?: unknown;
-    audioMessage?: unknown;
-    documentMessage?: unknown;
+    imageMessage?: { mimetype?: string; caption?: string };
+    audioMessage?: { mimetype?: string };
+    documentMessage?: { mimetype?: string; caption?: string };
   } | null;
   messageTimestamp?: number | string | null;
-}
-
-function fromBaileysMessage(raw: RawBaileysMessage, tenantId: string): InboundMessage | null {
-  if (raw.key?.fromMe) return null;
-  const remoteJid = raw.key?.remoteJid;
-  if (!remoteJid) return null;
-
-  const waMessageId = raw.key?.id ?? '';
-  const timestampSeconds = Number(raw.messageTimestamp) || Math.floor(Date.now() / 1000);
-  const sentAt = new Date(timestampSeconds * 1000).toISOString();
-  const fromPhoneNumber = jidToPhoneNumber(remoteJid);
-  const content = raw.message ?? {};
-
-  const kind = classifyKind(content);
-  if (!kind) return null;
-
-  const text = content.conversation ?? content.extendedTextMessage?.text;
-  return { tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt };
 }
 
 function classifyKind(content: NonNullable<RawBaileysMessage['message']>): MessageKind | null {
@@ -217,4 +253,29 @@ export function createBaileysSocketFactory(logger?: Parameters<typeof makeCachea
     };
     return makeWASocket({ auth }) as unknown as BaileysSocketLike;
   };
+}
+
+/**
+ * The other real, un-exercised-this-pass boundary: actually calls
+ * Baileys' downloadMediaMessage to fetch and decrypt inbound media
+ * bytes. Swallows download failures into a null result rather than
+ * throwing - a media message we could not fetch still gets recorded
+ * as a message (just without mediaS3Key), rather than dropping the
+ * whole inbound event.
+ */
+export function createBaileysMediaDownloader(): DownloadMedia {
+  return async (raw: unknown) => {
+    try {
+      const bytes = await downloadMediaMessage(raw as WAMessage, 'buffer', {});
+      const contentType = mimetypeOf(raw as RawBaileysMessage) ?? 'application/octet-stream';
+      return { bytes, contentType };
+    } catch {
+      return null;
+    }
+  };
+}
+
+function mimetypeOf(raw: RawBaileysMessage): string | undefined {
+  const content = raw.message ?? {};
+  return content.imageMessage?.mimetype ?? content.audioMessage?.mimetype ?? content.documentMessage?.mimetype;
 }
