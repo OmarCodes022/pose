@@ -110,11 +110,16 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     sent_at = datetime.fromisoformat(message["sent_at"])
 
     with tenant_scope(conn, tenant_id):
-        conn.execute(
+        inserted = conn.execute(
             "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
             "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, sent_at),
         )
+        # ON CONFLICT DO NOTHING means a duplicate queue delivery of the
+        # same wa_message_id inserts nothing - only notify live viewers
+        # once, on the delivery that actually created the row.
+        if inserted.rowcount > 0:
+            deps.notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
 
         if not is_latest_unprocessed_message(conn, tenant_id, conversation_id, sent_at):
             return {"status": "skipped_burst"}
@@ -176,6 +181,7 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
             (message_id, tenant_id, conversation_id, gate_result.text, active_language),
         )
 
+    deps.notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
     deps.outbound_sender(tenant_id, conversation_id, message_id, gate_result.text)
     return {"status": "sent", "text": gate_result.text}
 

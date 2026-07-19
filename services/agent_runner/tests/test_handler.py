@@ -94,6 +94,43 @@ def test_process_message_sends_reply_and_persists_it(db_conn):
     assert str(rows[-1][0]) == sent_message_id
 
 
+def test_process_message_publishes_message_created_for_the_inbound_and_the_reply(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("Bonjour, comment puis-je vous aider ?"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda tenant, event, payload: notified.append((tenant, event, payload)),
+    )
+    process_message(_message(tenant_id, conversation_id), deps)
+
+    assert [event for _, event, _ in notified] == ["message_created", "message_created"]
+    assert all(payload == {"conversation_id": str(conversation_id)} for _, _, payload in notified)
+
+
+def test_process_message_does_not_publish_message_created_for_a_duplicate_delivery(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
+
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda tenant, event, payload: notified.append((tenant, event, payload)),
+    )
+    duplicate_message = _message(tenant_id, conversation_id, wa_message_id="wa-dup")
+    process_message(duplicate_message, deps)
+    process_message(duplicate_message, deps)
+
+    assert len(notified) == 1
+
+
 def test_process_message_persists_kind_and_media_s3_key_for_an_inbound_media_message(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
@@ -224,7 +261,7 @@ def test_process_message_routes_to_confirmation_trigger_instead_of_a_normal_repl
 
     assert result["status"] == "confirmation_pending_approval"
     assert main_client.calls == 1  # the draft, not a full reply
-    assert notified and notified[0][1] == "confirmation_approval_ready"
+    assert [event for _, event, _ in notified] == ["message_created", "confirmation_approval_ready"]
 
     with tenant_scope(db_conn, tenant_id):
         ai_status = db_conn.execute(
