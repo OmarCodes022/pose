@@ -45,6 +45,7 @@ export interface SessionRepository {
   save(tenantId: string, authState: unknown, status: SessionStatus): Promise<void>;
   load(tenantId: string): Promise<unknown | null>;
   updateStatus(tenantId: string, status: SessionStatus): Promise<void>;
+  updateQrCode(tenantId: string, qrCode: string): Promise<void>;
 }
 
 export class EncryptedPgSessionRepository implements SessionRepository {
@@ -72,9 +73,24 @@ export class EncryptedPgSessionRepository implements SessionRepository {
   }
 
   async updateStatus(tenantId: string, status: SessionStatus): Promise<void> {
-    await this.pool.query('UPDATE wa_sessions SET status = $1, last_seen_at = now() WHERE tenant_id = $2', [
+    // A pending QR is only ever meaningful while status stays
+    // 'connecting' - any status change (linked, disconnected, banned)
+    // makes whatever code was on screen stale, so it is always cleared
+    // here rather than tracked separately.
+    await this.pool.query('UPDATE wa_sessions SET status = $1, qr_code = NULL, last_seen_at = now() WHERE tenant_id = $2', [
       status,
       tenantId,
     ]);
+  }
+
+  async updateQrCode(tenantId: string, qrCode: string): Promise<void> {
+    // Upsert, not a plain UPDATE: the very first QR for a brand-new
+    // tenant can arrive before any wa_sessions row exists yet, if the
+    // link-triggering endpoint has not pre-created one.
+    await this.pool.query(
+      "INSERT INTO wa_sessions (tenant_id, qr_code, status, last_seen_at) VALUES ($1, $2, 'connecting', now()) " +
+        'ON CONFLICT (tenant_id) DO UPDATE SET qr_code = $2, status = \'connecting\', last_seen_at = now()',
+      [tenantId, qrCode],
+    );
   }
 }
