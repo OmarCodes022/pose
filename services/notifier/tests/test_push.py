@@ -89,3 +89,15 @@ def test_deliver_is_a_noop_when_no_tokens_registered(db_conn):
 
     assert count == 0
     assert sent_batches == []
+
+
+def test_deliver_skips_push_for_events_outside_the_fixed_section_13_list(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant_with_tokens(db_conn, tenant_id, ["ExponentPushToken[aaa]"])
+
+    sent_batches = []
+    with tenant_scope(db_conn, tenant_id):
+        count = deliver(db_conn, sent_batches.append, NotifMessage(str(tenant_id), "message_created", {"conversation_id": "c1"}))
+
+    assert count == 0
+    assert sent_batches == []
