@@ -16,6 +16,7 @@ import psycopg
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
+from .rate_limit import check_and_increment
 
 _MEDIA_UPLOAD_URL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/media-upload-url$")
 
@@ -35,6 +36,11 @@ def handle_create_media_upload_url_request(
         tenant_id = authenticated_tenant_id(conn, event)
     except RequestError as exc:
         return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    # SPEC.md section 15 Phase 4: each upload url is an S3 write a
+    # provider could otherwise hammer for free.
+    if not check_and_increment(conn, tenant_id, "media_upload", limit=20, window_seconds=60):
+        return {"statusCode": 429, "body": json.dumps({"error": "too many uploads, slow down"})}
 
     try:
         body = json.loads(event.get("body") or "{}")
