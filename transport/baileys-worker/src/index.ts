@@ -8,14 +8,16 @@
  * consume loop. The three make*Handler functions it wires together
  * are the testable core, exercised with fakes in index.test.ts.
  */
+import { S3Client } from '@aws-sdk/client-s3';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { initAuthCreds } from '@whiskeysockets/baileys';
 import { Pool } from 'pg';
 
-import { BaileysTransport, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
+import { BaileysTransport, createBaileysMediaDownloader, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
 import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
 import { PgConversationDirectory } from './directory.js';
+import { S3MediaStore } from './media-store.js';
 import { SqsQueueClient, type InboundEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
 import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
 import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage } from './transport.js';
@@ -24,11 +26,18 @@ export function makeInboundForwarder(
   publishInbound: (message: InboundEnvelope) => Promise<void>,
 ): (message: InboundMessage) => Promise<void> {
   return async (message) => {
+    // Reactions are not classified by BaileysTransport today (SPEC.md
+    // section 9.6 leaves them for later) - the branch exists so this
+    // stays correct the day that changes, rather than silently
+    // mis-forwarding a reaction as some other kind.
+    if (message.kind === 'reaction') return;
     await publishInbound({
       tenantId: message.tenantId,
       fromPhoneNumber: message.fromPhoneNumber,
       waMessageId: message.waMessageId,
+      kind: message.kind,
       content: message.text ?? '',
+      mediaS3Key: message.mediaS3Key,
       sentAt: message.sentAt,
     });
   };
@@ -68,8 +77,9 @@ export function makeOutboundDispatchHandler(
           const result = await sendMessage({
             tenantId: envelope.tenant_id,
             conversationId: envelope.conversation_id,
-            kind: 'text',
+            kind: envelope.kind,
             text: envelope.text,
+            mediaS3Key: envelope.media_s3_key,
           });
           await publishSendResult({
             tenant_id: envelope.tenant_id,
@@ -100,6 +110,7 @@ async function main(): Promise<void> {
   const inboundQueueUrl = requireEnv('INBOUND_QUEUE_URL');
   const outboundQueueUrl = requireEnv('OUTBOUND_QUEUE_URL');
   const sendResultQueueUrl = requireEnv('SEND_RESULT_QUEUE_URL');
+  const mediaBucketName = requireEnv('MEDIA_BUCKET_NAME');
 
   const pool = new Pool({ connectionString: databaseUrl });
   // Session rows are the one table this worker touches directly (RLS,
@@ -112,13 +123,22 @@ async function main(): Promise<void> {
   const sessions = new EncryptedPgSessionRepository(pool, kms);
   const directory = new PgConversationDirectory(pool);
   const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl);
+  const mediaStore = new S3MediaStore(new S3Client({}), mediaBucketName);
 
   const existingAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null;
   const authState: BaileysAuthState = existingAuthState ?? { creds: initAuthCreds(), keys: {} };
 
-  const transport = new BaileysTransport(tenantId, authState, createBaileysSocketFactory(), directory, async (state) => {
-    await sessions.save(tenantId, state, 'linked');
-  });
+  const transport = new BaileysTransport(
+    tenantId,
+    authState,
+    createBaileysSocketFactory(),
+    directory,
+    mediaStore,
+    createBaileysMediaDownloader(),
+    async (state) => {
+      await sessions.save(tenantId, state, 'linked');
+    },
+  );
 
   transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
   transport.onConnectionEvent(makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), tenantId));
