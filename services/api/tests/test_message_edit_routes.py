@@ -6,6 +6,10 @@ from shared.db import tenant_scope
 from api.message_edit_routes import handle_delete_message_request, handle_edit_message_request
 
 
+def _noop_notif(tenant_id, event, payload):
+    pass
+
+
 def _seed_tenant(conn, tenant_id):
     cognito_sub = f"sub-{uuid.uuid4()}"
     with tenant_scope(conn, tenant_id):
@@ -62,6 +66,7 @@ def test_edit_message_updates_content_and_enqueues(db_conn):
     result = handle_edit_message_request(
         db_conn,
         sent.append,
+        _noop_notif,
         _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "corrected"}'),
     )
 
@@ -81,6 +86,24 @@ def test_edit_message_updates_content_and_enqueues(db_conn):
     assert content == "corrected"
 
 
+def test_edit_message_publishes_message_updated(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id)
+    message_id = _seed_message(db_conn, tenant_id, conversation_id)
+
+    notified = []
+    handle_edit_message_request(
+        db_conn,
+        lambda envelope: None,
+        lambda t, e, p: notified.append((t, e, p)),
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "corrected"}'),
+    )
+
+    assert notified == [(str(tenant_id), "message_updated", {"conversation_id": str(conversation_id), "message_id": str(message_id)})]
+
+
 def test_edit_message_rejects_blank_text(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
@@ -89,7 +112,7 @@ def test_edit_message_rejects_blank_text(db_conn):
     message_id = _seed_message(db_conn, tenant_id, conversation_id)
 
     result = handle_edit_message_request(
-        db_conn, lambda envelope: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "  "}')
+        db_conn, lambda envelope: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "  "}')
     )
 
     assert result["statusCode"] == 400
@@ -104,6 +127,7 @@ def test_edit_message_404_for_unknown_message(db_conn):
     result = handle_edit_message_request(
         db_conn,
         lambda envelope: None,
+        _noop_notif,
         _event(cognito_sub, f"/conversations/{conversation_id}/messages/{uuid.uuid4()}", body='{"text": "hi"}'),
     )
 
@@ -118,7 +142,7 @@ def test_edit_message_403_for_customer_message(db_conn):
     message_id = _seed_message(db_conn, tenant_id, conversation_id, author="customer")
 
     result = handle_edit_message_request(
-        db_conn, lambda envelope: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
+        db_conn, lambda envelope: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
     )
 
     assert result["statusCode"] == 403
@@ -132,7 +156,7 @@ def test_edit_message_409_when_not_sent_yet(db_conn):
     message_id = _seed_message(db_conn, tenant_id, conversation_id, wa_message_id=None)
 
     result = handle_edit_message_request(
-        db_conn, lambda envelope: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
+        db_conn, lambda envelope: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
     )
 
     assert result["statusCode"] == 409
@@ -146,7 +170,7 @@ def test_edit_message_409_when_already_deleted(db_conn):
     message_id = _seed_message(db_conn, tenant_id, conversation_id, deleted_at=True)
 
     result = handle_edit_message_request(
-        db_conn, lambda envelope: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
+        db_conn, lambda envelope: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}", body='{"text": "hi"}')
     )
 
     assert result["statusCode"] == 409
@@ -161,7 +185,7 @@ def test_delete_message_marks_deleted_at_and_enqueues(db_conn):
 
     sent = []
     result = handle_delete_message_request(
-        db_conn, sent.append, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}")
+        db_conn, sent.append, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}")
     )
 
     assert result["statusCode"] == 200
@@ -180,6 +204,24 @@ def test_delete_message_marks_deleted_at_and_enqueues(db_conn):
     assert deleted_at is not None
 
 
+def test_delete_message_publishes_message_updated(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id)
+    message_id = _seed_message(db_conn, tenant_id, conversation_id)
+
+    notified = []
+    handle_delete_message_request(
+        db_conn,
+        lambda envelope: None,
+        lambda t, e, p: notified.append((t, e, p)),
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}"),
+    )
+
+    assert notified == [(str(tenant_id), "message_updated", {"conversation_id": str(conversation_id), "message_id": str(message_id)})]
+
+
 def test_delete_message_404_for_another_tenant_message(db_conn):
     tenant_id = uuid.uuid4()
     other_tenant_id = uuid.uuid4()
@@ -190,7 +232,7 @@ def test_delete_message_404_for_another_tenant_message(db_conn):
     other_message_id = _seed_message(db_conn, other_tenant_id, other_conversation_id)
 
     result = handle_delete_message_request(
-        db_conn, lambda envelope: None, _event(cognito_sub, f"/conversations/{other_conversation_id}/messages/{other_message_id}")
+        db_conn, lambda envelope: None, _noop_notif, _event(cognito_sub, f"/conversations/{other_conversation_id}/messages/{other_message_id}")
     )
 
     assert result["statusCode"] == 404

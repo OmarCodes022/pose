@@ -15,6 +15,10 @@ from api.booking_routes import (
 )
 
 
+def _noop_notif(tenant_id, event, payload):
+    pass
+
+
 def _seed_tenant(conn, tenant_id, timezone_name="Europe/Paris", default_language="fr"):
     cognito_sub = f"sub-{uuid.uuid4()}"
     with tenant_scope(conn, tenant_id):
@@ -218,6 +222,7 @@ def test_handle_create_booking_request_creates_confirmed_booking_with_no_flow_ga
 
     result = handle_create_booking_request(
         db_conn,
+        _noop_notif,
         _event(
             cognito_sub,
             "/bookings",
@@ -240,6 +245,30 @@ def test_handle_create_booking_request_creates_confirmed_booking_with_no_flow_ga
     assert (ends_at - starts_at) == timedelta(minutes=60)
 
 
+def test_handle_create_booking_request_publishes_booking_created(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id)
+    service_id = uuid.uuid4()
+    _seed_service(db_conn, tenant_id, service_id)
+
+    notified = []
+    result = handle_create_booking_request(
+        db_conn,
+        lambda t, e, p: notified.append((t, e, p)),
+        _event(
+            cognito_sub,
+            "/bookings",
+            method="POST",
+            body=json.dumps({"customer_id": str(customer_id), "service_id": str(service_id), "starts_at": "2026-03-05T09:00:00+00:00"}),
+        ),
+    )
+
+    body = json.loads(result["body"])
+    assert notified == [(str(tenant_id), "booking_created", {"booking_id": body["booking_id"]})]
+
+
 def test_handle_create_booking_request_rejects_unknown_service(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
@@ -248,6 +277,7 @@ def test_handle_create_booking_request_rejects_unknown_service(db_conn):
 
     result = handle_create_booking_request(
         db_conn,
+        _noop_notif,
         _event(
             cognito_sub,
             "/bookings",
@@ -272,6 +302,7 @@ def test_handle_update_booking_request_reschedules_and_recomputes_ends_at(db_con
 
     result = handle_update_booking_request(
         db_conn,
+        _noop_notif,
         _event(
             cognito_sub, f"/bookings/{booking_id}", method="PATCH", body=json.dumps({"starts_at": "2026-03-06T10:00:00+00:00"})
         ),
@@ -281,6 +312,25 @@ def test_handle_update_booking_request_reschedules_and_recomputes_ends_at(db_con
     body = json.loads(result["body"])
     assert datetime.fromisoformat(body["starts_at"]) == datetime(2026, 3, 6, 10, 0, tzinfo=timezone.utc)
     assert datetime.fromisoformat(body["ends_at"]) == datetime(2026, 3, 6, 10, 30, tzinfo=timezone.utc)
+
+
+def test_handle_update_booking_request_publishes_booking_updated(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id)
+    service_id = uuid.uuid4()
+    _seed_service(db_conn, tenant_id, service_id)
+    booking_id = _seed_booking(db_conn, tenant_id, customer_id, service_id, datetime(2026, 3, 5, 9, 0, tzinfo=timezone.utc))
+
+    notified = []
+    handle_update_booking_request(
+        db_conn,
+        lambda t, e, p: notified.append((t, e, p)),
+        _event(cognito_sub, f"/bookings/{booking_id}", method="PATCH", body=json.dumps({"state": "cancelled_manual"})),
+    )
+
+    assert notified == [(str(tenant_id), "booking_updated", {"booking_id": str(booking_id)})]
 
 
 def test_handle_update_booking_request_cancels_and_appends_state_history(db_conn):
@@ -294,6 +344,7 @@ def test_handle_update_booking_request_cancels_and_appends_state_history(db_conn
 
     result = handle_update_booking_request(
         db_conn,
+        _noop_notif,
         _event(cognito_sub, f"/bookings/{booking_id}", method="PATCH", body=json.dumps({"state": "cancelled_manual"})),
     )
 
@@ -313,7 +364,7 @@ def test_handle_update_booking_request_rejects_other_state_values(db_conn):
     booking_id = _seed_booking(db_conn, tenant_id, customer_id, service_id, datetime(2026, 3, 5, 9, 0, tzinfo=timezone.utc))
 
     result = handle_update_booking_request(
-        db_conn, _event(cognito_sub, f"/bookings/{booking_id}", method="PATCH", body=json.dumps({"state": "confirmed"}))
+        db_conn, _noop_notif, _event(cognito_sub, f"/bookings/{booking_id}", method="PATCH", body=json.dumps({"state": "confirmed"}))
     )
 
     assert result["statusCode"] == 400
@@ -333,7 +384,7 @@ def test_handle_update_booking_request_404_for_another_tenant_booking(db_conn):
     )
 
     result = handle_update_booking_request(
-        db_conn, _event(cognito_sub, f"/bookings/{other_booking_id}", method="PATCH", body=json.dumps({"state": "cancelled_manual"}))
+        db_conn, _noop_notif, _event(cognito_sub, f"/bookings/{other_booking_id}", method="PATCH", body=json.dumps({"state": "cancelled_manual"}))
     )
 
     assert result["statusCode"] == 404

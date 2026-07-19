@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
+from .notify import NotifSender
 
 _BOOKING_DETAIL_PATTERN = re.compile(r"^/bookings/(?P<booking_id>[^/]+)$")
 
@@ -145,7 +146,7 @@ def handle_get_booking_request(conn: psycopg.Connection, event: dict[str, Any]) 
     return {"statusCode": 200, "body": json.dumps(detail)}
 
 
-def handle_create_booking_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+def handle_create_booking_request(conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any]) -> dict[str, Any]:
     try:
         tenant_id = authenticated_tenant_id(conn, event)
     except RequestError as exc:
@@ -201,10 +202,11 @@ def handle_create_booking_request(conn: psycopg.Connection, event: dict[str, Any
         ).fetchone()
         detail = fetch_booking_detail(conn, tenant_id, str(booking_row[0]))
 
+    notif_sender(tenant_id, "booking_created", {"booking_id": detail["booking_id"]})
     return {"statusCode": 201, "body": json.dumps(detail)}
 
 
-def handle_update_booking_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+def handle_update_booking_request(conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any]) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _BOOKING_DETAIL_PATTERN.match(path)
     if match is None:
@@ -267,4 +269,5 @@ def handle_update_booking_request(conn: psycopg.Connection, event: dict[str, Any
 
         detail = fetch_booking_detail(conn, tenant_id, booking_id)
 
+    notif_sender(tenant_id, "booking_updated", {"booking_id": booking_id})
     return {"statusCode": 200, "body": json.dumps(detail)}

@@ -10,6 +10,10 @@ from api.conversation_actions import (
 )
 
 
+def _noop_notif(tenant_id, event, payload):
+    pass
+
+
 def _seed_tenant(conn, tenant_id):
     cognito_sub = f"sub-{uuid.uuid4()}"
     with tenant_scope(conn, tenant_id):
@@ -55,17 +59,31 @@ def test_takeover_sets_ai_status_manual(db_conn):
     conversation_id = uuid.uuid4()
     _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
 
-    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{conversation_id}/takeover"))
+    result = handle_takeover_request(db_conn, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/takeover"))
 
     assert result["statusCode"] == 200
     assert _ai_status(db_conn, tenant_id, conversation_id) == "manual"
+
+
+def test_takeover_publishes_ai_status_changed(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    notified = []
+    handle_takeover_request(
+        db_conn, lambda t, e, p: notified.append((t, e, p)), _event(cognito_sub, f"/conversations/{conversation_id}/takeover")
+    )
+
+    assert notified == [(str(tenant_id), "ai_status_changed", {"conversation_id": str(conversation_id), "ai_status": "manual"})]
 
 
 def test_takeover_404_for_unknown_conversation(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
 
-    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{uuid.uuid4()}/takeover"))
+    result = handle_takeover_request(db_conn, _noop_notif, _event(cognito_sub, f"/conversations/{uuid.uuid4()}/takeover"))
 
     assert result["statusCode"] == 404
 
@@ -78,7 +96,7 @@ def test_takeover_404_for_another_tenant_conversation(db_conn):
     other_conversation_id = uuid.uuid4()
     _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
 
-    result = handle_takeover_request(db_conn, _event(cognito_sub, f"/conversations/{other_conversation_id}/takeover"))
+    result = handle_takeover_request(db_conn, _noop_notif, _event(cognito_sub, f"/conversations/{other_conversation_id}/takeover"))
 
     assert result["statusCode"] == 404
 
@@ -89,7 +107,7 @@ def test_resume_sets_ai_status_auto(db_conn):
     conversation_id = uuid.uuid4()
     _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal", ai_status="manual")
 
-    result = handle_resume_request(db_conn, _event(cognito_sub, f"/conversations/{conversation_id}/resume"))
+    result = handle_resume_request(db_conn, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/resume"))
 
     assert result["statusCode"] == 200
     assert _ai_status(db_conn, tenant_id, conversation_id) == "auto"
@@ -107,7 +125,7 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
         sent.append(envelope)
 
     result = handle_send_manual_message_request(
-        db_conn, sender, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "a bientot"}')
+        db_conn, sender, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "a bientot"}')
     )
 
     assert result["statusCode"] == 202
@@ -125,6 +143,23 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
     assert row == ("provider", "text", "a bientot")
 
 
+def test_send_manual_message_publishes_message_created(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    notified = []
+    handle_send_manual_message_request(
+        db_conn,
+        lambda envelope: None,
+        lambda t, e, p: notified.append((t, e, p)),
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "a bientot"}'),
+    )
+
+    assert notified == [(str(tenant_id), "message_created", {"conversation_id": str(conversation_id)})]
+
+
 def test_send_manual_message_sends_an_image_with_a_caption(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
@@ -135,6 +170,7 @@ def test_send_manual_message_sends_an_image_with_a_caption(db_conn):
     result = handle_send_manual_message_request(
         db_conn,
         sent.append,
+        _noop_notif,
         _event(
             cognito_sub,
             f"/conversations/{conversation_id}/messages",
@@ -163,6 +199,7 @@ def test_send_manual_message_rejects_an_image_without_media_s3_key(db_conn):
     result = handle_send_manual_message_request(
         db_conn,
         lambda envelope: None,
+        _noop_notif,
         _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"kind": "image"}'),
     )
 
@@ -178,6 +215,7 @@ def test_send_manual_message_rejects_an_unsupported_kind(db_conn):
     result = handle_send_manual_message_request(
         db_conn,
         lambda envelope: None,
+        _noop_notif,
         _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"kind": "audio", "media_s3_key": "k1"}'),
     )
 
@@ -191,7 +229,7 @@ def test_send_manual_message_rejects_blank_text(db_conn):
     _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
 
     result = handle_send_manual_message_request(
-        db_conn, lambda *a: None, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "   "}')
+        db_conn, lambda *a: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "   "}')
     )
 
     assert result["statusCode"] == 400
@@ -206,7 +244,7 @@ def test_send_manual_message_404_for_another_tenant_conversation(db_conn):
     _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
 
     result = handle_send_manual_message_request(
-        db_conn, lambda *a: None, _event(cognito_sub, f"/conversations/{other_conversation_id}/messages", body='{"text": "hi"}')
+        db_conn, lambda *a: None, _noop_notif, _event(cognito_sub, f"/conversations/{other_conversation_id}/messages", body='{"text": "hi"}')
     )
 
     assert result["statusCode"] == 404

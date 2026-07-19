@@ -16,6 +16,7 @@ import psycopg
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
+from .notify import NotifSender
 
 # takes a single envelope dict (action/tenant_id/conversation_id/message_id/...)
 OutboundSender = Callable[[dict[str, Any]], None]
@@ -33,7 +34,9 @@ def _set_ai_status(conn: psycopg.Connection, tenant_id: str, conversation_id: st
     return row is not None
 
 
-def _handle_status_change(conn: psycopg.Connection, event: dict[str, Any], pattern: re.Pattern[str], new_status: str) -> dict[str, Any]:
+def _handle_status_change(
+    conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any], pattern: re.Pattern[str], new_status: str
+) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = pattern.match(path)
     if match is None:
@@ -44,23 +47,27 @@ def _handle_status_change(conn: psycopg.Connection, event: dict[str, Any], patte
     except RequestError as exc:
         return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
 
+    conversation_id = match.group("conversation_id")
     with tenant_scope(conn, tenant_id):
-        updated = _set_ai_status(conn, tenant_id, match.group("conversation_id"), new_status)
+        updated = _set_ai_status(conn, tenant_id, conversation_id, new_status)
 
     if not updated:
         return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+    notif_sender(tenant_id, "ai_status_changed", {"conversation_id": conversation_id, "ai_status": new_status})
     return {"statusCode": 200, "body": json.dumps({"ai_status": new_status})}
 
 
-def handle_takeover_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
-    return _handle_status_change(conn, event, _TAKEOVER_PATTERN, "manual")
+def handle_takeover_request(conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any]) -> dict[str, Any]:
+    return _handle_status_change(conn, notif_sender, event, _TAKEOVER_PATTERN, "manual")
 
 
-def handle_resume_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
-    return _handle_status_change(conn, event, _RESUME_PATTERN, "auto")
+def handle_resume_request(conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any]) -> dict[str, Any]:
+    return _handle_status_change(conn, notif_sender, event, _RESUME_PATTERN, "auto")
 
 
-def handle_send_manual_message_request(conn: psycopg.Connection, sender: OutboundSender, event: dict[str, Any]) -> dict[str, Any]:
+def handle_send_manual_message_request(
+    conn: psycopg.Connection, sender: OutboundSender, notif_sender: NotifSender, event: dict[str, Any]
+) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _SEND_MESSAGE_PATTERN.match(path)
     if match is None:
@@ -120,4 +127,5 @@ def handle_send_manual_message_request(conn: psycopg.Connection, sender: Outboun
             "media_s3_key": media_s3_key,
         }
     )
+    notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
     return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

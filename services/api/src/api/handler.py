@@ -56,6 +56,7 @@ from .flow_routes import (
 )
 from .media_routes import PresignPut, handle_create_media_upload_url_request
 from .message_edit_routes import handle_delete_message_request, handle_edit_message_request
+from .notify import NotifSender
 from .service_routes import (
     handle_create_service_request,
     handle_list_services_request,
@@ -63,6 +64,7 @@ from .service_routes import (
 )
 from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
 from .wa_session_routes import handle_get_wa_session_request
+from .websocket_routes import route_websocket_event
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -70,13 +72,21 @@ logger.setLevel(logging.INFO)
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     with get_connection() as conn:
-        return route_request(conn, _sqs_queue_sender(), _outbound_queue_sender(), event, _presign_get(), _presign_put())
+        # WebSocket proxy events (SPEC.md section 10) carry a connectionId
+        # and no REST path/httpMethod at all - routed separately from
+        # route_request() rather than threading WS-only concerns through it.
+        if "connectionId" in event.get("requestContext", {}):
+            return route_websocket_event(conn, _cognito_client(), event)
+        return route_request(
+            conn, _sqs_queue_sender(), _outbound_queue_sender(), _sqs_notif_sender(), event, _presign_get(), _presign_put()
+        )
 
 
 def route_request(
     conn: psycopg.Connection,
     sender: QueueSender,
     outbound_sender: OutboundSender,
+    notif_sender: NotifSender,
     event: dict[str, Any],
     presign_get: PresignGet | None = None,
     presign_put: PresignPut | None = None,
@@ -89,19 +99,19 @@ def route_request(
     if path == "/conversations" and method == "GET":
         return handle_list_conversations_request(conn, event)
     if method == "POST" and path.endswith("/takeover"):
-        return handle_takeover_request(conn, event)
+        return handle_takeover_request(conn, notif_sender, event)
     if method == "POST" and path.endswith("/resume"):
-        return handle_resume_request(conn, event)
+        return handle_resume_request(conn, notif_sender, event)
     if method == "POST" and path.endswith("/media-upload-url"):
         if presign_put is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
         return handle_create_media_upload_url_request(conn, presign_put, event)
     if method == "POST" and path.endswith("/messages"):
-        return handle_send_manual_message_request(conn, outbound_sender, event)
+        return handle_send_manual_message_request(conn, outbound_sender, notif_sender, event)
     if method == "PATCH" and "/messages/" in path:
-        return handle_edit_message_request(conn, outbound_sender, event)
+        return handle_edit_message_request(conn, outbound_sender, notif_sender, event)
     if method == "DELETE" and "/messages/" in path:
-        return handle_delete_message_request(conn, outbound_sender, event)
+        return handle_delete_message_request(conn, outbound_sender, notif_sender, event)
     if method == "GET" and path.startswith("/conversations/"):
         return handle_get_conversation_request(conn, event, presign_get)
     if path == "/customers" and method == "GET":
@@ -119,11 +129,11 @@ def route_request(
     if path == "/bookings" and method == "GET":
         return handle_list_bookings_request(conn, event)
     if path == "/bookings" and method == "POST":
-        return handle_create_booking_request(conn, event)
+        return handle_create_booking_request(conn, notif_sender, event)
     if method == "GET" and path.startswith("/bookings/"):
         return handle_get_booking_request(conn, event)
     if method == "PATCH" and path.startswith("/bookings/"):
-        return handle_update_booking_request(conn, event)
+        return handle_update_booking_request(conn, notif_sender, event)
     if path == "/availability" and method == "GET":
         return handle_get_availability_request(conn, event)
     if path == "/availability/rules" and method == "POST":
@@ -204,3 +214,17 @@ def _presign_put() -> PresignPut:
         )
 
     return presign
+
+
+def _sqs_notif_sender() -> NotifSender:
+    sqs = boto3.client("sqs")
+    queue_url = os.environ["NOTIF_QUEUE_URL"]
+
+    def send(tenant_id: str, event: str, payload: dict[str, Any]) -> None:
+        sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps({"tenant_id": tenant_id, "event": event, "payload": payload}))
+
+    return send
+
+
+def _cognito_client() -> Any:
+    return boto3.client("cognito-idp")
