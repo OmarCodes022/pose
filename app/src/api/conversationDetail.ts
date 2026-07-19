@@ -7,6 +7,8 @@ export interface ConversationMessage {
   kind: 'text' | 'image' | 'audio' | 'document';
   content: string | null;
   sent_at: string;
+  wa_message_id: string | null;
+  deleted_at: string | null;
 }
 
 export interface PendingDraft {

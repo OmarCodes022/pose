@@ -15,6 +15,8 @@ describe('fetchConversationDetail', () => {
           kind: 'text',
           content: 'salut',
           sent_at: '2026-01-01T10:00:00+00:00',
+          wa_message_id: 'wa1',
+          deleted_at: null,
         },
       ],
       pending_draft: {
