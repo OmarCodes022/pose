@@ -3,8 +3,8 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   AI Receptionist - Phase 0 foundation skeleton (SPEC.md §11).
   Lambda services (agent-runner, booking-sweeper, notifier, api), SQS
-  queues, IAM least-privilege roles (§11.5), Cognito, and RDS/RDS Proxy
-  as IaC. Not deployed as part of Phase 0 - definitions only.
+  queues, IAM least-privilege roles (§11.5), Cognito, and RDS as IaC.
+  Not deployed as part of Phase 0 - definitions only.
 
 Parameters:
   Env:
@@ -13,13 +13,13 @@ Parameters:
     Description: Deployment environment. Drives naming (rdv-{resource}-{env}) and SSM path (/app/{env}/...).
   LambdaSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Private subnets Lambdas run in to reach RDS Proxy.
+    Description: Private subnets Lambdas run in to reach RDS.
   LambdaSecurityGroupIds:
     Type: List<AWS::EC2::SecurityGroup::Id>
     Description: Security groups attached to VPC-connected Lambdas.
   DbSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Private subnets for the RDS instance and RDS Proxy.
+    Description: Private subnets for the RDS instance.
   DbSecurityGroupId:
     Type: AWS::EC2::SecurityGroup::Id
     Description: Security group allowing Postgres (5432) from LambdaSecurityGroupIds.
@@ -756,9 +756,16 @@ Resources:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
       DBSubnetGroupName: !Sub rdv-db-subnets-${Env}
-      DBSubnetGroupDescription: Private subnets for RDS + RDS Proxy
+      DBSubnetGroupDescription: Private subnets for RDS
       SubnetIds: !Ref DbSubnetIds
 
+  # db.t4g.micro (not RDS Proxy) is a deliberate cost decision for the
+  # pilot stage: SPEC.md §11.2 calls for a larger instance + RDS Proxy,
+  # sized for real production concurrency. At 1-3 pilot tenants, Lambda
+  # concurrency against Postgres is nowhere near what would exhaust
+  # max_connections directly, so the pooling problem RDS Proxy solves
+  # does not exist yet. Revisit both once tenant count/traffic actually
+  # gets there - RdsConnectionSaturationAlarm below is what will say so.
   DbInstance:
     Type: AWS::RDS::DBInstance
     DeletionPolicy: Snapshot
@@ -767,7 +774,7 @@ Resources:
       DBInstanceIdentifier: !Sub rdv-db-${Env}
       Engine: postgres
       EngineVersion: '16.10'
-      DBInstanceClass: db.t4g.medium
+      DBInstanceClass: db.t4g.micro
       AllocatedStorage: '20'
       StorageEncrypted: true
       MasterUsername: !Ref DbMasterUsername
@@ -776,46 +783,6 @@ Resources:
       VPCSecurityGroups: [!Ref DbSecurityGroupId]
       PubliclyAccessible: false
       BackupRetentionPeriod: 7
-
-  DbProxyRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub rdv-db-proxy-role-${Env}
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal: { Service: rds.amazonaws.com }
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: SecretsAccess
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !GetAtt DbInstance.MasterUserSecret.SecretArn
-
-  DbProxy:
-    Type: AWS::RDS::DBProxy
-    Properties:
-      DBProxyName: !Sub rdv-db-proxy-${Env}
-      EngineFamily: POSTGRESQL
-      RoleArn: !GetAtt DbProxyRole.Arn
-      VpcSubnetIds: !Ref DbSubnetIds
-      VpcSecurityGroupIds: [!Ref DbSecurityGroupId]
-      RequireTLS: true
-      Auth:
-        - AuthScheme: SECRETS
-          SecretArn: !GetAtt DbInstance.MasterUserSecret.SecretArn
-          IAMAuth: DISABLED
-
-  DbProxyTargetGroup:
-    Type: AWS::RDS::DBProxyTargetGroup
-    Properties:
-      DBProxyName: !Ref DbProxy
-      DBInstanceIdentifiers: [!Ref DbInstance]
-      TargetGroupName: default
 
   RdsConnectionSaturationAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -854,7 +821,5 @@ Outputs:
     Value: !Ref DraftActionsQueue
   DbEndpoint:
     Value: !GetAtt DbInstance.Endpoint.Address
-  DbProxyEndpoint:
-    Value: !GetAtt DbProxy.Endpoint
   OpsAlertsTopicArn:
     Value: !Ref OpsAlertsTopic
