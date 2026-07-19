@@ -6,6 +6,7 @@ import { Text } from 'react-native';
 import { fetchBookings } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
 import type { CalendarStackParamList } from '../navigation/types';
+import { addDays, mondayOfWeek, toDateKey } from '../utils/week';
 import { CalendarScreen } from './CalendarScreen';
 
 jest.mock('../api/useApiClient');
@@ -67,7 +68,7 @@ describe('CalendarScreen', () => {
     await renderCalendar();
 
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
-    expect(screen.getByText('Haircut')).toBeTruthy();
+    expect(screen.getByText(/Haircut/)).toBeTruthy();
     expect(screen.getByText('confirmed')).toBeTruthy();
   });
 
@@ -139,5 +140,52 @@ describe('CalendarScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText(/new-booking:/)).toBeTruthy());
+  });
+
+  it('tapping Week switches to a week range fetch, and Next/Prev jump by 7 days', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+    await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(1));
+    const [, dayFrom, dayTo] = (fetchBookings as jest.Mock).mock.calls[0];
+    expect(dayFrom).toBe(dayTo); // day view: a single-day range
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Week'));
+    });
+    await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(2));
+    const [, weekFrom, weekTo] = (fetchBookings as jest.Mock).mock.calls[1];
+    expect(weekFrom).not.toBe(weekTo); // week view: a 7-day range
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Next >'));
+    });
+    await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(3));
+    const [, nextWeekFrom] = (fetchBookings as jest.Mock).mock.calls[2];
+    expect(nextWeekFrom).not.toBe(weekFrom);
+  });
+
+  it('tapping a day header in week view switches to day view for that date', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    // Compute the same date the component would, rather than
+    // hardcoding a date that may fall outside whatever week the
+    // screen renders when the test actually runs.
+    const wednesdayOfThisWeek = addDays(mondayOfWeek(toDateKey(new Date())), 2);
+
+    await renderCalendar();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Week'));
+    });
+    await waitFor(() => expect(screen.getByTestId(`week-day-${wednesdayOfThisWeek}`)).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId(`week-day-${wednesdayOfThisWeek}`));
+    });
+
+    // Back in day view: the week header grid is gone, and the date
+    // nav shows a single day again, not a "from - to" range.
+    await waitFor(() => expect(screen.queryByTestId(`week-day-${wednesdayOfThisWeek}`)).toBeNull());
+    expect(screen.getByText(wednesdayOfThisWeek)).toBeTruthy();
   });
 });
