@@ -103,3 +103,21 @@ def test_create_media_upload_url_404_for_another_tenant_conversation(db_conn):
     )
 
     assert result["statusCode"] == 404
+
+
+def test_create_media_upload_url_429_once_the_rate_limit_is_exceeded(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id)
+
+    for _ in range(20):
+        handle_create_media_upload_url_request(
+            db_conn, _fake_presign_put, _event(cognito_sub, f"/conversations/{conversation_id}/media-upload-url", body='{"content_type": "image/jpeg"}')
+        )
+
+    result = handle_create_media_upload_url_request(
+        db_conn, _fake_presign_put, _event(cognito_sub, f"/conversations/{conversation_id}/media-upload-url", body='{"content_type": "image/jpeg"}')
+    )
+
+    assert result["statusCode"] == 429

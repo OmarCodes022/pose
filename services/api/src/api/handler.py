@@ -57,13 +57,14 @@ from .flow_routes import (
 from .media_routes import PresignPut, handle_create_media_upload_url_request
 from .message_edit_routes import handle_delete_message_request, handle_edit_message_request
 from .notify import NotifSender
+from .onboarding_routes import handle_create_tenant_request
 from .service_routes import (
     handle_create_service_request,
     handle_list_services_request,
     handle_update_service_request,
 )
 from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
-from .wa_session_routes import handle_get_wa_session_request
+from .wa_session_routes import WorkerLauncher, handle_create_wa_session_link_request, handle_get_wa_session_request
 from .websocket_routes import route_websocket_event
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if "connectionId" in event.get("requestContext", {}):
             return route_websocket_event(conn, _cognito_client(), event)
         return route_request(
-            conn, _sqs_queue_sender(), _outbound_queue_sender(), _sqs_notif_sender(), event, _presign_get(), _presign_put()
+            conn,
+            _sqs_queue_sender(),
+            _outbound_queue_sender(),
+            _sqs_notif_sender(),
+            event,
+            _presign_get(),
+            _presign_put(),
+            _worker_launcher(),
         )
 
 
@@ -90,6 +98,7 @@ def route_request(
     event: dict[str, Any],
     presign_get: PresignGet | None = None,
     presign_put: PresignPut | None = None,
+    launch_worker: WorkerLauncher | None = None,
 ) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     method = event.get("httpMethod")
@@ -164,6 +173,12 @@ def route_request(
         return handle_data_deletion_request(conn, event)
     if path == "/wa-session" and method == "GET":
         return handle_get_wa_session_request(conn, event)
+    if path == "/wa-session/link" and method == "POST":
+        if launch_worker is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+        return handle_create_wa_session_link_request(conn, launch_worker, event)
+    if path == "/tenants" and method == "POST":
+        return handle_create_tenant_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
@@ -228,3 +243,30 @@ def _sqs_notif_sender() -> NotifSender:
 
 def _cognito_client() -> Any:
     return boto3.client("cognito-idp")
+
+
+def _worker_launcher() -> WorkerLauncher:
+    ecs = boto3.client("ecs")
+    cluster_arn = os.environ["WORKER_CLUSTER_ARN"]
+    task_definition_arn = os.environ["WORKER_TASK_DEFINITION_ARN"]
+    container_name = os.environ["WORKER_CONTAINER_NAME"]
+    subnet_ids = os.environ["WORKER_SUBNET_IDS"].split(",")
+    security_group_ids = os.environ["WORKER_SECURITY_GROUP_IDS"].split(",")
+
+    def launch(tenant_id: str) -> str:
+        response = ecs.run_task(
+            cluster=cluster_arn,
+            taskDefinition=task_definition_arn,
+            launchType="FARGATE",
+            networkConfiguration={
+                "awsvpcConfiguration": {
+                    "subnets": subnet_ids,
+                    "securityGroups": security_group_ids,
+                    "assignPublicIp": "DISABLED",
+                }
+            },
+            overrides={"containerOverrides": [{"name": container_name, "environment": [{"name": "TENANT_ID", "value": tenant_id}]}]},
+        )
+        return response["tasks"][0]["taskArn"]
+
+    return launch

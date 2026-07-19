@@ -248,3 +248,21 @@ def test_send_manual_message_404_for_another_tenant_conversation(db_conn):
     )
 
     assert result["statusCode"] == 404
+
+
+def test_send_manual_message_429_once_the_rate_limit_is_exceeded(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    for _ in range(30):
+        handle_send_manual_message_request(
+            db_conn, lambda *a: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "hi"}')
+        )
+
+    result = handle_send_manual_message_request(
+        db_conn, lambda *a: None, _noop_notif, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "hi"}')
+    )
+
+    assert result["statusCode"] == 429

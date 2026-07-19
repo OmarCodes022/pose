@@ -17,6 +17,7 @@ from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
 from .notify import NotifSender
+from .rate_limit import check_and_increment
 
 # takes a single envelope dict (action/tenant_id/conversation_id/message_id/...)
 OutboundSender = Callable[[dict[str, Any]], None]
@@ -77,6 +78,11 @@ def handle_send_manual_message_request(
         tenant_id = authenticated_tenant_id(conn, event)
     except RequestError as exc:
         return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    # SPEC.md section 15 Phase 4: a real WhatsApp send costs money and
+    # can get a number banned if abused, unlike a plain read.
+    if not check_and_increment(conn, tenant_id, "send_message", limit=30, window_seconds=60):
+        return {"statusCode": 429, "body": json.dumps({"error": "too many messages, slow down"})}
 
     try:
         body = json.loads(event.get("body") or "{}")
