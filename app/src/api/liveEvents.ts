@@ -27,6 +27,11 @@ export function queryKeysToInvalidate(message: LiveEvent): unknown[][] {
       if (typeof bookingId === 'string') keys.push(['booking', bookingId]);
       return keys;
     }
+    // SPEC.md section 15 Phase 4: the worker publishes this the moment
+    // a fresh QR is ready to scan, so the link screen updates without
+    // waiting on its own poll interval.
+    case 'qr_code_ready':
+      return [['wa-session']];
     default:
       return [];
   }

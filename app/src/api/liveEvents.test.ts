@@ -19,6 +19,10 @@ describe('queryKeysToInvalidate', () => {
     expect(queryKeysToInvalidate({ event, payload: { booking_id: 'b1' } })).toEqual([['bookings'], ['booking', 'b1']]);
   });
 
+  it('invalidates the wa-session query for qr_code_ready', () => {
+    expect(queryKeysToInvalidate({ event: 'qr_code_ready', payload: { qr_code: 'raw-qr-string' } })).toEqual([['wa-session']]);
+  });
+
   it('returns no keys for an unrecognized event', () => {
     expect(queryKeysToInvalidate({ event: 'some_future_event', payload: {} })).toEqual([]);
   });
