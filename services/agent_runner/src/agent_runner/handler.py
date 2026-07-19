@@ -96,6 +96,8 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     ctx = load_conversation_context(conn, tenant_id, conversation_id, inbound_text=batch_text)
     if ctx is None:
         return {"status": "unknown_conversation"}
+    if ctx.ai_globally_paused:
+        return {"status": "skipped_globally_paused"}
     if ctx.ai_status != "auto":
         return {"status": "skipped_not_auto"}
 

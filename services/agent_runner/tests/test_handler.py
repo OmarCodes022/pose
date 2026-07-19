@@ -27,12 +27,12 @@ class AlwaysWrongLanguageClient:
         return ConverseResult(text="This reply is always in English")
 
 
-def _seed(conn, tenant_id, conversation_id, customer_id, service_id, ai_status="auto"):
+def _seed(conn, tenant_id, conversation_id, customer_id, service_id, ai_status="auto", ai_globally_paused=False):
     with tenant_scope(conn, tenant_id):
         conn.execute(
-            "INSERT INTO tenants (id, business_name, languages, default_language, timezone) "
-            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris')",
-            (tenant_id, Jsonb(["fr", "en"])),
+            "INSERT INTO tenants (id, business_name, languages, default_language, timezone, ai_globally_paused) "
+            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s)",
+            (tenant_id, Jsonb(["fr", "en"]), ai_globally_paused),
         )
         conn.execute(
             "INSERT INTO services (id, tenant_id, labels, duration_min, buffer_min, active) "
@@ -99,6 +99,21 @@ def test_process_message_skips_when_conversation_not_auto(db_conn):
     )
     result = process_message(_message(tenant_id, conversation_id), deps)
     assert result["status"] == "skipped_not_auto"
+
+
+def test_process_message_skips_when_ai_globally_paused(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_globally_paused=True)
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    result = process_message(_message(tenant_id, conversation_id), deps)
+    assert result["status"] == "skipped_globally_paused"
 
 
 def test_process_message_skips_when_a_newer_message_already_arrived(db_conn):

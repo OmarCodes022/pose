@@ -23,6 +23,7 @@ class ConversationContext:
     customer_id: str
     active_language: str
     ai_status: str
+    ai_globally_paused: bool
     languages: list[str]
     default_language: str
     system_blocks: list[dict[str, Any]]
@@ -52,11 +53,11 @@ def load_conversation_context(
         (customer_id, active_language, ai_status, current_step, completed_steps, captured_data, summary) = conv_row
 
         tenant_row = conn.execute(
-            "SELECT business_name, owner_name, ai_personality, languages, default_language "
+            "SELECT business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused "
             "FROM tenants WHERE id = %s",
             (tenant_id,),
         ).fetchone()
-        (business_name, owner_name, ai_personality, languages, default_language) = tenant_row
+        (business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused) = tenant_row
 
         if inbound_text is not None:
             gate = LanguageGate(whitelist=languages, default_language=default_language)
@@ -123,6 +124,7 @@ def load_conversation_context(
         customer_id=str(customer_id),
         active_language=active_language,
         ai_status=ai_status,
+        ai_globally_paused=bool(ai_globally_paused),
         languages=languages,
         default_language=default_language,
         system_blocks=system_blocks,
