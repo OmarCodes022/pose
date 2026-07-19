@@ -94,6 +94,30 @@ def test_process_message_sends_reply_and_persists_it(db_conn):
     assert str(rows[-1][0]) == sent_message_id
 
 
+def test_process_message_persists_kind_and_media_s3_key_for_an_inbound_media_message(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
+
+    media_message = _message(tenant_id, conversation_id, content="")
+    media_message["kind"] = "image"
+    media_message["media_s3_key"] = "tenants/t1/inbound/wa1"
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    process_message(media_message, deps)
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT kind, media_s3_key FROM messages WHERE tenant_id = %s AND conversation_id = %s", (tenant_id, conversation_id)
+        ).fetchone()
+    assert row == ("image", "tenants/t1/inbound/wa1")
+
+
 def test_process_message_skips_when_conversation_not_auto(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
