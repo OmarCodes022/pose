@@ -27,6 +27,7 @@ describe('SqsQueueClient.publishInbound', () => {
       tenantId: 't1',
       fromPhoneNumber: '+33600000001',
       waMessageId: 'wa1',
+      kind: 'text',
       content: 'salut',
       sentAt: '2026-01-01T00:00:00Z',
     });
@@ -39,15 +40,43 @@ describe('SqsQueueClient.publishInbound', () => {
       tenantId: 't1',
       fromPhoneNumber: '+33600000001',
       waMessageId: 'wa1',
+      kind: 'text',
       content: 'salut',
       sentAt: '2026-01-01T00:00:00Z',
+    });
+  });
+
+  it('includes mediaS3Key when publishing a media message', async () => {
+    const fake = new FakeSqs();
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    await client.publishInbound({
+      tenantId: 't1',
+      fromPhoneNumber: '+33600000001',
+      waMessageId: 'wa1',
+      kind: 'image',
+      content: '',
+      mediaS3Key: 'tenants/t1/inbound/wa1',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+
+    const command = fake.sentCommands[0] as SendMessageCommand;
+    expect(JSON.parse(command.input.MessageBody as string)).toMatchObject({
+      kind: 'image',
+      mediaS3Key: 'tenants/t1/inbound/wa1',
     });
   });
 });
 
 describe('SqsQueueClient.consumeOutbound', () => {
   it('invokes the handler for each received message and deletes it afterward', async () => {
-    const envelope: OutboundEnvelope = { action: 'send', tenant_id: 't1', conversation_id: 'c1', message_id: 'm1', text: 'bonjour' };
+    const envelope: OutboundEnvelope = {
+      action: 'send',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      kind: 'text',
+      text: 'bonjour',
+    };
     const fake = new FakeSqs([
       {
         Messages: [{ Body: JSON.stringify(envelope), ReceiptHandle: 'rh-1' }],

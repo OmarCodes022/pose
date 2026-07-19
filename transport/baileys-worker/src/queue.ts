@@ -16,6 +16,7 @@
  * already-documented pre-existing mismatch, out of scope here).
  */
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
+import type { MessageKind } from './transport.js';
 
 // Structural, not the concrete SQSClient type, so a real SQSClient
 // satisfies it in production and a plain fake satisfies it in tests -
@@ -33,7 +34,9 @@ export interface InboundEnvelope {
   // single hardcoded tenant/conversation to prove the loop end to end).
   fromPhoneNumber: string;
   waMessageId: string;
+  kind: MessageKind;
   content: string;
+  mediaS3Key?: string;
   sentAt: string;
 }
 
@@ -42,7 +45,9 @@ export interface SendOutboundEnvelope {
   tenant_id: string;
   conversation_id: string;
   message_id: string;
+  kind: MessageKind;
   text: string;
+  media_s3_key?: string;
 }
 
 export interface EditOutboundEnvelope {
