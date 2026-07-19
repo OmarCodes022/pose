@@ -60,6 +60,7 @@ from .service_routes import (
     handle_update_service_request,
 )
 from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
+from .wa_session_routes import handle_get_wa_session_request
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -139,6 +140,8 @@ def route_request(
         return handle_export_request(conn, event)
     if path == "/data-deletion" and method == "POST":
         return handle_data_deletion_request(conn, event)
+    if path == "/wa-session" and method == "GET":
+        return handle_get_wa_session_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
