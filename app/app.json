@@ -24,7 +24,8 @@
     },
     "plugins": [
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-audio"
     ],
     "extra": {
       "cognitoDomain": "REPLACE_WITH_UserPoolHostedUiDomain_OUTPUT",
