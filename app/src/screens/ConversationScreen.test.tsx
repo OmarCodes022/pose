@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { deleteMessage, editMessage } from '../api/messageActions';
 import { resumeConversation, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
@@ -13,6 +14,7 @@ import { ConversationScreen } from './ConversationScreen';
 jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
 jest.mock('../api/takeover');
+jest.mock('../api/messageActions');
 
 // Jest hoists jest.mock() above imports, but allows referencing
 // identifiers prefixed with "mock" across that boundary - avoids the
@@ -38,7 +40,7 @@ function CustomerSheetRouteProbe({ route }: NativeStackScreenProps<InboxStackPar
 
 beforeEach(() => {
   jest.resetAllMocks();
-  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
+  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() });
 });
 
 afterEach(() => {
@@ -268,5 +270,102 @@ describe('ConversationScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('customer-sheet:cust1/Jamal')).toBeTruthy());
+  });
+
+  it('shows Edit/Delete on a sent own message but not on a customer message or an in-flight own message', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null },
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+        { message_id: 'm3', author: 'provider', kind: 'text', content: 'sending now', sent_at: '2026-01-01T10:02:00Z', wa_message_id: null, deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    expect(screen.getAllByText('Edit')).toHaveLength(1);
+    expect(screen.getAllByText('Delete')).toHaveLength(1);
+  });
+
+  it('shows Message deleted for a soft-deleted own message instead of its content', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'agent', kind: 'text', content: 'oops', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: '2026-01-01T10:05:00Z' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Message deleted')).toBeTruthy());
+    expect(screen.queryByText('oops')).toBeNull();
+  });
+
+  it('editing an own message calls editMessage with the new text and exits edit mode', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (editMessage as jest.Mock).mockResolvedValue({ status: 'edited' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Edit'));
+    });
+
+    const input = screen.getByDisplayValue('bonjour !');
+    await act(async () => {
+      fireEvent.changeText(input, 'bonjour, corrige !');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+    });
+
+    await waitFor(() => expect(editMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', 'bonjour, corrige !'));
+  });
+
+  it('deleting an own message calls deleteMessage', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (deleteMessage as jest.Mock).mockResolvedValue(undefined);
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Delete')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Delete'));
+    });
+
+    await waitFor(() => expect(deleteMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2'));
   });
 });
