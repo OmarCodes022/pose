@@ -48,6 +48,7 @@ from .customer_routes import (
     handle_update_customer_request,
 )
 from .draft_routes import QueueSender, handle_draft_action_request
+from .export_routes import handle_data_deletion_request, handle_export_request
 from .flow_routes import (
     handle_create_flow_step_request,
     handle_list_flow_steps_request,
@@ -134,6 +135,10 @@ def route_request(
         return handle_create_flow_step_request(conn, event)
     if method == "PATCH" and path.startswith("/flow-steps/"):
         return handle_update_flow_step_request(conn, event)
+    if path == "/export" and method == "GET":
+        return handle_export_request(conn, event)
+    if path == "/data-deletion" and method == "POST":
+        return handle_data_deletion_request(conn, event)
 
     logger.info("api received request for unmatched route %s %s", method, path)
     return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
