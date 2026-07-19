@@ -249,6 +249,175 @@ Resources:
         RestrictPublicBuckets: true
 
   # ---------------------------------------------------------------
+  # Baileys workers (§9, §11.2, §15 Phase 4) - one long-lived Fargate
+  # task per tenant, launched on demand by api's wa-session/link
+  # endpoint (ecs:RunTask, not a fixed-replica Service - there is no
+  # standing pool, each task IS a tenant's WhatsApp session).
+  # wa_sessions.worker_task_id is the session-to-worker registry
+  # SPEC.md section 15 Phase 4 calls for; RunTask's returned task ARN
+  # is written there, nothing new needed for the registry itself.
+  # ---------------------------------------------------------------
+  WorkerSessionKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub Encrypts Baileys auth_state at rest (wa_sessions.auth_state_enc) - ${Env}
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RootAccountAdmin
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  WorkerEcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub rdv-baileys-worker-${Env}
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  WorkerCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub rdv-workers-${Env}
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /ecs/rdv-baileys-worker-${Env}
+      RetentionInDays: 30
+
+  WorkerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub rdv-worker-execution-${Env}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      # Standard ECS execution role: pull the image, write logs, read
+      # the one SSM secret injected at launch - never application-level
+      # table access (that is WorkerTaskRole below).
+      Policies:
+        - PolicyName: pull-and-log
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt WorkerLogGroup.Arn
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/db/url
+
+  WorkerTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub rdv-worker-task-${Env}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: baileys-worker-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: SessionEncryption
+                Effect: Allow
+                Action:
+                  - kms:Encrypt
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !GetAtt WorkerSessionKey.Arn
+              - Sid: PublishInbound
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt InboundQueue.Arn
+              - Sid: ConsumeOutbound
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt OutboundQueue.Arn
+              - Sid: PublishSendResult
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt SendResultQueue.Arn
+              # QR-ready / status-change live updates (§10, §15 Phase 4).
+              - Sid: PublishNotif
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt NotifQueue.Arn
+              - Sid: MediaReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub ${MediaBucket.Arn}/*
+
+  WorkerTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub rdv-baileys-worker-${Env}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt WorkerExecutionRole.Arn
+      TaskRoleArn: !GetAtt WorkerTaskRole.Arn
+      ContainerDefinitions:
+        - Name: baileys-worker
+          Image: !Sub ${WorkerEcrRepository.RepositoryUri}:latest
+          Essential: true
+          # TENANT_ID is deliberately absent here - it is a per-task
+          # containerOverrides value RunTask sets at launch (api's
+          # wa-session/link endpoint), never baked into the shared
+          # task definition every tenant launches from.
+          Environment:
+            - Name: RUN_BAILEYS_WORKER
+              Value: 'true'
+            - Name: KMS_KEY_ID
+              Value: !Ref WorkerSessionKey
+            - Name: INBOUND_QUEUE_URL
+              Value: !Ref InboundQueue
+            - Name: OUTBOUND_QUEUE_URL
+              Value: !Ref OutboundQueue
+            - Name: SEND_RESULT_QUEUE_URL
+              Value: !Ref SendResultQueue
+            - Name: NOTIF_QUEUE_URL
+              Value: !Ref NotifQueue
+            - Name: MEDIA_BUCKET_NAME
+              Value: !Ref MediaBucket
+          Secrets:
+            - Name: DATABASE_URL
+              ValueFrom: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/db/url
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref WorkerLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: baileys-worker
+
+  # ---------------------------------------------------------------
   # agent-runner (§7, §11.2, §11.5)
   # Bedrock invoke + RDS + its queues. The only function allowed Bedrock.
   # ---------------------------------------------------------------
@@ -411,6 +580,13 @@ Resources:
           MEDIA_BUCKET_NAME: !Ref MediaBucket
           NOTIF_QUEUE_URL: !Ref NotifQueue
           COGNITO_USER_POOL_ID: !Ref ProviderUserPool
+          # Phase 4 QR onboarding: what wa-session/link's ecs:RunTask
+          # call launches a new tenant's worker into.
+          WORKER_CLUSTER_ARN: !GetAtt WorkerCluster.Arn
+          WORKER_TASK_DEFINITION_ARN: !Ref WorkerTaskDefinition
+          WORKER_CONTAINER_NAME: baileys-worker
+          WORKER_SUBNET_IDS: !Join [',', !Ref LambdaSubnetIds]
+          WORKER_SECURITY_GROUP_IDS: !Join [',', !Ref LambdaSecurityGroupIds]
       Events:
         Proxy:
           Type: Api
@@ -462,6 +638,20 @@ Resources:
               Effect: Allow
               Action: cognito-idp:GetUser
               Resource: !GetAtt ProviderUserPool.Arn
+            # §15 Phase 4 session-to-worker provisioning: launch one
+            # Fargate task per tenant on demand (wa-session/link), never
+            # a fixed pool - PassRole is required because RunTask hands
+            # the task both an execution role and a task role.
+            - Sid: LaunchWorkerTask
+              Effect: Allow
+              Action: ecs:RunTask
+              Resource: !Ref WorkerTaskDefinition
+            - Sid: PassWorkerRoles
+              Effect: Allow
+              Action: iam:PassRole
+              Resource:
+                - !GetAtt WorkerExecutionRole.Arn
+                - !GetAtt WorkerTaskRole.Arn
         - VPCAccessPolicy: {}
 
   WebSocketApi:
