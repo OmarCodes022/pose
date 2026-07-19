@@ -21,6 +21,7 @@ from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
 from .conversation_actions import OutboundSender
+from .notify import NotifSender
 
 _MESSAGE_DETAIL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/messages/(?P<message_id>[^/]+)$")
 
@@ -35,7 +36,9 @@ def _load_own_message(
     ).fetchone()
 
 
-def handle_edit_message_request(conn: psycopg.Connection, outbound_sender: OutboundSender, event: dict[str, Any]) -> dict[str, Any]:
+def handle_edit_message_request(
+    conn: psycopg.Connection, outbound_sender: OutboundSender, notif_sender: NotifSender, event: dict[str, Any]
+) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _MESSAGE_DETAIL_PATTERN.match(path)
     if match is None:
@@ -86,10 +89,13 @@ def handle_edit_message_request(conn: psycopg.Connection, outbound_sender: Outbo
             "text": text,
         }
     )
+    notif_sender(tenant_id, "message_updated", {"conversation_id": conversation_id, "message_id": message_id})
     return {"statusCode": 200, "body": json.dumps({"status": "edited"})}
 
 
-def handle_delete_message_request(conn: psycopg.Connection, outbound_sender: OutboundSender, event: dict[str, Any]) -> dict[str, Any]:
+def handle_delete_message_request(
+    conn: psycopg.Connection, outbound_sender: OutboundSender, notif_sender: NotifSender, event: dict[str, Any]
+) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _MESSAGE_DETAIL_PATTERN.match(path)
     if match is None:
@@ -130,4 +136,5 @@ def handle_delete_message_request(conn: psycopg.Connection, outbound_sender: Out
             "wa_message_id": wa_message_id,
         }
     )
+    notif_sender(tenant_id, "message_updated", {"conversation_id": conversation_id, "message_id": message_id})
     return {"statusCode": 200, "body": json.dumps({"status": "deleted"})}
