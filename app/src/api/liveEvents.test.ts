@@ -23,6 +23,10 @@ describe('queryKeysToInvalidate', () => {
     expect(queryKeysToInvalidate({ event: 'qr_code_ready', payload: { qr_code: 'raw-qr-string' } })).toEqual([['wa-session']]);
   });
 
+  it('invalidates the wa-session query for session_disconnected', () => {
+    expect(queryKeysToInvalidate({ event: 'session_disconnected', payload: { status: 'banned' } })).toEqual([['wa-session']]);
+  });
+
   it('returns no keys for an unrecognized event', () => {
     expect(queryKeysToInvalidate({ event: 'some_future_event', payload: {} })).toEqual([]);
   });

@@ -31,6 +31,9 @@ export function queryKeysToInvalidate(message: LiveEvent): unknown[][] {
     // a fresh QR is ready to scan, so the link screen updates without
     // waiting on its own poll interval.
     case 'qr_code_ready':
+    // SPEC.md section 9.4 ban handling: the session status screen
+    // should flip live the moment a disconnect/ban is detected too.
+    case 'session_disconnected':
       return [['wa-session']];
     default:
       return [];

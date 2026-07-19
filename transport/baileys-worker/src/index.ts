@@ -43,12 +43,22 @@ export function makeInboundForwarder(
   };
 }
 
+// SPEC.md section 9.4 ban handling: "Immediate provider notification +
+// ops alert" the moment a session disconnects or gets banned -
+// session_disconnected already had push copy registered in
+// notifier/push.py, just nothing ever published it. Reuses the same
+// notif-queue every other live/push event already goes through.
 export function makeConnectionStatusHandler(
   updateStatus: (tenantId: string, status: SessionStatus) => Promise<void>,
+  publishNotifEvent: (event: NotifEventEnvelope) => Promise<void>,
   tenantId: string,
 ): (event: ConnectionEvent) => Promise<void> {
   return async (event) => {
-    await updateStatus(tenantId, toSessionStatus(event.state));
+    const status = toSessionStatus(event.state);
+    await updateStatus(tenantId, status);
+    if (status === 'disconnected' || status === 'banned') {
+      await publishNotifEvent({ tenant_id: tenantId, event: 'session_disconnected', payload: { status } });
+    }
   };
 }
 
@@ -157,7 +167,9 @@ async function main(): Promise<void> {
   );
 
   transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
-  transport.onConnectionEvent(makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), tenantId));
+  transport.onConnectionEvent(
+    makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), (event) => queue.publishNotifEvent(event), tenantId),
+  );
   transport.onQrCode(
     makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (event) => queue.publishNotifEvent(event), tenantId),
   );

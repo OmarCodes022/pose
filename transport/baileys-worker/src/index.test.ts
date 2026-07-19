@@ -60,11 +60,45 @@ describe('makeInboundForwarder', () => {
 describe('makeConnectionStatusHandler', () => {
   it('maps the connection event state onto session status for the given tenant', async () => {
     const updates: [string, SessionStatus][] = [];
-    const handle = makeConnectionStatusHandler(async (tenantId, status) => {
-      updates.push([tenantId, status]);
-    }, 't1');
+    const published: NotifEventEnvelope[] = [];
+    const handle = makeConnectionStatusHandler(
+      async (tenantId, status) => {
+        updates.push([tenantId, status]);
+      },
+      async (event) => {
+        published.push(event);
+      },
+      't1',
+    );
     await handle({ tenantId: 't1', state: 'linked', at: '2026-01-01T00:00:00Z' });
     expect(updates).toEqual([['t1', 'linked']]);
+    expect(published).toEqual([]);
+  });
+
+  it.each(['disconnected', 'banned'] as const)('publishes session_disconnected when the state becomes %s', async (state) => {
+    const published: NotifEventEnvelope[] = [];
+    const handle = makeConnectionStatusHandler(
+      async () => {},
+      async (event) => {
+        published.push(event);
+      },
+      't1',
+    );
+    await handle({ tenantId: 't1', state, at: '2026-01-01T00:00:00Z' });
+    expect(published).toEqual([{ tenant_id: 't1', event: 'session_disconnected', payload: { status: state } }]);
+  });
+
+  it('does not publish session_disconnected for connecting', async () => {
+    const published: NotifEventEnvelope[] = [];
+    const handle = makeConnectionStatusHandler(
+      async () => {},
+      async (event) => {
+        published.push(event);
+      },
+      't1',
+    );
+    await handle({ tenantId: 't1', state: 'connecting', at: '2026-01-01T00:00:00Z' });
+    expect(published).toEqual([]);
   });
 });
 
