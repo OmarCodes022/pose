@@ -41,7 +41,7 @@ from .conversation_actions import (
     handle_send_manual_message_request,
     handle_takeover_request,
 )
-from .conversation_routes import handle_get_conversation_request, handle_list_conversations_request
+from .conversation_routes import PresignGet, handle_get_conversation_request, handle_list_conversations_request
 from .customer_routes import (
     handle_get_customer_request,
     handle_search_customers_request,
@@ -54,6 +54,7 @@ from .flow_routes import (
     handle_list_flow_steps_request,
     handle_update_flow_step_request,
 )
+from .media_routes import PresignPut, handle_create_media_upload_url_request
 from .message_edit_routes import handle_delete_message_request, handle_edit_message_request
 from .service_routes import (
     handle_create_service_request,
@@ -69,7 +70,7 @@ logger.setLevel(logging.INFO)
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     with get_connection() as conn:
-        return route_request(conn, _sqs_queue_sender(), _outbound_queue_sender(), event)
+        return route_request(conn, _sqs_queue_sender(), _outbound_queue_sender(), event, _presign_get(), _presign_put())
 
 
 def route_request(
@@ -77,6 +78,8 @@ def route_request(
     sender: QueueSender,
     outbound_sender: OutboundSender,
     event: dict[str, Any],
+    presign_get: PresignGet | None = None,
+    presign_put: PresignPut | None = None,
 ) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     method = event.get("httpMethod")
@@ -89,6 +92,10 @@ def route_request(
         return handle_takeover_request(conn, event)
     if method == "POST" and path.endswith("/resume"):
         return handle_resume_request(conn, event)
+    if method == "POST" and path.endswith("/media-upload-url"):
+        if presign_put is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+        return handle_create_media_upload_url_request(conn, presign_put, event)
     if method == "POST" and path.endswith("/messages"):
         return handle_send_manual_message_request(conn, outbound_sender, event)
     if method == "PATCH" and "/messages/" in path:
@@ -96,7 +103,7 @@ def route_request(
     if method == "DELETE" and "/messages/" in path:
         return handle_delete_message_request(conn, outbound_sender, event)
     if method == "GET" and path.startswith("/conversations/"):
-        return handle_get_conversation_request(conn, event)
+        return handle_get_conversation_request(conn, event, presign_get)
     if path == "/customers" and method == "GET":
         return handle_search_customers_request(conn, event)
     if method == "GET" and path.startswith("/customers/"):
@@ -175,3 +182,25 @@ def _outbound_queue_sender() -> OutboundSender:
         )
 
     return send
+
+
+def _presign_get() -> PresignGet:
+    s3 = boto3.client("s3")
+    bucket = os.environ["MEDIA_BUCKET_NAME"]
+
+    def presign(key: str) -> str:
+        return s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=900)
+
+    return presign
+
+
+def _presign_put() -> PresignPut:
+    s3 = boto3.client("s3")
+    bucket = os.environ["MEDIA_BUCKET_NAME"]
+
+    def presign(key: str, content_type: str) -> str:
+        return s3.generate_presigned_url(
+            "put_object", Params={"Bucket": bucket, "Key": key, "ContentType": content_type}, ExpiresIn=900
+        )
+
+    return presign
