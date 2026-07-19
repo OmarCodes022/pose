@@ -360,6 +360,12 @@ Resources:
       FunctionName: !Sub rdv-notifier-${Env}
       CodeUri: ../../services/notifier
       Handler: notifier.handler.handler
+      Environment:
+        Variables:
+          # SPEC.md section 10: every push-worthy event (section 13)
+          # also fans out to any open WebSocket connections for that
+          # tenant, so the app updates live without waiting on a push.
+          WEBSOCKET_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${Env}
       Events:
         Notifications:
           Type: SQS
@@ -372,6 +378,10 @@ Resources:
               Effect: Allow
               Action: ssm:GetParameter
               Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+            - Sid: BroadcastToWebSocketConnections
+              Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/${Env}/POST/@connections/*
         - VPCAccessPolicy: {}
 
   # ---------------------------------------------------------------
@@ -399,6 +409,8 @@ Resources:
           DRAFT_ACTIONS_QUEUE_URL: !Ref DraftActionsQueue
           OUTBOUND_QUEUE_URL: !Ref OutboundQueue
           MEDIA_BUCKET_NAME: !Ref MediaBucket
+          NOTIF_QUEUE_URL: !Ref NotifQueue
+          COGNITO_USER_POOL_ID: !Ref ProviderUserPool
       Events:
         Proxy:
           Type: Api
@@ -434,6 +446,22 @@ Resources:
                 - s3:GetObject
                 - s3:PutObject
               Resource: !Sub ${MediaBucket.Arn}/*
+            # SPEC.md section 10/13: live inbox/thread + booking updates
+            # and push notifications both flow through the same
+            # notif-queue (notifier fans out to both channels).
+            - Sid: SendNotifFromApi
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt NotifQueue.Arn
+            # $connect has no built-in Cognito authorizer on a WebSocket
+            # API the way the REST API does (§8.1.2) - the access token
+            # is passed as a query string param instead and verified
+            # here with a real Cognito call rather than reimplementing
+            # JWT signature verification.
+            - Sid: VerifyWebSocketConnectToken
+              Effect: Allow
+              Action: cognito-idp:GetUser
+              Resource: !GetAtt ProviderUserPool.Arn
         - VPCAccessPolicy: {}
 
   WebSocketApi:
