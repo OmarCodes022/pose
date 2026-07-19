@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.types.json import Jsonb
+from shared.audit import write_audit_log
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
@@ -201,6 +202,9 @@ def handle_create_booking_request(conn: psycopg.Connection, notif_sender: NotifS
             ),
         ).fetchone()
         detail = fetch_booking_detail(conn, tenant_id, str(booking_row[0]))
+        write_audit_log(
+            conn, tenant_id, "provider", "booking_created", "booking", detail["booking_id"], after={"state": "confirmed"}
+        )
 
     notif_sender(tenant_id, "booking_created", {"booking_id": detail["booking_id"]})
     return {"statusCode": 201, "body": json.dumps(detail)}
@@ -231,13 +235,14 @@ def handle_update_booking_request(conn: psycopg.Connection, notif_sender: NotifS
 
     with tenant_scope(conn, tenant_id):
         existing = conn.execute(
-            "SELECT service_id, state_history FROM bookings WHERE tenant_id = %s AND id = %s",
+            "SELECT service_id, state_history, starts_at, state FROM bookings WHERE tenant_id = %s AND id = %s",
             (tenant_id, booking_id),
         ).fetchone()
         if existing is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
-        service_id, state_history = existing
+        service_id, state_history, before_starts_at, before_state = existing
         history = list(state_history or [])
+        before = {"starts_at": before_starts_at.isoformat(), "state": before_state}
 
         if "starts_at" in body:
             try:
@@ -268,6 +273,16 @@ def handle_update_booking_request(conn: psycopg.Connection, notif_sender: NotifS
             )
 
         detail = fetch_booking_detail(conn, tenant_id, booking_id)
+        write_audit_log(
+            conn,
+            tenant_id,
+            "provider",
+            "booking_updated",
+            "booking",
+            booking_id,
+            before=before,
+            after={"starts_at": detail["starts_at"], "state": detail["state"]},
+        )
 
     notif_sender(tenant_id, "booking_updated", {"booking_id": booking_id})
     return {"statusCode": 200, "body": json.dumps(detail)}

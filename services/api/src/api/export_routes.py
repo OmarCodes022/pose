@@ -13,6 +13,7 @@ import json
 from typing import Any
 
 import psycopg
+from shared.audit import write_audit_log
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
@@ -131,8 +132,12 @@ def handle_export_request(conn: psycopg.Connection, event: dict[str, Any]) -> di
     return {"statusCode": 200, "body": json.dumps(export, default=str)}
 
 
-def delete_all_tenant_data(conn: psycopg.Connection, tenant_id: str) -> None:
+def delete_all_tenant_data(conn: psycopg.Connection, tenant_id: str, business_name: str) -> None:
     with tenant_scope(conn, tenant_id):
+        # audit_log.tenant_id has no foreign key back to tenants on
+        # purpose - the trail is meant to survive the very deletion it
+        # records, so this write goes first, in the same transaction.
+        write_audit_log(conn, tenant_id, "provider", "tenant_deleted", "tenant", tenant_id, before={"business_name": business_name})
         conn.execute("DELETE FROM drafts WHERE tenant_id = %s", (tenant_id,))
         conn.execute("DELETE FROM messages WHERE tenant_id = %s", (tenant_id,))
         conn.execute("DELETE FROM bookings WHERE tenant_id = %s", (tenant_id,))
@@ -168,5 +173,5 @@ def handle_data_deletion_request(conn: psycopg.Connection, event: dict[str, Any]
     if confirm_business_name != tenant_row[0]:
         return {"statusCode": 400, "body": json.dumps({"error": "confirm_business_name does not match"})}
 
-    delete_all_tenant_data(conn, tenant_id)
+    delete_all_tenant_data(conn, tenant_id, confirm_business_name)
     return {"statusCode": 200, "body": json.dumps({"status": "deleted"})}

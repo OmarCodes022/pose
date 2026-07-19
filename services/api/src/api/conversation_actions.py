@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import psycopg
+from shared.audit import write_audit_log
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
@@ -50,7 +51,23 @@ def _handle_status_change(
 
     conversation_id = match.group("conversation_id")
     with tenant_scope(conn, tenant_id):
+        row = conn.execute(
+            "SELECT ai_status FROM conversations WHERE tenant_id = %s AND id = %s", (tenant_id, conversation_id)
+        ).fetchone()
+        before_status = row[0] if row else None
         updated = _set_ai_status(conn, tenant_id, conversation_id, new_status)
+        if updated:
+            action = "takeover" if new_status == "manual" else "resume"
+            write_audit_log(
+                conn,
+                tenant_id,
+                "provider",
+                action,
+                "conversation",
+                conversation_id,
+                before={"ai_status": before_status},
+                after={"ai_status": new_status},
+            )
 
     if not updated:
         return {"statusCode": 404, "body": json.dumps({"error": "not found"})}

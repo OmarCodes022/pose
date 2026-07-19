@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 import psycopg
+from shared.audit import write_audit_log
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
@@ -126,6 +127,7 @@ def handle_delete_message_request(
             "UPDATE messages SET deleted_at = now() WHERE tenant_id = %s AND id = %s",
             (tenant_id, message_id),
         )
+        write_audit_log(conn, tenant_id, author, "message_deleted", "message", message_id)
 
     outbound_sender(
         {

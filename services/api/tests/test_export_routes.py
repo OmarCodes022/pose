@@ -136,7 +136,7 @@ def test_delete_all_tenant_data_removes_everything(db_conn):
     tenant_id = uuid.uuid4()
     _seed_full_tenant(db_conn, tenant_id)
 
-    delete_all_tenant_data(db_conn, str(tenant_id))
+    delete_all_tenant_data(db_conn, str(tenant_id), "Chez Test")
 
     with tenant_scope(db_conn, tenant_id):
         for table in [
@@ -159,13 +159,26 @@ def test_delete_all_tenant_data_removes_everything(db_conn):
     assert tenant_row is None
 
 
+def test_delete_all_tenant_data_leaves_an_audit_trail_that_survives_the_deletion(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_full_tenant(db_conn, tenant_id)
+
+    delete_all_tenant_data(db_conn, str(tenant_id), "Chez Test")
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT actor, action, entity, before FROM audit_log WHERE tenant_id = %s", (tenant_id,)
+        ).fetchone()
+    assert row == ("provider", "tenant_deleted", "tenant", {"business_name": "Chez Test"})
+
+
 def test_delete_all_tenant_data_does_not_touch_another_tenant(db_conn):
     tenant_id = uuid.uuid4()
     other_tenant_id = uuid.uuid4()
     _seed_full_tenant(db_conn, tenant_id)
     _seed_full_tenant(db_conn, other_tenant_id, business_name="Other Salon")
 
-    delete_all_tenant_data(db_conn, str(tenant_id))
+    delete_all_tenant_data(db_conn, str(tenant_id), "Chez Test")
 
     other_tenant_row = db_conn.execute("SELECT business_name FROM tenants WHERE id = %s", (other_tenant_id,)).fetchone()
     assert other_tenant_row == ("Other Salon",)
