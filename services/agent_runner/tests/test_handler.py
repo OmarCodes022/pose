@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -5,7 +6,7 @@ from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
 from agent_runner.bedrock_client import ConverseResult
-from agent_runner.handler import HandlerDeps, process_message
+from agent_runner.handler import HandlerDeps, _process_record, process_message, process_send_result
 
 
 class FakeConverseClient:
@@ -69,21 +70,28 @@ def test_process_message_sends_reply_and_persists_it(db_conn):
         conn=db_conn,
         converse_client=FakeConverseClient("Bonjour, comment puis-je vous aider ?"),
         classification_client=FakeConverseClient("unused"),
-        outbound_sender=lambda t, c, text: sent.append((t, c, text)),
+        outbound_sender=lambda t, c, m, text: sent.append((t, c, m, text)),
         notif_sender=lambda *a: None,
     )
     result = process_message(_message(tenant_id, conversation_id), deps)
 
     assert result["status"] == "sent"
-    assert sent == [(str(tenant_id), str(conversation_id), "Bonjour, comment puis-je vous aider ?")]
+    assert len(sent) == 1
+    sent_tenant, sent_conversation, sent_message_id, sent_text = sent[0]
+    assert (sent_tenant, sent_conversation, sent_text) == (
+        str(tenant_id),
+        str(conversation_id),
+        "Bonjour, comment puis-je vous aider ?",
+    )
 
     with tenant_scope(db_conn, tenant_id):
         rows = db_conn.execute(
-            "SELECT author, content FROM messages WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at",
+            "SELECT id, author, content FROM messages WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at",
             (tenant_id, conversation_id),
         ).fetchall()
-    assert rows[0][0] == "customer"
-    assert rows[-1] == ("agent", "Bonjour, comment puis-je vous aider ?")
+    assert rows[0][1] == "customer"
+    assert rows[-1][1:] == ("agent", "Bonjour, comment puis-je vous aider ?")
+    assert str(rows[-1][0]) == sent_message_id
 
 
 def test_process_message_skips_when_conversation_not_auto(db_conn):
@@ -152,7 +160,7 @@ def test_process_message_escalates_on_persistent_language_mismatch(db_conn):
         conn=db_conn,
         converse_client=AlwaysWrongLanguageClient(),
         classification_client=FakeConverseClient("unused"),
-        outbound_sender=lambda t, c, text: sent.append(text),
+        outbound_sender=lambda t, c, m, text: sent.append(text),
         notif_sender=lambda *a: None,
     )
     result = process_message(_message(tenant_id, conversation_id), deps)
@@ -199,3 +207,55 @@ def test_process_message_routes_to_confirmation_trigger_instead_of_a_normal_repl
             "SELECT ai_status FROM conversations WHERE tenant_id = %s AND id = %s", (tenant_id, conversation_id)
         ).fetchone()[0]
     assert ai_status == "paused"
+
+
+def test_process_send_result_records_wa_message_id(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    message_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (%s, %s, %s, 'agent', 'text', 'Bonjour', now())",
+            (message_id, tenant_id, conversation_id),
+        )
+
+    result = process_send_result(
+        db_conn,
+        {"tenant_id": str(tenant_id), "message_id": str(message_id), "wa_message_id": "wa-sent-1"},
+    )
+    assert result == {"status": "wa_message_id_recorded", "message_id": str(message_id)}
+
+    with tenant_scope(db_conn, tenant_id):
+        wa_message_id = db_conn.execute(
+            "SELECT wa_message_id FROM messages WHERE tenant_id = %s AND id = %s", (tenant_id, message_id)
+        ).fetchone()[0]
+    assert wa_message_id == "wa-sent-1"
+
+
+def test_process_record_routes_send_result_records_by_event_source_arn(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    message_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (%s, %s, %s, 'agent', 'text', 'Bonjour', now())",
+            (message_id, tenant_id, conversation_id),
+        )
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    record = {
+        "eventSourceARN": "arn:aws:sqs:eu-west-3:111111111111:rdv-send-result-test",
+        "body": json.dumps({"tenant_id": str(tenant_id), "message_id": str(message_id), "wa_message_id": "wa-sent-2"}),
+    }
+    result = _process_record(record, deps)
+    assert result == {"status": "wa_message_id_recorded", "message_id": str(message_id)}
