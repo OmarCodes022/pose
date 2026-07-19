@@ -16,6 +16,7 @@ describe('fetchTenantSettings', () => {
       overbook_ratio: 2,
       quiet_hours: { start: '22:00', end: '08:00' },
       ai_personality: { tone: 'friendly', tutoiement: true, length: 'short', emoji: true },
+      ai_globally_paused: false,
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -39,6 +40,7 @@ describe('fetchTenantSettings', () => {
       overbook_ratio: 1,
       quiet_hours: null,
       ai_personality: null,
+      ai_globally_paused: false,
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -64,6 +66,7 @@ describe('updateTenantSettings', () => {
       overbook_ratio: 2,
       quiet_hours: { start: '23:00', end: '07:00' },
       ai_personality: { tone: 'formal', tutoiement: false },
+      ai_globally_paused: false,
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 
@@ -97,6 +100,7 @@ describe('updateTenantSettings', () => {
       overbook_ratio: 3,
       quiet_hours: null,
       ai_personality: null,
+      ai_globally_paused: false,
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 

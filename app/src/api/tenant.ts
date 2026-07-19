@@ -26,6 +26,7 @@ export interface TenantSettings {
   overbook_ratio: number;
   quiet_hours: QuietHours | null;
   ai_personality: AiPersonality | null;
+  ai_globally_paused: boolean;
 }
 
 export type TenantSettingsUpdate = Partial<TenantSettings>;
