@@ -127,6 +127,27 @@ Resources:
       # consumes, since it is the only function with Bedrock permission
       # (§6, §5.3 step 5 - approve/reject/propose/regenerate all need the LLM).
 
+  SendResultQueueDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-send-result-dlq-${Env}
+      MessageRetentionPeriod: 1209600
+
+  SendResultQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub rdv-send-result-${Env}
+      VisibilityTimeout: 30
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt SendResultQueueDLQ.Arn
+        maxReceiveCount: 5
+      # SPEC.md section 10.2 edit/delete own sent messages: Baileys ECS
+      # workers produce here after a real WhatsApp send confirms the
+      # provider-assigned wa_message_id (needed later to edit/delete
+      # that exact message) - not by a Lambda in this template, same
+      # posture as OutboundQueue above. agent-runner consumes and
+      # writes wa_message_id onto the already-inserted messages row.
+
   # DLQ depth alarms (§11.4: "DLQ depth > 0")
   InboundDLQAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -192,6 +213,22 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       AlarmActions: [!Ref OpsAlertsTopic]
 
+  SendResultDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-send-result-dlq-depth-${Env}
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt SendResultQueueDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+
   # ---------------------------------------------------------------
   # agent-runner (§7, §11.2, §11.5)
   # Bedrock invoke + RDS + its queues. The only function allowed Bedrock.
@@ -216,6 +253,11 @@ Resources:
           Type: SQS
           Properties:
             Queue: !GetAtt DraftActionsQueue.Arn
+            BatchSize: 1
+        SendResults:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt SendResultQueue.Arn
             BatchSize: 1
       Policies:
         - Statement:

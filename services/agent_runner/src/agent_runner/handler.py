@@ -7,16 +7,20 @@ real Bedrock/SQS clients); `process_message()` is the testable core -
 everything but the AWS client construction.
 
 This function also consumes the draft-actions queue (SPEC.md section
-6): one Lambda, two SQS event sources, routed in handler() by which
-queue a record came from - agent-runner is the only place with
-Bedrock permission, so it is the only place either kind of message can
-be processed (section 11.5).
+6) and the send-result queue (section 10.2 edit/delete own sent
+messages): one Lambda, three SQS event sources, routed in handler() by
+which queue a record came from - agent-runner is the only place with
+Bedrock permission, so it is the only place any of these can be
+processed (section 11.5), and the only place with write access to the
+messages table for anything the Baileys worker itself is not allowed
+to touch directly.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,7 +43,8 @@ from .outbound_gate import validate_outbound, write_language_gate_draft
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-OutboundSender = Callable[[str, str, str], None]  # (tenant_id, conversation_id, text) -> None
+# (tenant_id, conversation_id, message_id, text) -> None
+OutboundSender = Callable[[str, str, str, str], None]
 NotifSender = Callable[[str, str, dict[str, Any]], None]  # (tenant_id, event, payload) -> None
 
 
@@ -67,9 +72,32 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 def _process_record(record: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
     body = json.loads(record["body"])
-    if "draft-actions" in record.get("eventSourceARN", ""):
+    source_arn = record.get("eventSourceARN", "")
+    if "draft-actions" in source_arn:
         return process_draft_action(deps.conn, deps.converse_client, body)
+    if "send-result" in source_arn:
+        return process_send_result(deps.conn, body)
     return process_message(body, deps)
+
+
+def process_send_result(conn: psycopg.Connection, message: dict[str, Any]) -> dict[str, Any]:
+    """Records the WhatsApp-assigned id for a message this side already
+    sent, once the Baileys worker confirms it (SPEC.md section 10.2) -
+    needed later to edit or delete that exact message. The messages
+    row itself was already inserted with this id before the original
+    send was enqueued; this just fills in the one field only the
+    worker can know.
+    """
+    tenant_id = message["tenant_id"]
+    message_id = message["message_id"]
+    wa_message_id = message["wa_message_id"]
+
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "UPDATE messages SET wa_message_id = %s WHERE tenant_id = %s AND id = %s",
+            (wa_message_id, tenant_id, message_id),
+        )
+    return {"status": "wa_message_id_recorded", "message_id": message_id}
 
 
 def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
@@ -134,6 +162,7 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         deps.converse_client, gate, system_blocks, conversation_messages, executor, active_language, result.text
     )
 
+    message_id = str(uuid.uuid4())
     with tenant_scope(conn, tenant_id):
         if gate_result.escalated:
             draft_id = write_language_gate_draft(conn, tenant_id, conversation_id, result.text)
@@ -141,11 +170,11 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
 
         conn.execute(
             "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, language, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, 'agent', 'text', %s, %s, now())",
-            (tenant_id, conversation_id, gate_result.text, active_language),
+            "VALUES (%s, %s, %s, 'agent', 'text', %s, %s, now())",
+            (message_id, tenant_id, conversation_id, gate_result.text, active_language),
         )
 
-    deps.outbound_sender(tenant_id, conversation_id, gate_result.text)
+    deps.outbound_sender(tenant_id, conversation_id, message_id, gate_result.text)
     return {"status": "sent", "text": gate_result.text}
 
 
@@ -170,11 +199,20 @@ def _sqs_outbound_sender() -> OutboundSender:
     sqs = boto3.client("sqs")
     queue_url = os.environ["OUTBOUND_QUEUE_URL"]
 
-    def send(tenant_id: str, conversation_id: str, text: str) -> None:
+    def send(tenant_id: str, conversation_id: str, message_id: str, text: str) -> None:
         sqs.send_message(
             QueueUrl=queue_url,
-            MessageBody=json.dumps({"tenant_id": tenant_id, "conversation_id": conversation_id, "text": text}),
+            MessageBody=json.dumps(
+                {
+                    "action": "send",
+                    "tenant_id": tenant_id,
+                    "conversation_id": conversation_id,
+                    "message_id": message_id,
+                    "text": text,
+                }
+            ),
             MessageGroupId=conversation_id,
+            MessageDeduplicationId=message_id,
         )
 
     return send
