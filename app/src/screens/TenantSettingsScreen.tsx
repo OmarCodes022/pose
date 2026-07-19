@@ -63,6 +63,7 @@ function TenantForm({
   const [aiTutoiement, setAiTutoiement] = useState(settings.ai_personality?.tutoiement ?? false);
   const [aiLength, setAiLength] = useState(settings.ai_personality?.length ?? '');
   const [aiEmoji, setAiEmoji] = useState(settings.ai_personality?.emoji ?? false);
+  const [aiGloballyPaused, setAiGloballyPaused] = useState(settings.ai_globally_paused);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -82,6 +83,7 @@ function TenantForm({
         overbook_ratio: Number(overbookRatio),
         quiet_hours: quietHoursStart && quietHoursEnd ? { start: quietHoursStart, end: quietHoursEnd } : null,
         ai_personality: { tone: aiTone, tutoiement: aiTutoiement, length: aiLength, emoji: aiEmoji },
+        ai_globally_paused: aiGloballyPaused,
       });
       onSaved();
     } catch {
@@ -93,6 +95,12 @@ function TenantForm({
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
+      <Text style={styles.sectionTitle}>AI kill switch</Text>
+      <View style={styles.switchRow}>
+        <Text style={styles.label}>Pause AI for every conversation</Text>
+        <Switch testID="ai-kill-switch" value={aiGloballyPaused} onValueChange={setAiGloballyPaused} />
+      </View>
+
       <Text style={styles.sectionTitle}>Languages</Text>
       <Text style={styles.label}>Whitelist (comma-separated)</Text>
       <TextInput style={styles.input} value={languagesText} onChangeText={setLanguagesText} placeholder="fr, en, es" />

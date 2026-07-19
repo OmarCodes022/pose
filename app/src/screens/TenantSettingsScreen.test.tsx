@@ -23,6 +23,7 @@ function baseSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
     overbook_ratio: 2,
     quiet_hours: { start: '22:00', end: '08:00' },
     ai_personality: { tone: 'friendly', tutoiement: true, length: 'short', emoji: true },
+    ai_globally_paused: false,
     ...overrides,
   };
 }
@@ -115,6 +116,25 @@ describe('TenantSettingsScreen', () => {
         expect.anything(),
         expect.objectContaining({ approval_timeout_behavior: 'auto_approve' }),
       ),
+    );
+  });
+
+  it('toggling the AI kill switch saves ai_globally_paused', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_globally_paused: false }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_globally_paused: true }));
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('ai-kill-switch')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('ai-kill-switch'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save settings'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ai_globally_paused: true })),
     );
   });
 
