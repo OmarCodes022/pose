@@ -4,7 +4,16 @@
  * feeds inbound-queue (keyed by phone number - see InboundEnvelope);
  * consumeOutbound drains outbound-queue (FIFO, group id =
  * conversationId) - the Baileys worker is the consumer on that side,
- * agent-runner is the producer.
+ * agent-runner and api are the producers. publishSendResult feeds
+ * send-result-queue (SPEC.md section 10.2 edit/delete own sent
+ * messages) - the one write this worker makes back towards
+ * agent-runner, since it cannot touch the messages table directly
+ * (section 8.2).
+ *
+ * OutboundEnvelope's fields are snake_case, matching the real JSON the
+ * Python producers (agent_runner, api) actually send via json.dumps() -
+ * unlike InboundEnvelope, which stays camelCase for now (a separate,
+ * already-documented pre-existing mismatch, out of scope here).
  */
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
 
@@ -28,15 +37,43 @@ export interface InboundEnvelope {
   sentAt: string;
 }
 
-export interface OutboundEnvelope {
-  tenantId: string;
-  conversationId: string;
+export interface SendOutboundEnvelope {
+  action: 'send';
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string;
   text: string;
+}
+
+export interface EditOutboundEnvelope {
+  action: 'edit';
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string;
+  wa_message_id: string;
+  text: string;
+}
+
+export interface DeleteOutboundEnvelope {
+  action: 'delete';
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string;
+  wa_message_id: string;
+}
+
+export type OutboundEnvelope = SendOutboundEnvelope | EditOutboundEnvelope | DeleteOutboundEnvelope;
+
+export interface SendResultEnvelope {
+  tenant_id: string;
+  message_id: string;
+  wa_message_id: string;
 }
 
 export interface QueueClient {
   publishInbound(message: InboundEnvelope): Promise<void>;
   consumeOutbound(handler: (message: OutboundEnvelope) => Promise<void>): Promise<void>;
+  publishSendResult(result: SendResultEnvelope): Promise<void>;
 }
 
 export class SqsQueueClient implements QueueClient {
@@ -44,6 +81,7 @@ export class SqsQueueClient implements QueueClient {
     private readonly client: SqsLike,
     private readonly inboundQueueUrl: string,
     private readonly outboundQueueUrl: string,
+    private readonly sendResultQueueUrl: string,
   ) {}
 
   async publishInbound(message: InboundEnvelope): Promise<void> {
@@ -72,5 +110,14 @@ export class SqsQueueClient implements QueueClient {
         );
       }
     }
+  }
+
+  async publishSendResult(result: SendResultEnvelope): Promise<void> {
+    await this.client.send(
+      new SendMessageCommand({
+        QueueUrl: this.sendResultQueueUrl,
+        MessageBody: JSON.stringify(result),
+      }),
+    );
   }
 }
