@@ -31,7 +31,8 @@
       "cognitoDomain": "REPLACE_WITH_UserPoolHostedUiDomain_OUTPUT",
       "cognitoClientId": "REPLACE_WITH_UserPoolClientId_OUTPUT",
       "cognitoRegion": "eu-west-1",
-      "apiBaseUrl": "REPLACE_WITH_RestApiUrl_OUTPUT"
+      "apiBaseUrl": "REPLACE_WITH_RestApiUrl_OUTPUT",
+      "wsApiUrl": "REPLACE_WITH_WebSocketUrl_OUTPUT"
     }
   }
 }
