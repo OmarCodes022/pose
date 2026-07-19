@@ -75,10 +75,21 @@ export interface SendResultEnvelope {
   wa_message_id: string;
 }
 
+// Matches the {tenant_id, event, payload} shape agent_runner and api
+// already publish onto notif-queue (SPEC.md sections 10/13) - the
+// worker publishing here too (qr_code_ready, SPEC.md section 15 Phase
+// 4) reuses the same fan-out notifier already does, no separate path.
+export interface NotifEventEnvelope {
+  tenant_id: string;
+  event: string;
+  payload: Record<string, unknown>;
+}
+
 export interface QueueClient {
   publishInbound(message: InboundEnvelope): Promise<void>;
   consumeOutbound(handler: (message: OutboundEnvelope) => Promise<void>): Promise<void>;
   publishSendResult(result: SendResultEnvelope): Promise<void>;
+  publishNotifEvent(event: NotifEventEnvelope): Promise<void>;
 }
 
 export class SqsQueueClient implements QueueClient {
@@ -87,6 +98,7 @@ export class SqsQueueClient implements QueueClient {
     private readonly inboundQueueUrl: string,
     private readonly outboundQueueUrl: string,
     private readonly sendResultQueueUrl: string,
+    private readonly notifQueueUrl: string,
   ) {}
 
   async publishInbound(message: InboundEnvelope): Promise<void> {
@@ -122,6 +134,15 @@ export class SqsQueueClient implements QueueClient {
       new SendMessageCommand({
         QueueUrl: this.sendResultQueueUrl,
         MessageBody: JSON.stringify(result),
+      }),
+    );
+  }
+
+  async publishNotifEvent(event: NotifEventEnvelope): Promise<void> {
+    await this.client.send(
+      new SendMessageCommand({
+        QueueUrl: this.notifQueueUrl,
+        MessageBody: JSON.stringify(event),
       }),
     );
   }
