@@ -17,8 +17,8 @@ from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
 
-# tenant_id, conversation_id, text, message_id
-OutboundSender = Callable[[str, str, str, str], None]
+# takes a single envelope dict (action/tenant_id/conversation_id/message_id/...)
+OutboundSender = Callable[[dict[str, Any]], None]
 
 _TAKEOVER_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/takeover$")
 _RESUME_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/resume$")
@@ -101,5 +101,13 @@ def handle_send_manual_message_request(conn: psycopg.Connection, sender: Outboun
             (tenant_id, conversation_id),
         )
 
-    sender(tenant_id, conversation_id, text, message_id)
+    sender(
+        {
+            "action": "send",
+            "tenant_id": tenant_id,
+            "conversation_id": conversation_id,
+            "message_id": message_id,
+            "text": text,
+        }
+    )
     return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

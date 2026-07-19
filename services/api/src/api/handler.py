@@ -54,6 +54,7 @@ from .flow_routes import (
     handle_list_flow_steps_request,
     handle_update_flow_step_request,
 )
+from .message_edit_routes import handle_delete_message_request, handle_edit_message_request
 from .service_routes import (
     handle_create_service_request,
     handle_list_services_request,
@@ -90,6 +91,10 @@ def route_request(
         return handle_resume_request(conn, event)
     if method == "POST" and path.endswith("/messages"):
         return handle_send_manual_message_request(conn, outbound_sender, event)
+    if method == "PATCH" and "/messages/" in path:
+        return handle_edit_message_request(conn, outbound_sender, event)
+    if method == "DELETE" and "/messages/" in path:
+        return handle_delete_message_request(conn, outbound_sender, event)
     if method == "GET" and path.startswith("/conversations/"):
         return handle_get_conversation_request(conn, event)
     if path == "/customers" and method == "GET":
@@ -161,12 +166,12 @@ def _outbound_queue_sender() -> OutboundSender:
     sqs = boto3.client("sqs")
     queue_url = os.environ["OUTBOUND_QUEUE_URL"]
 
-    def send(tenant_id: str, conversation_id: str, text: str, message_id: str) -> None:
+    def send(envelope: dict[str, Any]) -> None:
         sqs.send_message(
             QueueUrl=queue_url,
-            MessageBody=json.dumps({"tenant_id": tenant_id, "conversation_id": conversation_id, "text": text}),
-            MessageGroupId=conversation_id,
-            MessageDeduplicationId=message_id,
+            MessageBody=json.dumps(envelope),
+            MessageGroupId=envelope["conversation_id"],
+            MessageDeduplicationId=envelope["message_id"],
         )
 
     return send

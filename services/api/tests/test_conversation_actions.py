@@ -103,8 +103,8 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
 
     sent = []
 
-    def sender(sent_tenant_id, sent_conversation_id, text, message_id):
-        sent.append((sent_tenant_id, sent_conversation_id, text, message_id))
+    def sender(envelope):
+        sent.append(envelope)
 
     result = handle_send_manual_message_request(
         db_conn, sender, _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"text": "a bientot"}')
@@ -113,9 +113,10 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
     assert result["statusCode"] == 202
     assert _ai_status(db_conn, tenant_id, conversation_id) == "manual"
     assert len(sent) == 1
-    assert sent[0][0] == str(tenant_id)
-    assert sent[0][1] == str(conversation_id)
-    assert sent[0][2] == "a bientot"
+    assert sent[0]["action"] == "send"
+    assert sent[0]["tenant_id"] == str(tenant_id)
+    assert sent[0]["conversation_id"] == str(conversation_id)
+    assert sent[0]["text"] == "a bientot"
 
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
