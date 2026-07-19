@@ -5,7 +5,7 @@ import type { SettingsStackParamList } from '../navigation/types';
 
 // SPEC.md section 10.5: services, horaires, languages, flow editor,
 // AI personality, confirmation/timeout settings, WhatsApp link, data
-// and privacy. WhatsApp link is a later pass.
+// and privacy.
 export function SettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>>();
 
@@ -15,6 +15,7 @@ export function SettingsScreen() {
       <Button title="Hours" onPress={() => navigation.navigate('Hours')} />
       <Button title="Languages & behavior" onPress={() => navigation.navigate('TenantSettings')} />
       <Button title="Conversation flow" onPress={() => navigation.navigate('FlowEditor')} />
+      <Button title="WhatsApp" onPress={() => navigation.navigate('WhatsAppStatus')} />
       <Button title="Data & privacy" onPress={() => navigation.navigate('DataPrivacy')} />
     </View>
   );

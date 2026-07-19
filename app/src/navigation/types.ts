@@ -27,6 +27,7 @@ export type SettingsStackParamList = {
   TenantSettings: undefined;
   FlowEditor: undefined;
   DataPrivacy: undefined;
+  WhatsAppStatus: undefined;
 };
 
 export type RootTabParamList = {
