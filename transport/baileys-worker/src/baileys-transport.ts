@@ -24,8 +24,16 @@ export interface BaileysAuthState {
   keys: Record<string, Record<string, unknown>>;
 }
 
+export interface BaileysMessageKeyLike {
+  remoteJid: string;
+  id: string;
+  fromMe: boolean;
+}
+
+export type BaileysSendContent = { text: string } | { text: string; edit: BaileysMessageKeyLike } | { delete: BaileysMessageKeyLike };
+
 export interface BaileysSocketLike {
-  sendMessage(jid: string, content: { text: string }): Promise<{ key: { id?: string | null } } | undefined>;
+  sendMessage(jid: string, content: BaileysSendContent): Promise<{ key: { id?: string | null } } | undefined>;
   sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
@@ -75,12 +83,14 @@ export class BaileysTransport implements Transport {
     await this.socket.sendPresenceUpdate('composing', jid);
   }
 
-  async editMessage(_tenantId: string, _waMessageId: string, _newText: string): Promise<void> {
-    throw new Error('editMessage is not implemented this pass');
+  async editMessage(tenantId: string, conversationId: string, waMessageId: string, newText: string): Promise<void> {
+    const jid = await this.jidFor(tenantId, conversationId);
+    await this.socket.sendMessage(jid, { text: newText, edit: { remoteJid: jid, id: waMessageId, fromMe: true } });
   }
 
-  async deleteMessage(_tenantId: string, _waMessageId: string): Promise<void> {
-    throw new Error('deleteMessage is not implemented this pass');
+  async deleteMessage(tenantId: string, conversationId: string, waMessageId: string): Promise<void> {
+    const jid = await this.jidFor(tenantId, conversationId);
+    await this.socket.sendMessage(jid, { delete: { remoteJid: jid, id: waMessageId, fromMe: true } });
   }
 
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void {
