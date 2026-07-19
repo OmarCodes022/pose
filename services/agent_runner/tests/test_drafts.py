@@ -74,6 +74,15 @@ def _booking_state(conn, tenant_id, booking_id):
         ).fetchone()[0]
 
 
+def _audit_entries(conn, tenant_id):
+    with tenant_scope(conn, tenant_id):
+        rows = conn.execute(
+            "SELECT actor, action, entity, entity_id FROM audit_log WHERE tenant_id = %s ORDER BY created_at",
+            (tenant_id,),
+        ).fetchall()
+    return [{"actor": r[0], "action": r[1], "entity": r[2], "entity_id": r[3]} for r in rows]
+
+
 def test_approve_creates_a_new_pending_draft_and_discards_the_previous_one(db_conn):
     tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
     _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
@@ -218,6 +227,38 @@ def test_mark_sent_transitions_booking_per_path_propose(db_conn):
         mark_sent(db_conn, str(tenant_id), result.draft_id, "Demain a la meme heure ?")
 
     assert _booking_state(db_conn, tenant_id, booking_id) == "rescheduled_pending"
+
+
+def test_mark_sent_writes_audit_entries_for_the_draft_and_the_booking(db_conn):
+    tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        result = approve(
+            db_conn, FakeConverseClient("Parfait !"), str(tenant_id), str(conversation_id), str(booking_id),
+            [{"text": "system"}], "fr",
+        )
+        mark_sent(db_conn, str(tenant_id), result.draft_id, "Parfait !")
+        entries = _audit_entries(db_conn, tenant_id)
+
+    assert entries == [
+        {"actor": "provider", "action": "draft_sent", "entity": "draft", "entity_id": uuid.UUID(result.draft_id)},
+        {"actor": "provider", "action": "booking_approved", "entity": "booking", "entity_id": booking_id},
+    ]
+
+
+def test_mark_sent_on_a_draft_without_a_booking_only_writes_the_draft_audit_entry(db_conn):
+    tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        draft_id = db_conn.execute(
+            "INSERT INTO drafts (id, tenant_id, conversation_id, purpose, versions, status) "
+            "VALUES (gen_random_uuid(), %s, %s, 'language_gate', %s, 'pending_approval') RETURNING id",
+            (tenant_id, conversation_id, Jsonb([{"text": "attempted text", "source": "generated", "at": "2026-01-01T00:00:00Z"}])),
+        ).fetchone()[0]
+        mark_sent(db_conn, str(tenant_id), str(draft_id), "attempted text")
+        entries = _audit_entries(db_conn, tenant_id)
+
+    assert entries == [{"actor": "provider", "action": "draft_sent", "entity": "draft", "entity_id": draft_id}]
 
 
 def test_mark_sent_on_a_draft_without_a_booking_does_not_error(db_conn):

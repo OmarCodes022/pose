@@ -19,10 +19,13 @@ from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
+from shared.audit import write_audit_log
 
 from .bedrock_client import ConverseClient
 
 PathChosen = Literal["approve", "reject", "propose"]
+
+_AUDIT_ACTION_FOR_PATH = {"approve": "booking_approved", "reject": "booking_rejected", "propose": "booking_rescheduled"}
 
 _BOOKING_STATE_FOR_PATH = {"approve": "confirmed", "reject": "cancelled", "propose": "rescheduled_pending"}
 
@@ -154,6 +157,7 @@ def mark_sent(conn: psycopg.Connection, tenant_id: str, draft_id: str, final_tex
         "WHERE tenant_id = %s AND id = %s",
         (Jsonb(versions), final_text, tenant_id, draft_id),
     )
+    write_audit_log(conn, tenant_id, "provider", "draft_sent", "draft", draft_id, after={"final_text": final_text})
 
     if booking_id is None or path_chosen is None:
         return  # e.g. a language_gate draft: nothing to transition
@@ -163,6 +167,9 @@ def mark_sent(conn: psycopg.Connection, tenant_id: str, draft_id: str, final_tex
     conn.execute(
         "UPDATE bookings SET state = %s, state_history = state_history || %s::jsonb WHERE tenant_id = %s AND id = %s",
         (new_state, Jsonb(entry), tenant_id, booking_id),
+    )
+    write_audit_log(
+        conn, tenant_id, "provider", _AUDIT_ACTION_FOR_PATH[path_chosen], "booking", str(booking_id), after={"state": new_state}
     )
 
 
