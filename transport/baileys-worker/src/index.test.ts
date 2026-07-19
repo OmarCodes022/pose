@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler } from './index.js';
-import type { InboundEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
+import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler, makeQrCodeHandler } from './index.js';
+import type { InboundEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
-import type { InboundMessage, OutboundMessage } from './transport.js';
+import type { InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
 
 describe('makeInboundForwarder', () => {
   it('translates an InboundMessage into an InboundEnvelope and publishes it', async () => {
@@ -65,6 +65,28 @@ describe('makeConnectionStatusHandler', () => {
     }, 't1');
     await handle({ tenantId: 't1', state: 'linked', at: '2026-01-01T00:00:00Z' });
     expect(updates).toEqual([['t1', 'linked']]);
+  });
+});
+
+describe('makeQrCodeHandler', () => {
+  it('persists the qr code and publishes qr_code_ready', async () => {
+    const updates: [string, string][] = [];
+    const published: NotifEventEnvelope[] = [];
+    const handle = makeQrCodeHandler(
+      async (tenantId, qrCode) => {
+        updates.push([tenantId, qrCode]);
+      },
+      async (event) => {
+        published.push(event);
+      },
+      't1',
+    );
+
+    const qrEvent: QrCodeEvent = { tenantId: 't1', qrCode: 'raw-qr-string', at: '2026-01-01T00:00:00Z' };
+    await handle(qrEvent);
+
+    expect(updates).toEqual([['t1', 'raw-qr-string']]);
+    expect(published).toEqual([{ tenant_id: 't1', event: 'qr_code_ready', payload: { qr_code: 'raw-qr-string' } }]);
   });
 });
 
