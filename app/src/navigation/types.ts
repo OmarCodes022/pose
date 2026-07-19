@@ -26,6 +26,7 @@ export type SettingsStackParamList = {
   Hours: undefined;
   TenantSettings: undefined;
   FlowEditor: undefined;
+  DataPrivacy: undefined;
 };
 
 export type RootTabParamList = {
