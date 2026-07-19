@@ -9,6 +9,7 @@ members = [
     "rdv-api",
     "rdv-booking-sweeper",
     "rdv-notifier",
+    "rdv-ops",
     "rdv-shared",
 ]
 
@@ -591,6 +592,29 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.34" },
     { name = "rdv-shared", editable = "services/shared" },
 ]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "ruff", specifier = ">=0.6" },
+]
+
+[[package]]
+name = "rdv-ops"
+version = "0.1.0"
+source = { editable = "ops" }
+dependencies = [
+    { name = "boto3" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "boto3", specifier = ">=1.34" }]
 
 [package.metadata.requires-dev]
 dev = [
