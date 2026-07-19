@@ -73,13 +73,21 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
     ).fetchall()
 
     message_rows = conn.execute(
-        "SELECT id, author, kind, content, sent_at FROM messages "
+        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
         (tenant_id, conversation_id),
     ).fetchall()
     messages = [
-        {"message_id": str(message_id), "author": author, "kind": kind, "content": content, "sent_at": sent_at.isoformat()}
-        for message_id, author, kind, content, sent_at in message_rows
+        {
+            "message_id": str(message_id),
+            "author": author,
+            "kind": kind,
+            "content": content,
+            "sent_at": sent_at.isoformat(),
+            "wa_message_id": wa_message_id,
+            "deleted_at": deleted_at.isoformat() if deleted_at else None,
+        }
+        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at in message_rows
     ]
 
     draft_row = conn.execute(
