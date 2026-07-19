@@ -47,6 +47,13 @@ def build_push_messages(tokens: list[str], event: str, payload: dict[str, Any]) 
 
 
 def deliver(conn: psycopg.Connection, sender: PushSender, message: NotifMessage) -> int:
+    # Only the fixed set of events in SPEC.md section 13 are push-worthy -
+    # everything else (e.g. message_created, fired on every single inbound
+    # WhatsApp message for live inbox updates) would otherwise spam a
+    # push with the generic fallback copy for an event never meant to page
+    # the provider's phone.
+    if message.event not in _EVENT_COPY:
+        return 0
     tokens = fetch_push_tokens(conn, message.tenant_id)
     if not tokens:
         return 0
