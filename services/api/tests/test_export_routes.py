@@ -204,6 +204,8 @@ def test_handle_data_deletion_request_deletes_when_confirmation_matches(db_conn)
         db_conn, _event(cognito_sub, "/data-deletion", method="POST", body=json.dumps({"confirm_business_name": "Chez Test"}))
     )
 
-    assert result["statusCode"] == 204
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["status"] == "deleted"
     tenant_row = db_conn.execute("SELECT id FROM tenants WHERE id = %s", (tenant_id,)).fetchone()
     assert tenant_row is None

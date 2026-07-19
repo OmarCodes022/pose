@@ -169,4 +169,4 @@ def handle_data_deletion_request(conn: psycopg.Connection, event: dict[str, Any]
         return {"statusCode": 400, "body": json.dumps({"error": "confirm_business_name does not match"})}
 
     delete_all_tenant_data(conn, tenant_id)
-    return {"statusCode": 204, "body": ""}
+    return {"statusCode": 200, "body": json.dumps({"status": "deleted"})}
