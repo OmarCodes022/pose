@@ -18,7 +18,7 @@ import makeWASocket, {
   type SignalKeyStore,
   type WAMessage,
 } from '@whiskeysockets/baileys';
-import type { ConnectionEvent, ConnectionState, InboundMessage, MessageKind, OutboundMessage, Transport } from './transport.js';
+import type { ConnectionEvent, ConnectionState, InboundMessage, MessageKind, OutboundMessage, QrCodeEvent, Transport } from './transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { MediaStore } from './media-store.js';
 
@@ -54,6 +54,7 @@ export interface BaileysSocketLike {
 export interface BaileysConnectionUpdate {
   connection?: 'open' | 'connecting' | 'close';
   lastDisconnect?: { error?: { output?: { statusCode?: number } } };
+  qr?: string;
 }
 
 export type SocketFactory = (authState: BaileysAuthState) => BaileysSocketLike;
@@ -62,6 +63,7 @@ export class BaileysTransport implements Transport {
   private readonly socket: BaileysSocketLike;
   private inboundHandler?: (message: InboundMessage) => Promise<void>;
   private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
+  private qrHandler?: (event: QrCodeEvent) => Promise<void>;
 
   constructor(
     private readonly tenantId: string,
@@ -119,6 +121,10 @@ export class BaileysTransport implements Transport {
     this.connectionHandler = handler;
   }
 
+  onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void {
+    this.qrHandler = handler;
+  }
+
   private async jidFor(tenantId: string, conversationId: string): Promise<string> {
     const phoneNumber = await this.directory.getCustomerPhoneNumber(tenantId, conversationId);
     return phoneNumberToJid(phoneNumber);
@@ -168,6 +174,9 @@ export class BaileysTransport implements Transport {
   }
 
   private handleConnectionUpdate(arg: BaileysConnectionUpdate): void {
+    if (arg.qr) {
+      void this.qrHandler?.({ tenantId: this.tenantId, qrCode: arg.qr, at: new Date().toISOString() });
+    }
     const state = toConnectionState(arg);
     if (state) void this.connectionHandler?.({ tenantId: this.tenantId, state, at: new Date().toISOString() });
   }

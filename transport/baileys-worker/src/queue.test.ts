@@ -22,7 +22,7 @@ class FakeSqs implements SqsLike {
 describe('SqsQueueClient.publishInbound', () => {
   it('sends the envelope as json to the inbound queue', async () => {
     const fake = new FakeSqs();
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
     await client.publishInbound({
       tenantId: 't1',
       fromPhoneNumber: '+33600000001',
@@ -48,7 +48,7 @@ describe('SqsQueueClient.publishInbound', () => {
 
   it('includes mediaS3Key when publishing a media message', async () => {
     const fake = new FakeSqs();
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
     await client.publishInbound({
       tenantId: 't1',
       fromPhoneNumber: '+33600000001',
@@ -82,7 +82,7 @@ describe('SqsQueueClient.consumeOutbound', () => {
         Messages: [{ Body: JSON.stringify(envelope), ReceiptHandle: 'rh-1' }],
       },
     ]);
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
 
     const handled: OutboundEnvelope[] = [];
     await client.consumeOutbound(async (message) => {
@@ -97,7 +97,7 @@ describe('SqsQueueClient.consumeOutbound', () => {
 
   it('does nothing when there are no messages to receive', async () => {
     const fake = new FakeSqs([{ Messages: [] }]);
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
 
     const handled: OutboundEnvelope[] = [];
     await client.consumeOutbound(async (message) => {
@@ -111,7 +111,7 @@ describe('SqsQueueClient.consumeOutbound', () => {
 describe('SqsQueueClient.publishSendResult', () => {
   it('sends the result as json to the send-result queue', async () => {
     const fake = new FakeSqs();
-    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url');
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
     await client.publishSendResult({ tenant_id: 't1', message_id: 'm1', wa_message_id: 'wa1' });
 
     expect(fake.sentCommands).toHaveLength(1);
@@ -122,6 +122,24 @@ describe('SqsQueueClient.publishSendResult', () => {
       tenant_id: 't1',
       message_id: 'm1',
       wa_message_id: 'wa1',
+    });
+  });
+});
+
+describe('SqsQueueClient.publishNotifEvent', () => {
+  it('sends the event as json to the notif queue', async () => {
+    const fake = new FakeSqs();
+    const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
+    await client.publishNotifEvent({ tenant_id: 't1', event: 'qr_code_ready', payload: { qr_code: 'raw-qr-string' } });
+
+    expect(fake.sentCommands).toHaveLength(1);
+    const command = fake.sentCommands[0] as SendMessageCommand;
+    expect(command).toBeInstanceOf(SendMessageCommand);
+    expect(command.input.QueueUrl).toBe('notif-url');
+    expect(JSON.parse(command.input.MessageBody as string)).toEqual({
+      tenant_id: 't1',
+      event: 'qr_code_ready',
+      payload: { qr_code: 'raw-qr-string' },
     });
   });
 });

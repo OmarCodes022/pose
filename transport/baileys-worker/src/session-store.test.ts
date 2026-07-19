@@ -14,23 +14,32 @@ class FakeKmsClient implements KmsClient {
 }
 
 class FakePg implements PgLike {
-  rows = new Map<string, { auth_state_enc: Buffer; status: string }>();
+  rows = new Map<string, { auth_state_enc?: Buffer; status: string; qr_code?: string }>();
 
   async query(text: string, params: unknown[]): Promise<{ rows: any[] }> {
-    if (text.startsWith('INSERT INTO wa_sessions')) {
+    if (text.includes('INSERT INTO wa_sessions') && text.includes('auth_state_enc')) {
       const [tenantId, encrypted, status] = params as [string, Buffer, string];
       this.rows.set(tenantId, { auth_state_enc: encrypted, status });
+      return { rows: [] };
+    }
+    if (text.includes('INSERT INTO wa_sessions') && text.includes('qr_code')) {
+      const [tenantId, qrCode] = params as [string, string];
+      const existing = this.rows.get(tenantId);
+      this.rows.set(tenantId, { auth_state_enc: existing?.auth_state_enc, status: 'connecting', qr_code: qrCode });
       return { rows: [] };
     }
     if (text.startsWith('SELECT auth_state_enc')) {
       const [tenantId] = params as [string];
       const row = this.rows.get(tenantId);
-      return { rows: row ? [{ auth_state_enc: row.auth_state_enc }] : [] };
+      return { rows: row?.auth_state_enc ? [{ auth_state_enc: row.auth_state_enc }] : [] };
     }
     if (text.startsWith('UPDATE wa_sessions')) {
       const [status, tenantId] = params as [string, string];
       const existing = this.rows.get(tenantId);
-      if (existing) existing.status = status;
+      if (existing) {
+        existing.status = status;
+        existing.qr_code = undefined;
+      }
       return { rows: [] };
     }
     throw new Error(`unexpected query: ${text}`);
@@ -58,6 +67,21 @@ describe('EncryptedPgSessionRepository with fakes', () => {
     expect(pg.rows.get('tenant-1')?.status).toBe('linked');
     expect(await repo.load('tenant-1')).toEqual({ a: 1 });
   });
+
+  it('updateQrCode creates a row and sets status to connecting for a brand new tenant', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updateQrCode('tenant-1', 'raw-qr-string');
+    expect(pg.rows.get('tenant-1')).toMatchObject({ qr_code: 'raw-qr-string', status: 'connecting' });
+  });
+
+  it('updateStatus clears a pending qr_code', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updateQrCode('tenant-1', 'raw-qr-string');
+    await repo.updateStatus('tenant-1', 'linked');
+    expect(pg.rows.get('tenant-1')?.qr_code).toBeUndefined();
+  });
 });
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -83,6 +107,31 @@ describe.skipIf(!testDatabaseUrl)('EncryptedPgSessionRepository against a real p
       await repo.updateStatus(tenantId, 'disconnected');
       const statusRow = await client.query('SELECT status FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
       expect(statusRow.rows[0].status).toBe('disconnected');
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('updateQrCode creates a row for a brand new tenant and updateStatus clears it', async () => {
+    const client = new Client({ connectionString: testDatabaseUrl });
+    await client.connect();
+    try {
+      const tenantId = randomUUID();
+      await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
+      await client.query(
+        "INSERT INTO tenants (id, business_name, languages, default_language, timezone) " +
+          "VALUES ($1, 'Chez Test', '[\"fr\"]', 'fr', 'Europe/Paris')",
+        [tenantId],
+      );
+
+      const repo = new EncryptedPgSessionRepository(client, new FakeKmsClient());
+      await repo.updateQrCode(tenantId, 'raw-qr-string');
+      const qrRow = await client.query('SELECT qr_code, status FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
+      expect(qrRow.rows[0]).toMatchObject({ qr_code: 'raw-qr-string', status: 'connecting' });
+
+      await repo.updateStatus(tenantId, 'linked');
+      const linkedRow = await client.query('SELECT qr_code FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
+      expect(linkedRow.rows[0].qr_code).toBeNull();
     } finally {
       await client.end();
     }

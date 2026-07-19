@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BaileysTransport, type BaileysAuthState, type BaileysSendContent, type BaileysSocketLike, type DownloadMedia } from './baileys-transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { MediaStore } from './media-store.js';
-import type { ConnectionEvent, InboundMessage } from './transport.js';
+import type { ConnectionEvent, InboundMessage, QrCodeEvent } from './transport.js';
 
 class FakeMediaStore implements MediaStore {
   uploaded: { key: string; bytes: Buffer; contentType: string }[] = [];
@@ -228,6 +228,30 @@ describe('BaileysTransport connection events', () => {
     socket.emit('connection.update', update);
     await flushMicrotasks();
     expect(events[0]?.state).toBe(expected);
+  });
+});
+
+describe('BaileysTransport QR codes', () => {
+  it('reports a QR code when Baileys emits one', async () => {
+    const { socket, transport } = setup();
+    const events: QrCodeEvent[] = [];
+    transport.onQrCode(async (e) => {
+      events.push(e);
+    });
+    socket.emit('connection.update', { connection: 'connecting', qr: 'raw-qr-string' });
+    await flushMicrotasks();
+    expect(events).toEqual([{ tenantId: 'tenant-1', qrCode: 'raw-qr-string', at: expect.any(String) }]);
+  });
+
+  it('does not report a QR code when connection.update carries none', async () => {
+    const { socket, transport } = setup();
+    const events: QrCodeEvent[] = [];
+    transport.onQrCode(async (e) => {
+      events.push(e);
+    });
+    socket.emit('connection.update', { connection: 'open' });
+    await flushMicrotasks();
+    expect(events).toEqual([]);
   });
 });
 

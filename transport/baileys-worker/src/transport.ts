@@ -33,6 +33,14 @@ export interface ConnectionEvent {
   at: string; // ISO 8601
 }
 
+// SPEC.md section 15 Phase 4 QR onboarding: emitted whenever Baileys
+// has no existing linked session and generates a fresh scan code.
+export interface QrCodeEvent {
+  tenantId: string;
+  qrCode: string;
+  at: string; // ISO 8601
+}
+
 export interface Transport {
   sendMessage(message: OutboundMessage): Promise<{ waMessageId: string }>;
   sendTyping(tenantId: string, conversationId: string): Promise<void>;
@@ -40,4 +48,5 @@ export interface Transport {
   deleteMessage(tenantId: string, conversationId: string, waMessageId: string): Promise<void>;
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void;
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void;
+  onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void;
 }

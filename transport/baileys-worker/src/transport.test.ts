@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ConnectionEvent, InboundMessage, OutboundMessage, Transport } from './transport.js';
+import type { ConnectionEvent, InboundMessage, OutboundMessage, QrCodeEvent, Transport } from './transport.js';
 
 class InMemoryTransport implements Transport {
   sent: OutboundMessage[] = [];
   private inboundHandler?: (message: InboundMessage) => Promise<void>;
   private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
+  private qrHandler?: (event: QrCodeEvent) => Promise<void>;
 
   async sendMessage(message: OutboundMessage) {
     this.sent.push(message);
@@ -18,6 +19,9 @@ class InMemoryTransport implements Transport {
   }
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>) {
     this.connectionHandler = handler;
+  }
+  onQrCode(handler: (event: QrCodeEvent) => Promise<void>) {
+    this.qrHandler = handler;
   }
   async simulateInbound(message: InboundMessage) {
     await this.inboundHandler?.(message);

@@ -18,9 +18,9 @@ import { BaileysTransport, createBaileysMediaDownloader, createBaileysSocketFact
 import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
 import { PgConversationDirectory } from './directory.js';
 import { S3MediaStore } from './media-store.js';
-import { SqsQueueClient, type InboundEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
+import { SqsQueueClient, type InboundEnvelope, type NotifEventEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
 import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
-import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage } from './transport.js';
+import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
 
 export function makeInboundForwarder(
   publishInbound: (message: InboundEnvelope) => Promise<void>,
@@ -49,6 +49,21 @@ export function makeConnectionStatusHandler(
 ): (event: ConnectionEvent) => Promise<void> {
   return async (event) => {
     await updateStatus(tenantId, toSessionStatus(event.state));
+  };
+}
+
+// SPEC.md section 15 Phase 4 QR onboarding: records the code so a
+// polling app fetch can see it, and publishes qr_code_ready so a
+// connected client gets it live over the same WebSocket pipeline
+// section 10 already built - no separate delivery path needed.
+export function makeQrCodeHandler(
+  updateQrCode: (tenantId: string, qrCode: string) => Promise<void>,
+  publishNotifEvent: (event: NotifEventEnvelope) => Promise<void>,
+  tenantId: string,
+): (event: QrCodeEvent) => Promise<void> {
+  return async (event) => {
+    await updateQrCode(tenantId, event.qrCode);
+    await publishNotifEvent({ tenant_id: tenantId, event: 'qr_code_ready', payload: { qr_code: event.qrCode } });
   };
 }
 
@@ -110,6 +125,7 @@ async function main(): Promise<void> {
   const inboundQueueUrl = requireEnv('INBOUND_QUEUE_URL');
   const outboundQueueUrl = requireEnv('OUTBOUND_QUEUE_URL');
   const sendResultQueueUrl = requireEnv('SEND_RESULT_QUEUE_URL');
+  const notifQueueUrl = requireEnv('NOTIF_QUEUE_URL');
   const mediaBucketName = requireEnv('MEDIA_BUCKET_NAME');
 
   const pool = new Pool({ connectionString: databaseUrl });
@@ -122,7 +138,7 @@ async function main(): Promise<void> {
   const kms = new AwsKmsClient(new KMSClient({}), kmsKeyId);
   const sessions = new EncryptedPgSessionRepository(pool, kms);
   const directory = new PgConversationDirectory(pool);
-  const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl);
+  const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl, notifQueueUrl);
   const mediaStore = new S3MediaStore(new S3Client({}), mediaBucketName);
 
   const existingAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null;
@@ -142,6 +158,9 @@ async function main(): Promise<void> {
 
   transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
   transport.onConnectionEvent(makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), tenantId));
+  transport.onQrCode(
+    makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (event) => queue.publishNotifEvent(event), tenantId),
+  );
 
   const handleOutbound = makeOutboundDispatchHandler(
     (t, c) => transport.sendTyping(t, c),
