@@ -125,6 +125,65 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
     assert row == ("provider", "text", "a bientot")
 
 
+def test_send_manual_message_sends_an_image_with_a_caption(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    sent = []
+    result = handle_send_manual_message_request(
+        db_conn,
+        sent.append,
+        _event(
+            cognito_sub,
+            f"/conversations/{conversation_id}/messages",
+            body='{"kind": "image", "media_s3_key": "tenants/t1/outbound/img1", "text": "voici la photo"}',
+        ),
+    )
+
+    assert result["statusCode"] == 202
+    assert sent[0]["kind"] == "image"
+    assert sent[0]["media_s3_key"] == "tenants/t1/outbound/img1"
+    assert sent[0]["text"] == "voici la photo"
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT author, kind, content, media_s3_key FROM messages WHERE conversation_id = %s", (conversation_id,)
+        ).fetchone()
+    assert row == ("provider", "image", "voici la photo", "tenants/t1/outbound/img1")
+
+
+def test_send_manual_message_rejects_an_image_without_media_s3_key(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_send_manual_message_request(
+        db_conn,
+        lambda envelope: None,
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"kind": "image"}'),
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_send_manual_message_rejects_an_unsupported_kind(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_send_manual_message_request(
+        db_conn,
+        lambda envelope: None,
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages", body='{"kind": "audio", "media_s3_key": "k1"}'),
+    )
+
+    assert result["statusCode"] == 400
+
+
 def test_send_manual_message_rejects_blank_text(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)

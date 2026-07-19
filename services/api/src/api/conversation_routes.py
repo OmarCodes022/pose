@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -15,6 +16,10 @@ from shared.db import tenant_scope
 from .auth import RequestError, authenticated_tenant_id
 
 _CONVERSATION_DETAIL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)$")
+
+# key -> a short-lived presigned GET url; None when no media store is wired
+# (e.g. most tests, which never seed a media_s3_key anyway).
+PresignGet = Callable[[str], str]
 
 
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
@@ -55,7 +60,9 @@ def handle_list_conversations_request(conn: psycopg.Connection, event: dict[str,
     return {"statusCode": 200, "body": json.dumps({"conversations": conversations})}
 
 
-def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> dict[str, Any] | None:
+def fetch_conversation_detail(
+    conn: psycopg.Connection, tenant_id: str, conversation_id: str, presign_get: PresignGet | None = None
+) -> dict[str, Any] | None:
     conv_row = conn.execute(
         "SELECT conv.id, conv.customer_id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status, "
         "conv.current_step, conv.completed_steps "
@@ -73,7 +80,7 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
     ).fetchall()
 
     message_rows = conn.execute(
-        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at FROM messages "
+        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
         (tenant_id, conversation_id),
     ).fetchall()
@@ -86,8 +93,9 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
             "sent_at": sent_at.isoformat(),
             "wa_message_id": wa_message_id,
             "deleted_at": deleted_at.isoformat() if deleted_at else None,
+            "media_url": presign_get(media_s3_key) if media_s3_key and presign_get else None,
         }
-        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at in message_rows
+        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key in message_rows
     ]
 
     draft_row = conn.execute(
@@ -122,7 +130,9 @@ def fetch_conversation_detail(conn: psycopg.Connection, tenant_id: str, conversa
     }
 
 
-def handle_get_conversation_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+def handle_get_conversation_request(
+    conn: psycopg.Connection, event: dict[str, Any], presign_get: PresignGet | None = None
+) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     match = _CONVERSATION_DETAIL_PATTERN.match(path)
     if match is None:
@@ -134,7 +144,7 @@ def handle_get_conversation_request(conn: psycopg.Connection, event: dict[str, A
         return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
 
     with tenant_scope(conn, tenant_id):
-        detail = fetch_conversation_detail(conn, tenant_id, match.group("conversation_id"))
+        detail = fetch_conversation_detail(conn, tenant_id, match.group("conversation_id"), presign_get)
 
     # A conversation that does not exist and one that belongs to another
     # tenant look identical here (RLS already filters it out of the

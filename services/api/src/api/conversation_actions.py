@@ -76,9 +76,17 @@ def handle_send_manual_message_request(conn: psycopg.Connection, sender: Outboun
     except json.JSONDecodeError:
         return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
 
+    kind = body.get("kind", "text")
+    if kind not in ("text", "image"):
+        return {"statusCode": 400, "body": json.dumps({"error": "unsupported kind"})}
+
     text = (body.get("text") or "").strip()
-    if not text:
+    media_s3_key = body.get("media_s3_key")
+
+    if kind == "text" and not text:
         return {"statusCode": 400, "body": json.dumps({"error": "text is required"})}
+    if kind == "image" and not media_s3_key:
+        return {"statusCode": 400, "body": json.dumps({"error": "media_s3_key is required"})}
 
     conversation_id = match.group("conversation_id")
     message_id = str(uuid.uuid4())
@@ -92,9 +100,9 @@ def handle_send_manual_message_request(conn: psycopg.Connection, sender: Outboun
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
 
         conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
-            "VALUES (%s, %s, %s, 'provider', 'text', %s, now())",
-            (message_id, tenant_id, conversation_id, text),
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at) "
+            "VALUES (%s, %s, %s, 'provider', %s, %s, %s, now())",
+            (message_id, tenant_id, conversation_id, kind, text or None, media_s3_key),
         )
         conn.execute(
             "UPDATE conversations SET ai_status = 'manual', last_message_at = now() WHERE tenant_id = %s AND id = %s",
@@ -107,7 +115,9 @@ def handle_send_manual_message_request(conn: psycopg.Connection, sender: Outboun
             "tenant_id": tenant_id,
             "conversation_id": conversation_id,
             "message_id": message_id,
+            "kind": kind,
             "text": text,
+            "media_s3_key": media_s3_key,
         }
     )
     return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

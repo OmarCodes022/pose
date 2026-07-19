@@ -229,6 +229,25 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       AlarmActions: [!Ref OpsAlertsTopic]
 
+  # SPEC.md section 9.6: "Media stored in S3, referenced from
+  # messages" - inbound media the Baileys worker downloads/decrypts,
+  # and outbound media a provider attaches from the app. Private,
+  # encrypted at rest (§8.4); api generates short-lived presigned
+  # URLs for both reading (inline rendering) and writing (upload).
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub rdv-media-${Env}-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
   # ---------------------------------------------------------------
   # agent-runner (§7, §11.2, §11.5)
   # Bedrock invoke + RDS + its queues. The only function allowed Bedrock.
@@ -379,6 +398,7 @@ Resources:
         Variables:
           DRAFT_ACTIONS_QUEUE_URL: !Ref DraftActionsQueue
           OUTBOUND_QUEUE_URL: !Ref OutboundQueue
+          MEDIA_BUCKET_NAME: !Ref MediaBucket
       Events:
         Proxy:
           Type: Api
@@ -405,6 +425,15 @@ Resources:
               Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt OutboundQueue.Arn
+            # Presigned URLs (§9.6 inline media): GetObject signs reads for
+            # rendering, PutObject signs writes for a provider's outbound
+            # attachment - api never touches the bytes itself either way.
+            - Sid: PresignMediaUrls
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource: !Sub ${MediaBucket.Arn}/*
         - VPCAccessPolicy: {}
 
   WebSocketApi:
