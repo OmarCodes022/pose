@@ -9,7 +9,8 @@ def test_route_request_returns_404_for_unmatched_route(db_conn):
     result = route_request(
         db_conn,
         lambda message: None,
-        lambda tenant_id, conversation_id, text, message_id: None,
+        lambda envelope: None,
+        lambda tenant_id, event, payload: None,
         {"path": "/services", "requestContext": {}},
     )
     assert result["statusCode"] == 404
