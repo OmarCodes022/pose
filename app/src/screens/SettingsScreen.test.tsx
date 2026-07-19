@@ -21,6 +21,7 @@ function renderSettingsHome() {
         <Stack.Screen name="Services" component={probe('services')} />
         <Stack.Screen name="Hours" component={probe('hours')} />
         <Stack.Screen name="TenantSettings" component={probe('tenant')} />
+        <Stack.Screen name="FlowEditor" component={probe('flow')} />
       </Stack.Navigator>
     </NavigationContainer>,
   );
@@ -33,6 +34,7 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('Services')).toBeTruthy();
     expect(screen.getByText('Hours')).toBeTruthy();
     expect(screen.getByText('Languages & behavior')).toBeTruthy();
+    expect(screen.getByText('Conversation flow')).toBeTruthy();
   });
 
   it('navigates to Services', async () => {
@@ -63,5 +65,15 @@ describe('SettingsScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('probe:tenant')).toBeTruthy());
+  });
+
+  it('navigates to Conversation flow', async () => {
+    await renderSettingsHome();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Conversation flow'));
+    });
+
+    await waitFor(() => expect(screen.getByText('probe:flow')).toBeTruthy());
   });
 });

@@ -1,4 +1,5 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { FlowEditorScreen } from '../screens/FlowEditorScreen';
 import { HoursScreen } from '../screens/HoursScreen';
 import { ServiceEditScreen } from '../screens/ServiceEditScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
@@ -8,7 +9,7 @@ import type { SettingsStackParamList } from './types';
 
 // SPEC.md section 10.5: a home menu, then one stack screen per
 // settings area built so far (services, horaires, tenant-level
-// scalar/language/personality settings).
+// scalar/language/personality settings, flow editor).
 const Stack = createNativeStackNavigator<SettingsStackParamList>();
 
 export function SettingsNavigator() {
@@ -19,6 +20,7 @@ export function SettingsNavigator() {
       <Stack.Screen name="ServiceEdit" component={ServiceEditScreen} options={{ title: 'Service' }} />
       <Stack.Screen name="Hours" component={HoursScreen} options={{ title: 'Hours' }} />
       <Stack.Screen name="TenantSettings" component={TenantSettingsScreen} options={{ title: 'Languages & behavior' }} />
+      <Stack.Screen name="FlowEditor" component={FlowEditorScreen} options={{ title: 'Conversation flow' }} />
     </Stack.Navigator>
   );
 }

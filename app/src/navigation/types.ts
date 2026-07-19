@@ -25,6 +25,7 @@ export type SettingsStackParamList = {
   ServiceEdit: { serviceId: string } | undefined;
   Hours: undefined;
   TenantSettings: undefined;
+  FlowEditor: undefined;
 };
 
 export type RootTabParamList = {
