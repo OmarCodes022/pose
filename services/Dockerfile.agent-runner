@@ -1,0 +1,33 @@
+# Built via sam build/deploy (infra/sam/template.yaml's AgentRunnerFunction,
+# PackageType: Image). rdv-shared has no PyPI distribution - it is a
+# uv workspace-local package - so it is copied in and installed
+# alongside agent_runner's own code in one pip resolution, same
+# reasoning as every Dockerfile in this directory.
+#
+# This replaced a zip-based Lambda build: lingua-language-detector
+# (shared's language-detection dependency, SPEC.md section 2.3) is a
+# ~170MB wheel bundling per-language statistical models, which alone
+# eats most of Lambda's 250MB unzipped zip-package limit. A container
+# image's 10GB limit does not have that problem, and building inside
+# Docker also sidesteps the cross-architecture wheel-selection issue
+# of building on Apple Silicon for an x86_64 Lambda runtime - the
+# image build itself runs on the target platform.
+#
+# Source is staged under /build, not directly under LAMBDA_TASK_ROOT
+# (/var/task) - pip install --target skips a path that already has
+# content rather than overwriting it, so copying raw source straight
+# into /var/task/agent_runner would silently block the real built
+# package from ever landing there (confirmed by hand: the container
+# ran, but every import of agent_runner.* failed with ModuleNotFound,
+# because /var/task/agent_runner still held the raw pre-build source
+# tree, not pip's actual install output).
+FROM public.ecr.aws/lambda/python:3.12
+
+COPY shared/pyproject.toml /build/shared/pyproject.toml
+COPY shared/src /build/shared/src
+COPY agent_runner/pyproject.toml /build/agent_runner/pyproject.toml
+COPY agent_runner/src /build/agent_runner/src
+
+RUN pip install --no-cache-dir --timeout 180 --retries 10 --target "${LAMBDA_TASK_ROOT}" /build/shared /build/agent_runner
+
+CMD ["agent_runner.handler.handler"]

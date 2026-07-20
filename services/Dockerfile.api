@@ -1,0 +1,13 @@
+# See Dockerfile.agent-runner for why this is a container image and
+# why source is staged under /build rather than directly under
+# LAMBDA_TASK_ROOT.
+FROM public.ecr.aws/lambda/python:3.12
+
+COPY shared/pyproject.toml /build/shared/pyproject.toml
+COPY shared/src /build/shared/src
+COPY api/pyproject.toml /build/api/pyproject.toml
+COPY api/src /build/api/src
+
+RUN pip install --no-cache-dir --timeout 180 --retries 10 --target "${LAMBDA_TASK_ROOT}" /build/shared /build/api
+
+CMD ["api.handler.handler"]
