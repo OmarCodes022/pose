@@ -33,7 +33,11 @@ Parameters:
 
 Globals:
   Function:
-    Runtime: python3.12
+    # No Runtime here: all 4 functions are container images
+    # (PackageType: Image) - the runtime comes from each Dockerfile's
+    # base image, and SAM's transform rejects Runtime/Handler/Layers
+    # being present at all (even as !Ref AWS::NoValue) on an Image
+    # function, so this cannot be a per-function override either.
     Timeout: 30
     MemorySize: 512
     Environment:
@@ -423,10 +427,32 @@ Resources:
   # ---------------------------------------------------------------
   AgentRunnerFunction:
     Type: AWS::Serverless::Function
+    # Container image, not zip - see services/Dockerfile.agent-runner.
+    # A uv workspace's local path dependency (rdv-shared) has no
+    # requirements.txt for SAM's default zip builder, and separately
+    # shared's lingua-language-detector dependency (~170MB wheel) does
+    # not fit Lambda's 250MB unzipped zip-package limit once combined
+    # with everything else - the 10GB image limit does not have that
+    # problem.
+    #
+    # IMPORTANT for all 4 Image functions in this file: a plain `sam
+    # build`/`docker build` on a recent Docker CLI attaches an OCI
+    # provenance/SBOM attestation manifest by default, which Lambda's
+    # container runtime cannot resolve - it fails at cold start with
+    # Runtime.InvalidEntrypoint / ProcessSpawnFailed, even though the
+    # exact same image runs fine locally via `docker run`. Confirmed
+    # by hand the first time this was deployed. Build with
+    # `BUILDX_NO_DEFAULT_ATTESTATIONS=1` set (or explicit
+    # `docker buildx build --provenance=false --sbom=false`) or every
+    # Image function in this stack will silently fail at invoke time
+    # despite a clean `sam deploy`.
+    Metadata:
+      Dockerfile: Dockerfile.agent-runner
+      DockerContext: ../../services
+      DockerTag: latest
     Properties:
       FunctionName: !Sub rdv-agent-runner-${Env}
-      CodeUri: ../../services/agent_runner
-      Handler: agent_runner.handler.handler
+      PackageType: Image
       Environment:
         Variables:
           OUTBOUND_QUEUE_URL: !Ref OutboundQueue
@@ -449,12 +475,21 @@ Resources:
             BatchSize: 1
       Policies:
         - Statement:
+            # Sonnet 4.5 / Haiku 4.5 are cross-region inference-profile-only
+            # models on Bedrock (confirmed by hand: invoking the bare model
+            # id fails with "on-demand throughput isn't supported"). Calling
+            # through an inference profile needs both the profile resource
+            # itself and the underlying foundation models it dispatches to
+            # across the EU region set - not just foundation-model/* in this
+            # one region, which is all a same-region invoke would need.
             - Sid: BedrockInvoke
               Effect: Allow
               Action:
                 - bedrock:InvokeModel
                 - bedrock:InvokeModelWithResponseStream
-              Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+                - arn:aws:bedrock:*::foundation-model/*
             - Sid: SsmRead
               Effect: Allow
               Action: ssm:GetParameter
@@ -477,10 +512,14 @@ Resources:
   # ---------------------------------------------------------------
   BookingSweeperFunction:
     Type: AWS::Serverless::Function
+    # See AgentRunnerFunction above for why this is a container image.
+    Metadata:
+      Dockerfile: Dockerfile.booking-sweeper
+      DockerContext: ../../services
+      DockerTag: latest
     Properties:
       FunctionName: !Sub rdv-booking-sweeper-${Env}
-      CodeUri: ../../services/booking_sweeper
-      Handler: booking_sweeper.handler.handler
+      PackageType: Image
       Environment:
         Variables:
           NOTIF_QUEUE_URL: !Ref NotifQueue
@@ -525,10 +564,14 @@ Resources:
   # ---------------------------------------------------------------
   NotifierFunction:
     Type: AWS::Serverless::Function
+    # See AgentRunnerFunction above for why this is a container image.
+    Metadata:
+      Dockerfile: Dockerfile.notifier
+      DockerContext: ../../services
+      DockerTag: latest
     Properties:
       FunctionName: !Sub rdv-notifier-${Env}
-      CodeUri: ../../services/notifier
-      Handler: notifier.handler.handler
+      PackageType: Image
       Environment:
         Variables:
           # SPEC.md section 10: every push-worthy event (section 13)
@@ -569,10 +612,14 @@ Resources:
 
   ApiFunction:
     Type: AWS::Serverless::Function
+    # See AgentRunnerFunction above for why this is a container image.
+    Metadata:
+      Dockerfile: Dockerfile.api
+      DockerContext: ../../services
+      DockerTag: latest
     Properties:
       FunctionName: !Sub rdv-api-${Env}
-      CodeUri: ../../services/api
-      Handler: api.handler.handler
+      PackageType: Image
       Environment:
         Variables:
           DRAFT_ACTIONS_QUEUE_URL: !Ref DraftActionsQueue

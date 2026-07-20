@@ -1,0 +1,247 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Minimal VPC for the AI Receptionist pilot stage (1-3 tenants). Not
+  part of template.yaml on purpose - a network's lifecycle is
+  independent of the app stack's, you should not have to touch the
+  VPC every time Lambda code changes.
+
+  Cost-conscious by design, not production-sized: a single NAT
+  instance (a small EC2 box doing NAT duty) instead of a managed NAT
+  Gateway - roughly $3-5/month instead of roughly $33-40/month.
+  Trade-off: no automatic failover, it is one box. Fine for a pilot at
+  this traffic level; swap in a real NAT Gateway (or a second NAT
+  instance + failover) once uptime actually matters to paying
+  customers.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+  NatInstanceType:
+    Type: String
+    Default: t4g.nano
+    Description: Smallest Graviton burstable instance - this box only NATs traffic, it does not run application code.
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-vpc-${Env}" }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-igw-${Env}" }
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # Single public subnet - home for the NAT instance only. Nothing
+  # application-level runs here (Lambda/Fargate/RDS are all private).
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-public-${Env}" }
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-public-rt-${Env}" }
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  # Two private subnets in two AZs - not for HA (this is a single-NAT-
+  # instance, single-RDS-instance pilot stack, HA is not the point),
+  # but because AWS::RDS::DBSubnetGroup hard-requires subnets spanning
+  # at least two AZs even for a single-AZ instance.
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-private-a-${Env}" }
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-private-b-${Env}" }
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-private-rt-${Env}" }
+
+  PrivateRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      InstanceId: !Ref NatInstance
+
+  PrivateSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Shared by Lambda (agent-runner/booking-sweeper/notifier/api) and
+  # the Fargate baileys-worker tasks - both are outbound-only clients,
+  # neither accepts inbound connections, so no ingress rule is needed.
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lambda + Fargate worker - outbound only, no inbound
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-app-sg-${Env}" }
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Postgres 5432, inbound from AppSecurityGroup and the NAT box (SSM tunnel access, RDS has no public endpoint)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref NatSecurityGroup
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-db-sg-${Env}" }
+
+  NatSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: NAT instance - forwards outbound traffic for the private subnets, no SSH exposed
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: '-1'
+          CidrIp: 10.0.1.0/24
+        - IpProtocol: '-1'
+          CidrIp: 10.0.2.0/24
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-nat-sg-${Env}" }
+
+  # SSM Session Manager access to the NAT box doubles as the only way
+  # to reach RDS at all from outside the VPC - the database is
+  # deliberately private with no public endpoint, so an operator (or a
+  # one-off migration run) tunnels through this instance via
+  # `aws ssm start-session ... AWS-StartPortForwardingSessionToRemoteHost`
+  # rather than the database ever being reachable directly. No SSH key
+  # or open port needed for this - Session Manager only needs outbound
+  # HTTPS, which the NAT box already has via the public subnet.
+  NatInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub rdv-nat-role-${Env}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  NatInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref NatInstanceRole]
+
+  # DIY NAT: a plain EC2 box with IP forwarding + iptables MASQUERADE
+  # instead of a managed NAT Gateway (see the file-level comment for
+  # the cost trade-off). SourceDestCheck must be disabled - by default
+  # EC2 drops any packet not addressed to the instance itself, which
+  # is exactly what a NAT box spends its time doing.
+  NatInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref NatInstanceType
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-arm64-gp2}}'
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref NatSecurityGroup]
+      IamInstanceProfile: !Ref NatInstanceProfile
+      SourceDestCheck: false
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-nat-${Env}" }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash -xe
+          yum install -y iptables-services
+          echo 'net.ipv4.ip_forward = 1' >> /etc/sysctl.conf
+          sysctl -p
+          /sbin/iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+          /sbin/iptables-save > /etc/sysconfig/iptables
+          systemctl enable iptables
+          systemctl start iptables
+
+  NatEip:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref NatInstance
+      Tags:
+        - { Key: Name, Value: !Sub "rdv-nat-eip-${Env}" }
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  PrivateSubnetIds:
+    Description: Pass to both LambdaSubnetIds and DbSubnetIds in template.yaml - Lambda, Fargate, and RDS all share the same private subnet pool in this pilot-sized network.
+    Value: !Join [',', [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]
+  AppSecurityGroupId:
+    Description: Pass to LambdaSecurityGroupIds in template.yaml.
+    Value: !Ref AppSecurityGroup
+  DbSecurityGroupId:
+    Description: Pass to DbSecurityGroupId in template.yaml.
+    Value: !Ref DbSecurityGroup
