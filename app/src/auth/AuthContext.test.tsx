@@ -4,11 +4,12 @@ import { AuthProvider, useAuth, type AuthDeps } from './AuthContext';
 import type { TokenSet } from './tokenStorage';
 
 function TestHarness() {
-  const { status, accessToken, signOut, completeSignIn } = useAuth();
+  const { status, accessToken, idToken, signOut, completeSignIn } = useAuth();
   return (
     <View>
       <Text testID="status">{status}</Text>
       <Text testID="token">{accessToken ?? 'none'}</Text>
+      <Text testID="idToken">{idToken ?? 'none'}</Text>
       <Button title="sign out" onPress={() => void signOut()} />
       <Button
         title="sign in"
@@ -64,6 +65,7 @@ describe('AuthProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('status').props.children).toBe('signedIn'));
     expect(screen.getByTestId('token').props.children).toBe('stored-access');
+    expect(screen.getByTestId('idToken').props.children).toBe('stored-id');
     expect(deps.refreshClient.refresh).not.toHaveBeenCalled();
   });
 
@@ -84,6 +86,7 @@ describe('AuthProvider', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('token').props.children).toBe('new-access'));
+    expect(screen.getByTestId('idToken').props.children).toBe('new-id');
     expect(refresh).toHaveBeenCalledWith('stored-refresh');
     expect(deps.saveTokens).toHaveBeenCalled();
   });
@@ -123,6 +126,7 @@ describe('AuthProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('status').props.children).toBe('signedIn'));
     expect(screen.getByTestId('token').props.children).toBe('fresh-access');
+    expect(screen.getByTestId('idToken').props.children).toBe('fresh-id');
     expect(deps.saveTokens).toHaveBeenCalled();
   });
 

@@ -15,7 +15,16 @@ export interface SignInResult {
 
 interface AuthContextValue {
   status: AuthStatus;
+  // REST calls use idToken - API Gateway's native COGNITO_USER_POOLS
+  // authorizer validates the aud claim, which only ID tokens carry
+  // (access tokens have client_id/scope instead, and are rejected
+  // outright - confirmed by hand against the real deployed API).
+  // accessToken is kept for the one place that still needs it:
+  // useWebSocketUpdates' $connect handshake, whose api-side handler
+  // verifies it via a real cognito-idp:GetUser call, which only
+  // accepts access tokens.
   accessToken: string | null;
+  idToken: string | null;
   completeSignIn: (result: SignInResult) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -111,7 +120,7 @@ export function AuthProvider({ children, deps }: { children: ReactNode; deps?: A
   }, [resolvedDeps]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, accessToken: tokens?.accessToken ?? null, completeSignIn, signOut }),
+    () => ({ status, accessToken: tokens?.accessToken ?? null, idToken: tokens?.idToken ?? null, completeSignIn, signOut }),
     [status, tokens, completeSignIn, signOut],
   );
 
