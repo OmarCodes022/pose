@@ -25,9 +25,15 @@ export function createApiClient(
   getAccessToken: () => string | null,
   fetchFn: FetchFn = fetch,
 ): ApiClient {
+  // No "Bearer " prefix - AWS API Gateway's native COGNITO_USER_POOLS
+  // authorizer expects the raw token in Authorization, not the usual
+  // OAuth Bearer convention. Confirmed by hand: the real backend
+  // rejects "Bearer <token>" outright with a 401 before the request
+  // ever reaches Lambda, since it tries to parse the whole string
+  // (prefix included) as a JWT.
   function authHeaders(): Record<string, string> {
     const token = getAccessToken();
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    return token ? { Authorization: token } : {};
   }
 
   async function parse<T>(response: Response, method: string, path: string): Promise<T> {
