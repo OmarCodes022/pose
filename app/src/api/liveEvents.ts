@@ -29,8 +29,10 @@ export function queryKeysToInvalidate(message: LiveEvent): unknown[][] {
     }
     // SPEC.md section 15 Phase 4: the worker publishes this the moment
     // a fresh QR is ready to scan, so the link screen updates without
-    // waiting on its own poll interval.
+    // waiting on its own poll interval. pairing_code_ready is the same
+    // thing for the "link with phone number" alternative.
     case 'qr_code_ready':
+    case 'pairing_code_ready':
     // SPEC.md section 9.4 ban handling: the session status screen
     // should flip live the moment a disconnect/ban is detected too.
     case 'session_disconnected':

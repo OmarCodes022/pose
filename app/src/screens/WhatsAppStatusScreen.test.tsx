@@ -31,7 +31,13 @@ function renderWhatsAppStatus() {
 
 describe('WhatsAppStatusScreen', () => {
   it('shows "Not linked yet" and a Link WhatsApp button when there is no session', async () => {
-    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({ phone_number: null, status: null, last_seen_at: null, qr_code: null });
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: null,
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: null,
+    });
 
     await renderWhatsAppStatus();
 
@@ -45,6 +51,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'linked',
       last_seen_at: '2026-01-01T10:00:00Z',
       qr_code: null,
+      pairing_code: null,
     });
 
     await renderWhatsAppStatus();
@@ -60,6 +67,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'disconnected',
       last_seen_at: '2026-01-01T10:00:00Z',
       qr_code: null,
+      pairing_code: null,
     });
 
     await renderWhatsAppStatus();
@@ -76,8 +84,14 @@ describe('WhatsAppStatusScreen', () => {
     await waitFor(() => expect(screen.getByText('Could not load the WhatsApp session status.')).toBeTruthy());
   });
 
-  it('shows a waiting state when connecting with no qr_code yet', async () => {
-    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({ phone_number: null, status: 'connecting', last_seen_at: null, qr_code: null });
+  it('shows a waiting state when connecting with no code yet', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: null,
+    });
 
     await renderWhatsAppStatus();
 
@@ -90,6 +104,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'connecting',
       last_seen_at: null,
       qr_code: 'raw-qr-string',
+      pairing_code: null,
     });
 
     await renderWhatsAppStatus();
@@ -98,8 +113,45 @@ describe('WhatsAppStatusScreen', () => {
     expect(screen.queryByText('Waiting for a code...')).toBeNull();
   });
 
-  it('tapping Link WhatsApp calls requestWaSessionLink', async () => {
-    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({ phone_number: null, status: null, last_seen_at: null, qr_code: null });
+  it('renders the pairing code as text once one is available while connecting', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234',
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Enter this code in WhatsApp')).toBeTruthy());
+    expect(screen.getByText('ABCD1234')).toBeTruthy();
+    expect(screen.queryByText('Waiting for a code...')).toBeNull();
+  });
+
+  it('prefers the pairing code over the QR code when both happen to be present', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: 'raw-qr-string',
+      pairing_code: 'ABCD1234',
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Enter this code in WhatsApp')).toBeTruthy());
+    expect(screen.queryByText('Scan this code in WhatsApp')).toBeNull();
+  });
+
+  it('tapping Link WhatsApp with no phone number entered calls requestWaSessionLink with no phone number', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: null,
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: null,
+    });
     (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
 
     await renderWhatsAppStatus();
@@ -109,11 +161,40 @@ describe('WhatsAppStatusScreen', () => {
       fireEvent.press(screen.getByText('Link WhatsApp'));
     });
 
-    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything()));
+    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), undefined));
+  });
+
+  it('tapping Link WhatsApp with a phone number entered calls requestWaSessionLink with it', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: null,
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: null,
+    });
+    (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Link WhatsApp')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByPlaceholderText('+33600000001'), '+33600000002');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Link WhatsApp'));
+    });
+
+    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), '+33600000002'));
   });
 
   it('shows an error when starting the link flow fails', async () => {
-    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({ phone_number: null, status: null, last_seen_at: null, qr_code: null });
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: null,
+      status: null,
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: null,
+    });
     (requestWaSessionLink as jest.Mock).mockRejectedValue(new Error('network error'));
 
     await renderWhatsAppStatus();
