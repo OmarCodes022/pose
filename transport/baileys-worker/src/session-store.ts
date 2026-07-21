@@ -6,8 +6,20 @@
  * wa_sessions.auth_state_enc. Container restart without re-scanning is
  * the property under test: save() then load() must round-trip to the
  * same auth state.
+ *
+ * Uses Baileys' own BufferJSON replacer/reviver, not plain
+ * JSON.stringify/parse - the auth state's key material is real
+ * Buffer/Uint8Array values, and plain JSON.parse only gives back a
+ * plain {type: 'Buffer', data: [...]} object, not an actual Buffer.
+ * Confirmed by hand against a real WhatsApp account: linking
+ * succeeded, but the very next reconnect (which loads the
+ * just-persisted state back) crashed inside Baileys' noise-handler
+ * encryption step with "The data argument must be of type string or
+ * an instance of Buffer" - the reloaded "key" was that plain object,
+ * not a Buffer real crypto code could use.
  */
 import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-kms';
+import { BufferJSON } from '@whiskeysockets/baileys';
 
 export interface KmsClient {
   encrypt(plaintext: Buffer): Promise<Buffer>;
@@ -56,7 +68,7 @@ export class EncryptedPgSessionRepository implements SessionRepository {
   ) {}
 
   async save(tenantId: string, authState: unknown, status: SessionStatus): Promise<void> {
-    const plaintext = Buffer.from(JSON.stringify(authState), 'utf8');
+    const plaintext = Buffer.from(JSON.stringify(authState, BufferJSON.replacer), 'utf8');
     const encrypted = await this.kms.encrypt(plaintext);
     await this.pool.query(
       'INSERT INTO wa_sessions (tenant_id, auth_state_enc, status, last_seen_at) VALUES ($1, $2, $3, now()) ' +
@@ -70,7 +82,7 @@ export class EncryptedPgSessionRepository implements SessionRepository {
     const row = result.rows[0];
     if (!row?.auth_state_enc) return null;
     const decrypted = await this.kms.decrypt(row.auth_state_enc);
-    return JSON.parse(decrypted.toString('utf8'));
+    return JSON.parse(decrypted.toString('utf8'), BufferJSON.reviver);
   }
 
   async updateStatus(tenantId: string, status: SessionStatus): Promise<void> {

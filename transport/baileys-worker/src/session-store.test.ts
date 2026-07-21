@@ -61,6 +61,22 @@ describe('EncryptedPgSessionRepository with fakes', () => {
     expect(await repo.load('tenant-1')).toEqual(authState);
   });
 
+  it('round-trips real Buffer key material as actual Buffers, not plain objects', async () => {
+    // The bug this guards against: plain JSON.stringify/parse turns a
+    // Buffer into {type: 'Buffer', data: [...]} on the way back out -
+    // confirmed by hand against a real WhatsApp account, where exactly
+    // this corruption crashed Baileys' own encryption code on the
+    // next reconnect after a save/load round trip.
+    const repo = new EncryptedPgSessionRepository(new FakePg(), new FakeKmsClient());
+    const authState = { creds: { signedIdentityKey: Buffer.from([1, 2, 3, 4]) }, keys: {} };
+    await repo.save('tenant-1', authState, 'linked');
+
+    const loaded = (await repo.load('tenant-1')) as typeof authState;
+
+    expect(Buffer.isBuffer(loaded.creds.signedIdentityKey)).toBe(true);
+    expect(loaded.creds.signedIdentityKey).toEqual(Buffer.from([1, 2, 3, 4]));
+  });
+
   it('returns null when nothing is saved yet', async () => {
     const repo = new EncryptedPgSessionRepository(new FakePg(), new FakeKmsClient());
     expect(await repo.load('unknown-tenant')).toBeNull();
