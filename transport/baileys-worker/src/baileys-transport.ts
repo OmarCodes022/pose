@@ -44,6 +44,7 @@ export type DownloadMedia = (raw: unknown) => Promise<{ bytes: Buffer; contentTy
 export interface BaileysSocketLike {
   sendMessage(jid: string, content: BaileysSendContent): Promise<{ key: { id?: string | null } } | undefined>;
   sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
+  requestPairingCode(phoneNumber: string): Promise<string>;
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
     on(event: 'connection.update', handler: (arg: BaileysConnectionUpdate) => void): void;
@@ -123,6 +124,10 @@ export class BaileysTransport implements Transport {
 
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void {
     this.qrHandler = handler;
+  }
+
+  async requestPairingCode(phoneNumber: string): Promise<string> {
+    return this.socket.requestPairingCode(phoneNumber);
   }
 
   private async jidFor(tenantId: string, conversationId: string): Promise<string> {

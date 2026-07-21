@@ -23,6 +23,9 @@ class InMemoryTransport implements Transport {
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>) {
     this.qrHandler = handler;
   }
+  async requestPairingCode() {
+    return 'FAKE0000';
+  }
   async simulateInbound(message: InboundMessage) {
     await this.inboundHandler?.(message);
   }

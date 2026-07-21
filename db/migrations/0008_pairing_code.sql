@@ -1,0 +1,13 @@
+-- 0008_pairing_code.sql
+-- WhatsApp linking via a typed pairing code (WhatsApp's own "Link with
+-- phone number" flow), an alternative to scanning a QR code. QR
+-- linking inherently needs a second screen (something has to display
+-- the code while the phone's WhatsApp app scans it) - the pairing
+-- code is typed directly into WhatsApp on the same phone that has the
+-- app, so onboarding works on a single device.
+--
+-- Same posture as qr_code: plaintext (displayed on screen for a human
+-- to type, not a credential), overwritten on rotation, cleared once
+-- the session reaches 'linked' (session-store.ts's updateStatus
+-- already clears qr_code the same way - this joins that clear).
+ALTER TABLE wa_sessions ADD COLUMN pairing_code text;

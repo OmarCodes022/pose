@@ -14,12 +14,18 @@ class FakeKmsClient implements KmsClient {
 }
 
 class FakePg implements PgLike {
-  rows = new Map<string, { auth_state_enc?: Buffer; status: string; qr_code?: string }>();
+  rows = new Map<string, { auth_state_enc?: Buffer; status: string; qr_code?: string; pairing_code?: string }>();
 
   async query(text: string, params: unknown[]): Promise<{ rows: any[] }> {
     if (text.includes('INSERT INTO wa_sessions') && text.includes('auth_state_enc')) {
       const [tenantId, encrypted, status] = params as [string, Buffer, string];
       this.rows.set(tenantId, { auth_state_enc: encrypted, status });
+      return { rows: [] };
+    }
+    if (text.includes('INSERT INTO wa_sessions') && text.includes('pairing_code')) {
+      const [tenantId, pairingCode] = params as [string, string];
+      const existing = this.rows.get(tenantId);
+      this.rows.set(tenantId, { auth_state_enc: existing?.auth_state_enc, status: 'connecting', pairing_code: pairingCode });
       return { rows: [] };
     }
     if (text.includes('INSERT INTO wa_sessions') && text.includes('qr_code')) {
@@ -39,6 +45,7 @@ class FakePg implements PgLike {
       if (existing) {
         existing.status = status;
         existing.qr_code = undefined;
+        existing.pairing_code = undefined;
       }
       return { rows: [] };
     }
@@ -81,6 +88,21 @@ describe('EncryptedPgSessionRepository with fakes', () => {
     await repo.updateQrCode('tenant-1', 'raw-qr-string');
     await repo.updateStatus('tenant-1', 'linked');
     expect(pg.rows.get('tenant-1')?.qr_code).toBeUndefined();
+  });
+
+  it('updatePairingCode creates a row and sets status to connecting for a brand new tenant', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updatePairingCode('tenant-1', 'ABCD1234');
+    expect(pg.rows.get('tenant-1')).toMatchObject({ pairing_code: 'ABCD1234', status: 'connecting' });
+  });
+
+  it('updateStatus clears a pending pairing_code', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updatePairingCode('tenant-1', 'ABCD1234');
+    await repo.updateStatus('tenant-1', 'linked');
+    expect(pg.rows.get('tenant-1')?.pairing_code).toBeUndefined();
   });
 });
 
@@ -132,6 +154,31 @@ describe.skipIf(!testDatabaseUrl)('EncryptedPgSessionRepository against a real p
       await repo.updateStatus(tenantId, 'linked');
       const linkedRow = await client.query('SELECT qr_code FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
       expect(linkedRow.rows[0].qr_code).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('updatePairingCode creates a row for a brand new tenant and updateStatus clears it', async () => {
+    const client = new Client({ connectionString: testDatabaseUrl });
+    await client.connect();
+    try {
+      const tenantId = randomUUID();
+      await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
+      await client.query(
+        "INSERT INTO tenants (id, business_name, languages, default_language, timezone) " +
+          "VALUES ($1, 'Chez Test', '[\"fr\"]', 'fr', 'Europe/Paris')",
+        [tenantId],
+      );
+
+      const repo = new EncryptedPgSessionRepository(client, new FakeKmsClient());
+      await repo.updatePairingCode(tenantId, 'ABCD1234');
+      const pairingRow = await client.query('SELECT pairing_code, status FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
+      expect(pairingRow.rows[0]).toMatchObject({ pairing_code: 'ABCD1234', status: 'connecting' });
+
+      await repo.updateStatus(tenantId, 'linked');
+      const linkedRow = await client.query('SELECT pairing_code FROM wa_sessions WHERE tenant_id = $1', [tenantId]);
+      expect(linkedRow.rows[0].pairing_code).toBeNull();
     } finally {
       await client.end();
     }
