@@ -37,7 +37,13 @@ def test_fetch_wa_session_status_returns_nulls_when_never_linked(db_conn):
     with tenant_scope(db_conn, tenant_id):
         status = fetch_wa_session_status(db_conn, str(tenant_id))
 
-    assert status == {"phone_number": None, "status": None, "last_seen_at": None, "qr_code": None}
+    assert status == {
+        "phone_number": None,
+        "status": None,
+        "last_seen_at": None,
+        "qr_code": None,
+        "pairing_code": None,
+    }
 
 
 def test_fetch_wa_session_status_returns_the_real_session(db_conn):
@@ -89,22 +95,48 @@ def test_handle_create_wa_session_link_request_launches_and_records_worker_task_
     cognito_sub = _seed_tenant(db_conn, tenant_id)
     launched = []
 
-    def launch_worker(t):
-        launched.append(t)
+    def launch_worker(t, phone_number):
+        launched.append((t, phone_number))
         return "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/abc123"
 
     result = handle_create_wa_session_link_request(
-        db_conn, launch_worker, {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}}
+        db_conn,
+        launch_worker,
+        {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}, "body": None},
     )
 
     assert result["statusCode"] == 202
-    assert launched == [str(tenant_id)]
+    assert launched == [(str(tenant_id), None)]
 
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
             "SELECT worker_task_id, status FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
         ).fetchone()
     assert row == ("arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/abc123", "connecting")
+
+
+def test_handle_create_wa_session_link_request_passes_phone_number_for_pairing_code_linking(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    launched = []
+
+    def launch_worker(t, phone_number):
+        launched.append((t, phone_number))
+        return "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/abc123"
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        launch_worker,
+        {
+            "path": "/wa-session/link",
+            "httpMethod": "POST",
+            "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}},
+            "body": json.dumps({"phone_number": "+33600000001"}),
+        },
+    )
+
+    assert result["statusCode"] == 202
+    assert launched == [(str(tenant_id), "+33600000001")]
 
 
 def test_handle_create_wa_session_link_request_relaunch_overwrites_existing_row(db_conn):
@@ -114,20 +146,27 @@ def test_handle_create_wa_session_link_request_relaunch_overwrites_existing_row(
 
     handle_create_wa_session_link_request(
         db_conn,
-        lambda t: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",
-        {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}},
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",
+        {
+            "path": "/wa-session/link",
+            "httpMethod": "POST",
+            "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}},
+            "body": None,
+        },
     )
 
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
-            "SELECT worker_task_id, status, qr_code FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
+            "SELECT worker_task_id, status, qr_code, pairing_code FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
         ).fetchone()
-    assert row == ("arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task", "connecting", None)
+    assert row == ("arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task", "connecting", None, None)
 
 
 def test_handle_create_wa_session_link_request_rejects_unlinked_user(db_conn):
     result = handle_create_wa_session_link_request(
-        db_conn, lambda t: "unused", {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": "no-such-sub"}}}}
+        db_conn,
+        lambda t, phone_number: "unused",
+        {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": "no-such-sub"}}}, "body": None},
     )
 
     assert result["statusCode"] == 403

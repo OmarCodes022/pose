@@ -253,7 +253,13 @@ def _worker_launcher() -> WorkerLauncher:
     subnet_ids = os.environ["WORKER_SUBNET_IDS"].split(",")
     security_group_ids = os.environ["WORKER_SECURITY_GROUP_IDS"].split(",")
 
-    def launch(tenant_id: str) -> str:
+    def launch(tenant_id: str, phone_number: str | None) -> str:
+        environment = [{"name": "TENANT_ID", "value": tenant_id}]
+        # Present only for the "link with phone number" flow - its
+        # absence is what tells the worker to fall back to QR linking
+        # (index.ts checks PAIRING_PHONE_NUMBER, not a boolean flag).
+        if phone_number:
+            environment.append({"name": "PAIRING_PHONE_NUMBER", "value": phone_number})
         response = ecs.run_task(
             cluster=cluster_arn,
             taskDefinition=task_definition_arn,
@@ -265,7 +271,7 @@ def _worker_launcher() -> WorkerLauncher:
                     "assignPublicIp": "DISABLED",
                 }
             },
-            overrides={"containerOverrides": [{"name": container_name, "environment": [{"name": "TENANT_ID", "value": tenant_id}]}]},
+            overrides={"containerOverrides": [{"name": container_name, "environment": environment}]},
         )
         return response["tasks"][0]["taskArn"]
 
