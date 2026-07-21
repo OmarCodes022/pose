@@ -49,4 +49,11 @@ export interface Transport {
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void;
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void;
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void;
+  // QR linking inherently needs a second screen (something displays
+  // the code while the phone's WhatsApp scans it) - requestPairingCode
+  // is WhatsApp's own "Link with phone number" alternative: a short
+  // code typed directly into WhatsApp, so onboarding works on a
+  // single device. Must only be called against a fresh, unregistered
+  // auth state, same precondition as the QR flow.
+  requestPairingCode(phoneNumber: string): Promise<string>;
 }

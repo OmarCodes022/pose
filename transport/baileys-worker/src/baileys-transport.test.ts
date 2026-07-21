@@ -22,6 +22,8 @@ class FakeMediaStore implements MediaStore {
 class FakeBaileysSocket implements BaileysSocketLike {
   sentMessages: { jid: string; content: BaileysSendContent }[] = [];
   presenceUpdates: { type: string; jid?: string }[] = [];
+  pairingCodeRequests: string[] = [];
+  pairingCodeResponse = 'ABCD1234';
   private handlers: Record<string, ((arg?: unknown) => void)[]> = {};
 
   async sendMessage(jid: string, content: BaileysSendContent) {
@@ -31,6 +33,11 @@ class FakeBaileysSocket implements BaileysSocketLike {
 
   async sendPresenceUpdate(type: 'composing' | 'paused', jid?: string) {
     this.presenceUpdates.push({ type, jid });
+  }
+
+  async requestPairingCode(phoneNumber: string): Promise<string> {
+    this.pairingCodeRequests.push(phoneNumber);
+    return this.pairingCodeResponse;
   }
 
   ev = {
@@ -252,6 +259,16 @@ describe('BaileysTransport QR codes', () => {
     socket.emit('connection.update', { connection: 'open' });
     await flushMicrotasks();
     expect(events).toEqual([]);
+  });
+});
+
+describe('BaileysTransport.requestPairingCode', () => {
+  it('delegates to the socket and returns the code', async () => {
+    const { socket, transport } = setup();
+    socket.pairingCodeResponse = 'WXYZ9876';
+    const code = await transport.requestPairingCode('+33600000001');
+    expect(code).toBe('WXYZ9876');
+    expect(socket.pairingCodeRequests).toEqual(['+33600000001']);
   });
 });
 

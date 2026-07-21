@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler, makeQrCodeHandler } from './index.js';
+import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler, makePairingCodeHandler, makeQrCodeHandler } from './index.js';
 import type { InboundEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
 import type { InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
@@ -121,6 +121,27 @@ describe('makeQrCodeHandler', () => {
 
     expect(updates).toEqual([['t1', 'raw-qr-string']]);
     expect(published).toEqual([{ tenant_id: 't1', event: 'qr_code_ready', payload: { qr_code: 'raw-qr-string' } }]);
+  });
+});
+
+describe('makePairingCodeHandler', () => {
+  it('persists the pairing code and publishes pairing_code_ready', async () => {
+    const updates: [string, string][] = [];
+    const published: NotifEventEnvelope[] = [];
+    const handle = makePairingCodeHandler(
+      async (tenantId, pairingCode) => {
+        updates.push([tenantId, pairingCode]);
+      },
+      async (event) => {
+        published.push(event);
+      },
+      't1',
+    );
+
+    await handle('ABCD1234');
+
+    expect(updates).toEqual([['t1', 'ABCD1234']]);
+    expect(published).toEqual([{ tenant_id: 't1', event: 'pairing_code_ready', payload: { pairing_code: 'ABCD1234' } }]);
   });
 });
 

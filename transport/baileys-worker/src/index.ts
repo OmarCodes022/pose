@@ -77,6 +77,25 @@ export function makeQrCodeHandler(
   };
 }
 
+// The one-device alternative to QR linking (SPEC.md section 15 Phase
+// 4 revisited): WhatsApp's own "link with phone number" flow returns
+// a short code the provider types directly into WhatsApp, so
+// onboarding does not need a second screen the way scanning a QR
+// does. Not an event listener like makeQrCodeHandler above -
+// requestPairingCode is a direct call that returns the code, so
+// main() invokes this handler itself with the result rather than
+// registering it against the transport.
+export function makePairingCodeHandler(
+  updatePairingCode: (tenantId: string, pairingCode: string) => Promise<void>,
+  publishNotifEvent: (event: NotifEventEnvelope) => Promise<void>,
+  tenantId: string,
+): (pairingCode: string) => Promise<void> {
+  return async (pairingCode) => {
+    await updatePairingCode(tenantId, pairingCode);
+    await publishNotifEvent({ tenant_id: tenantId, event: 'pairing_code_ready', payload: { pairing_code: pairingCode } });
+  };
+}
+
 export function makeOutboundDispatchHandler(
   sendTyping: (tenantId: string, conversationId: string) => Promise<void>,
   sendMessage: (message: OutboundMessage) => Promise<{ waMessageId: string }>,
@@ -137,8 +156,19 @@ async function main(): Promise<void> {
   const sendResultQueueUrl = requireEnv('SEND_RESULT_QUEUE_URL');
   const notifQueueUrl = requireEnv('NOTIF_QUEUE_URL');
   const mediaBucketName = requireEnv('MEDIA_BUCKET_NAME');
+  // Optional: set only when the provider chose "link with phone
+  // number" over scanning a QR (api's wa-session/link, section 15
+  // Phase 4 revisited). Absent means the existing QR flow, unchanged.
+  const pairingPhoneNumber = process.env.PAIRING_PHONE_NUMBER;
 
-  const pool = new Pool({ connectionString: databaseUrl });
+  // node-postgres does not negotiate TLS on its own the way psycopg
+  // does - RDS rejects unencrypted connections outright ("no pg_hba.conf
+  // entry ... no encryption"), confirmed by hand the first time this
+  // worker tried to connect to a real RDS instance. rejectUnauthorized:
+  // false skips verifying RDS's CA chain rather than bundling Amazon's
+  // RDS CA bundle - acceptable for a pilot-stage deploy inside a
+  // private VPC, revisit if that posture ever needs to tighten.
+  const pool = new Pool({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false } });
   // Session rows are the one table this worker touches directly (RLS,
   // SPEC.md section 8.2); every other tenant-scoped table it reaches
   // through goes via agent-runner on the other side of the queues -
@@ -173,6 +203,20 @@ async function main(): Promise<void> {
   transport.onQrCode(
     makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (event) => queue.publishNotifEvent(event), tenantId),
   );
+
+  // Only valid against a fresh, unregistered auth state (Baileys'
+  // own precondition) - the same state initAuthCreds() just built two
+  // lines up when there was no existing session, exactly the case a
+  // provider requesting phone-number linking is in.
+  if (pairingPhoneNumber && !authState.creds.registered) {
+    const handlePairingCode = makePairingCodeHandler(
+      (t, code) => sessions.updatePairingCode(t, code),
+      (event) => queue.publishNotifEvent(event),
+      tenantId,
+    );
+    const pairingCode = await transport.requestPairingCode(pairingPhoneNumber);
+    await handlePairingCode(pairingCode);
+  }
 
   const handleOutbound = makeOutboundDispatchHandler(
     (t, c) => transport.sendTyping(t, c),
