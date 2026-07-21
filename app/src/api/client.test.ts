@@ -5,14 +5,14 @@ function fakeFetch(response: { ok: boolean; status?: number; json: () => Promise
 }
 
 describe('createApiClient', () => {
-  it('sends a bearer token when one is available', async () => {
+  it('sends the raw access token when one is available', async () => {
     const fetchFn = fakeFetch({ ok: true, json: async () => ({ ok: true }) });
     const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
 
     await client.get('/conversations');
 
     expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/conversations', {
-      headers: { Authorization: 'Bearer token-123' },
+      headers: { Authorization: 'token-123' },
     });
   });
 
@@ -42,7 +42,7 @@ describe('createApiClient', () => {
     await expect(client.get('/conversations')).rejects.toMatchObject({ status: 403 });
   });
 
-  it('post sends a json body with a bearer token', async () => {
+  it('post sends a json body with the raw access token', async () => {
     const fetchFn = fakeFetch({ ok: true, json: async () => ({ status: 'accepted' }) });
     const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
 
@@ -51,7 +51,7 @@ describe('createApiClient', () => {
     expect(result).toEqual({ status: 'accepted' });
     expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/conversations/c1/drafts/d1/approve', {
       method: 'POST',
-      headers: { Authorization: 'Bearer token-123', 'Content-Type': 'application/json' },
+      headers: { Authorization: 'token-123', 'Content-Type': 'application/json' },
       body: JSON.stringify({ booking_id: 'b1' }),
     });
   });
@@ -63,7 +63,7 @@ describe('createApiClient', () => {
     await expect(client.post('/conversations/c1/drafts/d1/approve', {})).rejects.toMatchObject({ status: 400 });
   });
 
-  it('patch sends a json body with a bearer token', async () => {
+  it('patch sends a json body with the raw access token', async () => {
     const fetchFn = fakeFetch({ ok: true, json: async () => ({ blocked: true }) });
     const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
 
@@ -72,7 +72,7 @@ describe('createApiClient', () => {
     expect(result).toEqual({ blocked: true });
     expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/customers/c1', {
       method: 'PATCH',
-      headers: { Authorization: 'Bearer token-123', 'Content-Type': 'application/json' },
+      headers: { Authorization: 'token-123', 'Content-Type': 'application/json' },
       body: JSON.stringify({ blocked: true }),
     });
   });
@@ -84,7 +84,7 @@ describe('createApiClient', () => {
     await expect(client.patch('/customers/c1', {})).rejects.toMatchObject({ status: 400 });
   });
 
-  it('delete sends a bearer token and no body', async () => {
+  it('delete sends the raw access token and no body', async () => {
     const fetchFn = fakeFetch({ ok: true, json: async () => ({}) });
     const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);
 
@@ -92,7 +92,7 @@ describe('createApiClient', () => {
 
     expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/availability/rules/r1', {
       method: 'DELETE',
-      headers: { Authorization: 'Bearer token-123' },
+      headers: { Authorization: 'token-123' },
     });
   });
 
