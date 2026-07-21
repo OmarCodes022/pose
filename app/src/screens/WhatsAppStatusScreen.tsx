@@ -1,16 +1,22 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Button, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Button, StyleSheet, Text, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 
-// SPEC.md section 10.5 + section 15 Phase 4: real session status, and
-// a real link/re-link flow - launches a per-tenant worker (POST
-// /wa-session/link) and shows the QR it generates. Polls while
-// connecting so the screen catches the moment a scan completes even
-// without a live WebSocket update; qr_code_ready (liveEvents.ts)
-// covers the same transition instantly when the socket is connected.
+// SPEC.md section 10.5 + section 15 Phase 4 (revisited): real session
+// status, and a real link/re-link flow - launches a per-tenant worker
+// (POST /wa-session/link) and shows whichever code it generates.
+// Entering a phone number switches to WhatsApp's "link with phone
+// number" flow (a typed pairing code) instead of a QR - QR linking
+// needs a second screen to display the code while the phone's
+// WhatsApp scans it, which does not work when the provider only has
+// the one phone the app itself is running on. Polls while connecting
+// so the screen catches the moment a scan/entry completes even
+// without a live WebSocket update; qr_code_ready/pairing_code_ready
+// (liveEvents.ts) cover the same transition instantly when the socket
+// is connected.
 const STATUS_LABEL: Record<string, string> = {
   linked: 'Linked',
   connecting: 'Connecting...',
@@ -22,6 +28,7 @@ export function WhatsAppStatusScreen() {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const queryKey = ['wa-session'];
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkError, setLinkError] = useState(false);
 
@@ -35,7 +42,7 @@ export function WhatsAppStatusScreen() {
     setIsLinking(true);
     setLinkError(false);
     try {
-      await requestWaSessionLink(client);
+      await requestWaSessionLink(client, phoneNumber.trim() || undefined);
       await queryClient.invalidateQueries({ queryKey });
     } catch {
       setLinkError(true);
@@ -63,12 +70,22 @@ export function WhatsAppStatusScreen() {
   if (data.status === 'connecting') {
     return (
       <View style={styles.container}>
-        <Text style={styles.status}>Scan this code in WhatsApp</Text>
-        <Text style={styles.description}>WhatsApp - Linked devices - Link a device</Text>
-        {data.qr_code ? (
-          <View style={styles.qrWrap}>
-            <QRCode value={data.qr_code} size={220} />
-          </View>
+        {data.pairing_code ? (
+          <>
+            <Text style={styles.status}>Enter this code in WhatsApp</Text>
+            <Text style={styles.description}>WhatsApp - Linked devices - Link with phone number</Text>
+            <View style={styles.pairingCodeWrap}>
+              <Text style={styles.pairingCode}>{data.pairing_code}</Text>
+            </View>
+          </>
+        ) : data.qr_code ? (
+          <>
+            <Text style={styles.status}>Scan this code in WhatsApp</Text>
+            <Text style={styles.description}>WhatsApp - Linked devices - Link a device</Text>
+            <View style={styles.qrWrap}>
+              <QRCode value={data.qr_code} size={220} />
+            </View>
+          </>
         ) : (
           <View style={styles.center}>
             <ActivityIndicator />
@@ -88,6 +105,17 @@ export function WhatsAppStatusScreen() {
       {data.last_seen_at && <Text style={styles.detail}>Last seen {new Date(data.last_seen_at).toLocaleString()}</Text>}
       {canLink && (
         <View style={styles.linkRow}>
+          <Text style={styles.description}>
+            Enter your WhatsApp number to link with a code, or leave blank to scan a QR code on another screen.
+          </Text>
+          <TextInput
+            style={styles.phoneInput}
+            placeholder="+33600000001"
+            keyboardType="phone-pad"
+            value={phoneNumber}
+            onChangeText={setPhoneNumber}
+            autoCapitalize="none"
+          />
           {linkError && <Text style={styles.error}>Could not start linking. Try again.</Text>}
           <Button title={data.status ? 'Re-link WhatsApp' : 'Link WhatsApp'} onPress={() => void handleLink()} disabled={isLinking} />
         </View>
@@ -123,6 +151,22 @@ const styles = StyleSheet.create({
   qrWrap: {
     alignItems: 'center',
     padding: 16,
+  },
+  pairingCodeWrap: {
+    alignItems: 'center',
+    padding: 16,
+  },
+  pairingCode: {
+    fontSize: 36,
+    fontWeight: '700',
+    letterSpacing: 4,
+  },
+  phoneInput: {
+    borderWidth: 1,
+    borderColor: '#CCCCCC',
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 16,
   },
   linkRow: {
     marginTop: 8,
