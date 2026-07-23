@@ -406,7 +406,18 @@ async function main(log: Logger): Promise<void> {
     // never-opening one accumulates toward the cap.
     if (everOpened) reconnectAttempts = 0;
     if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-      log.error('giving up after max reconnect attempts; leaving session disconnected', { attempts: reconnectAttempts });
+      log.error('giving up after max reconnect attempts; marking session disconnected', { attempts: reconnectAttempts });
+      // Actually write the disconnected state (and clear the now-dead
+      // pairing/QR code) before exiting - otherwise the row stays frozen
+      // at 'connecting' with a long-expired code, which the app then
+      // shows as a fresh-looking code the provider never asked for and
+      // can never complete. This is the on-give-up half of the fix; the
+      // stop-logged-out branch above already clears via clearAuthState.
+      try {
+        await sessions.updateStatus(tenantId, 'disconnected');
+      } catch (error) {
+        log.error('failed to mark session disconnected after giving up', { error });
+      }
       break;
     }
 
