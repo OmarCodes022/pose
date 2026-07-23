@@ -74,10 +74,17 @@ export class BaileysTransport implements Transport {
     private readonly mediaStore: MediaStore,
     private readonly downloadMedia: DownloadMedia,
     private readonly onAuthStateUpdate: (state: BaileysAuthState) => Promise<void> = async () => {},
+    // Surfaces failures from Baileys' own async event callbacks, which
+    // are otherwise fire-and-forget: without this a rejected auth-state
+    // save (KMS/DB blip) or a failed inbound publish (SQS blip) would be
+    // swallowed silently - the worst kind of failure for a worker whose
+    // whole job is to not lose messages. main() routes these to its
+    // structured logger.
+    private readonly onError: (context: string, error: unknown) => void = () => {},
   ) {
     this.socket = socketFactory(authState);
     this.socket.ev.on('creds.update', () => {
-      void this.onAuthStateUpdate(this.authState);
+      void this.onAuthStateUpdate(this.authState).catch((error) => this.onError('persist auth state (creds.update)', error));
     });
     this.socket.ev.on('messages.upsert', (arg) => this.handleInboundUpsert(arg));
     this.socket.ev.on('connection.update', (arg) => this.handleConnectionUpdate(arg));
@@ -137,7 +144,11 @@ export class BaileysTransport implements Transport {
 
   private handleInboundUpsert(arg: { messages: unknown[] }): void {
     for (const raw of arg.messages) {
-      void this.processInboundRaw(raw as RawBaileysMessage);
+      // Per-message catch: one message that fails to download/publish
+      // must not take down the batch or the process. It is dropped with
+      // a log rather than crashing - WhatsApp will not redeliver it, but
+      // one lost message beats a dead worker losing all of them.
+      void this.processInboundRaw(raw as RawBaileysMessage).catch((error) => this.onError('process inbound message', error));
     }
   }
 
