@@ -27,6 +27,9 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     ...overrides,
   };
 }

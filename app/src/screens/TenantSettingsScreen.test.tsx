@@ -26,6 +26,9 @@ function baseSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
     quiet_hours: { start: '22:00', end: '08:00' },
     ai_personality: { tone: 'friendly', tutoiement: true, length: 'short', emoji: true },
     ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     ...overrides,
   };
 }

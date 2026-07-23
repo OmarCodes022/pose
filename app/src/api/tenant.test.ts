@@ -17,6 +17,9 @@ describe('fetchTenantSettings', () => {
       quiet_hours: { start: '22:00', end: '08:00' },
       ai_personality: { tone: 'friendly', tutoiement: true, length: 'short', emoji: true },
       ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -41,6 +44,9 @@ describe('fetchTenantSettings', () => {
       quiet_hours: null,
       ai_personality: null,
       ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -67,6 +73,9 @@ describe('updateTenantSettings', () => {
       quiet_hours: { start: '23:00', end: '07:00' },
       ai_personality: { tone: 'formal', tutoiement: false },
       ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 
@@ -101,6 +110,9 @@ describe('updateTenantSettings', () => {
       quiet_hours: null,
       ai_personality: null,
       ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 
