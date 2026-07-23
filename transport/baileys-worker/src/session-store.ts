@@ -108,12 +108,19 @@ export class EncryptedPgSessionRepository implements SessionRepository {
   }
 
   async updateStatus(tenantId: string, status: SessionStatus): Promise<void> {
-    // A pending QR or pairing code is only ever meaningful while status
-    // stays 'connecting' - any status change (linked, disconnected,
-    // banned) makes whatever code was on screen stale, so both are
-    // always cleared here rather than tracked separately.
+    if (status === 'connecting') {
+      // Keep any live qr/pairing code. Baileys can emit a 'connecting'
+      // connection.update AFTER requestPairingCode already stamped a code
+      // onto the session; clearing the code here (the old behaviour) wiped
+      // a fresh code the provider still needed, and the worker's one-shot
+      // per-connection guard then refused to mint another - a dead end.
+      await this.pool.query('UPDATE wa_sessions SET status = $1, last_seen_at = now() WHERE tenant_id = $2', [status, tenantId]);
+      return;
+    }
+    // linked / disconnected / banned: whatever code was on screen is now
+    // stale, so clear it (and its timestamp) along with the status.
     await this.pool.query(
-      'UPDATE wa_sessions SET status = $1, qr_code = NULL, pairing_code = NULL, last_seen_at = now() WHERE tenant_id = $2',
+      'UPDATE wa_sessions SET status = $1, qr_code = NULL, pairing_code = NULL, pairing_code_created_at = NULL, last_seen_at = now() WHERE tenant_id = $2',
       [status, tenantId],
     );
   }
@@ -146,10 +153,12 @@ export class EncryptedPgSessionRepository implements SessionRepository {
 
   async updatePairingCode(tenantId: string, pairingCode: string): Promise<void> {
     // Same upsert reasoning as updateQrCode above - requestPairingCode
-    // can return before any wa_sessions row exists yet.
+    // can return before any wa_sessions row exists yet. Stamp
+    // pairing_code_created_at so the app can show the code's REAL
+    // remaining validity rather than a client timer that resets on mount.
     await this.pool.query(
-      "INSERT INTO wa_sessions (tenant_id, pairing_code, status, last_seen_at) VALUES ($1, $2, 'connecting', now()) " +
-        'ON CONFLICT (tenant_id) DO UPDATE SET pairing_code = $2, status = \'connecting\', last_seen_at = now()',
+      "INSERT INTO wa_sessions (tenant_id, pairing_code, pairing_code_created_at, status, last_seen_at) VALUES ($1, $2, now(), 'connecting', now()) " +
+        "ON CONFLICT (tenant_id) DO UPDATE SET pairing_code = $2, pairing_code_created_at = now(), status = 'connecting', last_seen_at = now()",
       [tenantId, pairingCode],
     );
   }
