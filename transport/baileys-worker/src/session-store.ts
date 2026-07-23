@@ -55,10 +55,12 @@ export interface PgLike {
 
 export interface SessionRepository {
   save(tenantId: string, authState: unknown, status: SessionStatus): Promise<void>;
+  saveAuthState(tenantId: string, authState: unknown): Promise<void>;
   load(tenantId: string): Promise<unknown | null>;
   updateStatus(tenantId: string, status: SessionStatus): Promise<void>;
   updateQrCode(tenantId: string, qrCode: string): Promise<void>;
   updatePairingCode(tenantId: string, pairingCode: string): Promise<void>;
+  clearAuthState(tenantId: string): Promise<void>;
 }
 
 export class EncryptedPgSessionRepository implements SessionRepository {
@@ -74,6 +76,26 @@ export class EncryptedPgSessionRepository implements SessionRepository {
       'INSERT INTO wa_sessions (tenant_id, auth_state_enc, status, last_seen_at) VALUES ($1, $2, $3, now()) ' +
         'ON CONFLICT (tenant_id) DO UPDATE SET auth_state_enc = $2, status = $3, last_seen_at = now()',
       [tenantId, encrypted, status],
+    );
+  }
+
+  async saveAuthState(tenantId: string, authState: unknown): Promise<void> {
+    // Persist the auth state WITHOUT touching status. Baileys fires
+    // creds.update throughout a session - crucially the instant a
+    // pairing code is requested, long before the device is actually
+    // linked. Forcing status to 'linked' here (the old behaviour)
+    // flipped the DB to 'linked' mid-pairing, so the app left the code
+    // screen and hid the code from the provider before they could enter
+    // it. Status is owned solely by real connection events
+    // (updateStatus); creds only persist key material. The 'connecting'
+    // default applies only to the brand-new-row case (no session yet),
+    // which is itself a session mid-link.
+    const plaintext = Buffer.from(JSON.stringify(authState, BufferJSON.replacer), 'utf8');
+    const encrypted = await this.kms.encrypt(plaintext);
+    await this.pool.query(
+      "INSERT INTO wa_sessions (tenant_id, auth_state_enc, status, last_seen_at) VALUES ($1, $2, 'connecting', now()) " +
+        'ON CONFLICT (tenant_id) DO UPDATE SET auth_state_enc = $2, last_seen_at = now()',
+      [tenantId, encrypted],
     );
   }
 
@@ -93,6 +115,21 @@ export class EncryptedPgSessionRepository implements SessionRepository {
     await this.pool.query(
       'UPDATE wa_sessions SET status = $1, qr_code = NULL, pairing_code = NULL, last_seen_at = now() WHERE tenant_id = $2',
       [status, tenantId],
+    );
+  }
+
+  async clearAuthState(tenantId: string): Promise<void> {
+    // Called when WhatsApp logs the device out (a 401/banned close):
+    // the persisted creds are now permanently dead, so wipe them.
+    // Without this, every future re-link reloads the same dead creds,
+    // WhatsApp rejects them again, and the session can never recover -
+    // clearing lets the next link start from initAuthCreds() and
+    // request a fresh QR/pairing code instead. Status stays 'banned'
+    // so the app still shows the disconnected state and its re-link
+    // affordance.
+    await this.pool.query(
+      "UPDATE wa_sessions SET auth_state_enc = NULL, status = 'banned', qr_code = NULL, pairing_code = NULL, last_seen_at = now() WHERE tenant_id = $1",
+      [tenantId],
     );
   }
 
