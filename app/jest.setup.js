@@ -80,3 +80,26 @@ const { notifyManager } = require('@tanstack/react-query');
 notifyManager.setNotifyFunction((fn) => fn());
 notifyManager.setBatchNotifyFunction((fn) => fn());
 
+// The posé redesign has every screen draw its own header, so screens
+// read the notch inset via useSafeAreaInsets(). Outside a real
+// SafeAreaProvider (which only exists in the running app) that hook
+// throws "No safe area value available". Provide fixed zero insets and
+// passthrough provider/view globally so any screen test renders without
+// wiring a provider by hand.
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  const frame = { x: 0, y: 0, width: 390, height: 844 };
+  const Passthrough = ({ children, ...props }) => React.createElement(View, props, children);
+  return {
+    __esModule: true,
+    SafeAreaProvider: Passthrough,
+    SafeAreaView: Passthrough,
+    SafeAreaInsetsContext: React.createContext(insets),
+    useSafeAreaInsets: () => insets,
+    useSafeAreaFrame: () => frame,
+    initialWindowMetrics: { insets, frame },
+  };
+});
+
