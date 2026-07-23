@@ -84,7 +84,7 @@ describe('ServiceEditScreen - editing an existing service', () => {
       fireEvent.changeText(nameInput, 'Massage suedois');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Save'));
+      fireEvent.press(screen.getByTestId('save-service'));
     });
 
     await waitFor(() =>
@@ -108,7 +108,7 @@ describe('ServiceEditScreen - editing an existing service', () => {
 
     await screen.findByDisplayValue('Massage');
     await act(async () => {
-      fireEvent.press(screen.getByText('Save'));
+      fireEvent.press(screen.getByTestId('save-service'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not save this service. Try again.')).toBeTruthy());
@@ -121,8 +121,8 @@ describe('ServiceEditScreen - creating a new service', () => {
 
     await renderServiceEdit(undefined);
 
-    await waitFor(() => expect(screen.getByText('Save')).toBeTruthy());
-    expect(screen.getByText('Save')).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId('save-service')).toBeTruthy());
+    expect(screen.getByTestId('save-service')).toBeDisabled();
   });
 
   it('filling in required fields and tapping Save calls createService', async () => {
@@ -146,9 +146,9 @@ describe('ServiceEditScreen - creating a new service', () => {
       fireEvent.changeText(screen.getByPlaceholderText('60'), '30');
     });
 
-    await waitFor(() => expect(screen.getByText('Save')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId('save-service')).not.toBeDisabled());
     await act(async () => {
-      fireEvent.press(screen.getByText('Save'));
+      fireEvent.press(screen.getByTestId('save-service'));
     });
 
     await waitFor(() =>
