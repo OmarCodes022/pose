@@ -10,7 +10,7 @@ const Stack = createNativeStackNavigator<InboxStackParamList>();
 
 export function InboxNavigator() {
   return (
-    <Stack.Navigator>
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="InboxList" component={InboxScreen} options={{ title: 'Inbox' }} />
       <Stack.Screen name="Conversation" component={ConversationScreen} options={{ title: 'Conversation' }} />
       <Stack.Screen name="CustomerSheet" component={CustomerSheetScreen} options={{ title: 'Customer' }} />

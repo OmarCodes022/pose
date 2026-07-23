@@ -17,7 +17,7 @@ const Stack = createNativeStackNavigator<SettingsStackParamList>();
 
 export function SettingsNavigator() {
   return (
-    <Stack.Navigator>
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="SettingsHome" component={SettingsScreen} options={{ title: 'Settings' }} />
       <Stack.Screen name="Services" component={ServicesScreen} options={{ title: 'Services' }} />
       <Stack.Screen name="ServiceEdit" component={ServiceEditScreen} options={{ title: 'Service' }} />
