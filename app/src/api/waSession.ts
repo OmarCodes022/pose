@@ -7,6 +7,9 @@ export interface WaSessionStatus {
   last_seen_at: string | null;
   qr_code: string | null;
   pairing_code: string | null;
+  // When the current pairing_code was minted (server truth), so the app
+  // shows its real remaining validity instead of a mount-reset timer.
+  pairing_code_created_at: string | null;
 }
 
 export async function fetchWaSessionStatus(client: ApiClient): Promise<WaSessionStatus> {

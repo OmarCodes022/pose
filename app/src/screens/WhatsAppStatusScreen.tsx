@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
@@ -118,25 +118,39 @@ function ActionButton({ title, onPress, disabled, variant = 'solid' }: { title: 
 // code" button.
 function PairingCodeView({
   code,
+  createdAt,
   autoRefreshExhausted,
   isLinking,
   onExpire,
   onManualRefresh,
 }: {
   code: string;
+  // When the server minted this code. The countdown is derived from this
+  // so a code that is already old when the screen opens shows its real
+  // remaining time (or expired), instead of a fresh-looking full TTL that
+  // reset on every mount - the "same code, timer keeps resetting" bug.
+  createdAt: string | null;
   autoRefreshExhausted: boolean;
   isLinking: boolean;
   onExpire: () => void;
   onManualRefresh: () => void;
 }) {
-  const [secondsLeft, setSecondsLeft] = useState(PAIRING_CODE_TTL_SECONDS);
+  // Fallback anchor for the rare case the server did not send a
+  // timestamp; captured once at mount (the view is keyed on the code, so
+  // a new code remounts and re-anchors).
+  const fallbackAnchor = useRef(Date.now());
+  const computeSecondsLeft = useCallback(() => {
+    const anchorMs = createdAt ? new Date(createdAt).getTime() : fallbackAnchor.current;
+    return Math.max(0, PAIRING_CODE_TTL_SECONDS - Math.floor((Date.now() - anchorMs) / 1000));
+  }, [createdAt]);
+
+  const [secondsLeft, setSecondsLeft] = useState(computeSecondsLeft);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setSecondsLeft((s) => Math.max(0, s - 1));
-    }, 1000);
+    setSecondsLeft(computeSecondsLeft());
+    const interval = setInterval(() => setSecondsLeft(computeSecondsLeft()), 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [computeSecondsLeft]);
 
   const expired = secondsLeft <= 0;
 
@@ -252,6 +266,16 @@ export function WhatsAppStatusScreen() {
     refetchInterval: (query) => (query.state.data?.status === 'connecting' ? 3000 : false),
   });
 
+  // Remember the number the worker was launched with. On a refresh - or a
+  // screen reopen that lost local state - re-mint for the SAME number
+  // rather than silently falling back to QR (the "refresh does nothing
+  // useful" half of the bug). Only prefill an empty field so it never
+  // fights the provider's own typing.
+  const rememberedNumber = data?.phone_number;
+  useEffect(() => {
+    if (rememberedNumber) setPhoneNumber((p) => (p.length === 0 ? rememberedNumber : p));
+  }, [rememberedNumber]);
+
   const handleLink = useCallback(async () => {
     setIsLinking(true);
     setLinkError(null);
@@ -301,28 +325,33 @@ export function WhatsAppStatusScreen() {
 
   if (data.status === 'connecting') {
     return frame(
-      data.pairing_code ? (
-        // Keyed on the code so a genuinely new code remounts the view
-        // and restarts its countdown from scratch, with no reset effect.
-        <PairingCodeView
-          key={data.pairing_code}
-          code={data.pairing_code}
-          autoRefreshExhausted={autoRefreshCount >= MAX_AUTO_REFRESHES}
-          isLinking={isLinking}
-          onExpire={onCodeExpired}
-          onManualRefresh={() => void handleLink()}
-        />
-      ) : data.qr_code ? (
-        <View style={styles.hero}>
-          <Text style={styles.heroTitle}>Scan this code in WhatsApp</Text>
-          <Text style={styles.heroSub}>WhatsApp - Linked devices - Link a device</Text>
-          <View style={styles.qrWrap}>
-            <QRCode value={data.qr_code} size={190} />
+      <>
+        {data.pairing_code ? (
+          // Keyed on the code so a genuinely new code remounts the view;
+          // its countdown is anchored to the server's mint time so a
+          // stale code shows its real remaining time, not a fresh TTL.
+          <PairingCodeView
+            key={data.pairing_code}
+            code={data.pairing_code}
+            createdAt={data.pairing_code_created_at}
+            autoRefreshExhausted={autoRefreshCount >= MAX_AUTO_REFRESHES}
+            isLinking={isLinking}
+            onExpire={onCodeExpired}
+            onManualRefresh={() => void handleLink()}
+          />
+        ) : data.qr_code ? (
+          <View style={styles.hero}>
+            <Text style={styles.heroTitle}>Scan this code in WhatsApp</Text>
+            <Text style={styles.heroSub}>WhatsApp - Linked devices - Link a device</Text>
+            <View style={styles.qrWrap}>
+              <QRCode value={data.qr_code} size={190} />
+            </View>
           </View>
-        </View>
-      ) : (
-        <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} />
-      ),
+        ) : (
+          <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} />
+        )}
+        {linkError && <Text style={styles.errorText}>{linkError}</Text>}
+      </>,
     );
   }
 
