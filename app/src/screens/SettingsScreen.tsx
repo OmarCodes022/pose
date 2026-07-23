@@ -111,7 +111,7 @@ export function SettingsScreen() {
         {/* App language */}
         <Card style={{ marginBottom: 20 }}>
           <Row
-            onPress={() => {}}
+            onPress={() => navigation.navigate('AppLanguage')}
             icon={<GlobeIcon />}
             title={L.app_language}
             trailing={<Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.bodySemibold }}>{appLang}</Text>}
@@ -132,9 +132,9 @@ export function SettingsScreen() {
           <Divider />
           <Row onPress={() => navigation.navigate('TenantSettings')} icon={<BubbleIcon />} title={L.set_ai} sub={L.set_ai_sub} />
           <Divider />
-          <Row onPress={() => {}} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
+          <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
           <Divider />
-          <Row onPress={() => {}} icon={<PinIcon />} title={L.set_addr} sub={L.set_addr_sub} />
+          <Row onPress={() => navigation.navigate('Address')} icon={<PinIcon />} title={L.set_addr} sub={L.set_addr_sub} />
         </Card>
 
         {/* Connection & data */}
@@ -152,7 +152,7 @@ export function SettingsScreen() {
             }
           />
           <Divider />
-          <Row onPress={() => {}} icon={<SmsIcon />} title={L.set_sms} sub={L.set_sms_sub} />
+          <Row onPress={() => navigation.navigate('SmsSettings')} icon={<SmsIcon />} title={L.set_sms} sub={L.set_sms_sub} />
           <Divider />
           <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={L.set_privacy} sub={L.set_privacy_sub} />
         </Card>

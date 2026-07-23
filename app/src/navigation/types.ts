@@ -28,6 +28,10 @@ export type SettingsStackParamList = {
   FlowEditor: undefined;
   DataPrivacy: undefined;
   WhatsAppStatus: undefined;
+  AppLanguage: undefined;
+  Rules: undefined;
+  Address: undefined;
+  SmsSettings: undefined;
 };
 
 export type RootTabParamList = {
