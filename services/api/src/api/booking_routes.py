@@ -25,6 +25,11 @@ from .notify import NotifSender
 _BOOKING_DETAIL_PATTERN = re.compile(r"^/bookings/(?P<booking_id>[^/]+)$")
 
 _CANCELLED_STATE = "cancelled_manual"
+_CONFIRMED_STATE = "confirmed"
+# States a provider may set directly from the app: cancel a booking, or
+# confirm a tentative/awaiting one (the posé booking sheet's Confirm
+# action). The provider is never gated by the AI flow.
+_MANUAL_UPDATE_STATES = {_CANCELLED_STATE, _CONFIRMED_STATE}
 
 
 def _resolve_label(labels: dict[str, Any] | None, default_language: str | None) -> str | None:
@@ -226,8 +231,9 @@ def handle_update_booking_request(conn: psycopg.Connection, notif_sender: NotifS
     except json.JSONDecodeError:
         return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
 
-    if "state" in body and body["state"] != _CANCELLED_STATE:
-        return {"statusCode": 400, "body": json.dumps({"error": f"state may only be set to '{_CANCELLED_STATE}'"})}
+    if "state" in body and body["state"] not in _MANUAL_UPDATE_STATES:
+        allowed = "' or '".join(sorted(_MANUAL_UPDATE_STATES))
+        return {"statusCode": 400, "body": json.dumps({"error": f"state may only be set to '{allowed}'"})}
     if "starts_at" not in body and "state" not in body:
         return {"statusCode": 400, "body": json.dumps({"error": "no updatable fields provided"})}
 
@@ -264,12 +270,13 @@ def handle_update_booking_request(conn: psycopg.Connection, notif_sender: NotifS
             )
 
         if "state" in body:
+            new_state = body["state"]
             history.append(
-                {"state": _CANCELLED_STATE, "at": datetime.now(timezone.utc).isoformat(), "actor": "provider"}
+                {"state": new_state, "at": datetime.now(timezone.utc).isoformat(), "actor": "provider"}
             )
             conn.execute(
                 "UPDATE bookings SET state = %s, state_history = %s WHERE tenant_id = %s AND id = %s",
-                (_CANCELLED_STATE, Jsonb(history), tenant_id, booking_id),
+                (new_state, Jsonb(history), tenant_id, booking_id),
             )
 
         detail = fetch_booking_detail(conn, tenant_id, booking_id)
