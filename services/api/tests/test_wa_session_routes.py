@@ -90,6 +90,10 @@ def test_handle_get_wa_session_request_rejects_unlinked_user(db_conn):
     assert result["statusCode"] == 403
 
 
+def _noop_stop(_task_arn):
+    pass
+
+
 def test_handle_create_wa_session_link_request_launches_and_records_worker_task_id(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
@@ -102,6 +106,7 @@ def test_handle_create_wa_session_link_request_launches_and_records_worker_task_
     result = handle_create_wa_session_link_request(
         db_conn,
         launch_worker,
+        _noop_stop,
         {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}, "body": None},
     )
 
@@ -127,6 +132,7 @@ def test_handle_create_wa_session_link_request_passes_phone_number_for_pairing_c
     result = handle_create_wa_session_link_request(
         db_conn,
         launch_worker,
+        _noop_stop,
         {
             "path": "/wa-session/link",
             "httpMethod": "POST",
@@ -147,6 +153,7 @@ def test_handle_create_wa_session_link_request_relaunch_overwrites_existing_row(
     handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",
+        _noop_stop,
         {
             "path": "/wa-session/link",
             "httpMethod": "POST",
@@ -166,7 +173,150 @@ def test_handle_create_wa_session_link_request_rejects_unlinked_user(db_conn):
     result = handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: "unused",
+        _noop_stop,
         {"path": "/wa-session/link", "httpMethod": "POST", "requestContext": {"authorizer": {"claims": {"sub": "no-such-sub"}}}, "body": None},
     )
 
     assert result["statusCode"] == 403
+
+
+def _link_event(cognito_sub, body=None):
+    return {
+        "path": "/wa-session/link",
+        "httpMethod": "POST",
+        "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}},
+        "body": body,
+    }
+
+
+def test_handle_create_wa_session_link_request_stops_existing_worker_before_relaunch(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    # A linked (or silently-dead-but-linked) session with a worker task
+    # recorded: re-linking must stop that worker before launching a new one.
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, last_seen_at) VALUES (%s, %s, 'linked', now())",
+            (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/old-task"),
+        )
+    stopped = []
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",
+        lambda task_arn: stopped.append(task_arn),
+        _link_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 202
+    # The previously-recorded worker is stopped before the new one is recorded.
+    assert stopped == ["arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/old-task"]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT worker_task_id FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
+        ).fetchone()
+    assert row == ("arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",)
+
+
+def test_handle_create_wa_session_link_request_first_link_stops_nothing(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    stopped = []
+
+    handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/first-task",
+        lambda task_arn: stopped.append(task_arn),
+        _link_event(cognito_sub),
+    )
+
+    assert stopped == []
+
+
+def test_handle_create_wa_session_link_request_rejects_invalid_phone_number(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    launched = []
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: launched.append(phone_number) or "unused",
+        _noop_stop,
+        _link_event(cognito_sub, body=json.dumps({"phone_number": "0612345678"})),
+    )
+
+    assert result["statusCode"] == 400
+    assert "international format" in json.loads(result["body"])["error"]
+    # No worker is launched for a malformed number.
+    assert launched == []
+
+
+def test_handle_create_wa_session_link_request_rejects_rapid_relink_while_in_progress(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    # A link that was just started (status connecting, updated moments ago).
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status) VALUES (%s, %s, 'connecting')",
+            (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/in-flight"),
+        )
+    launched = []
+    stopped = []
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: launched.append(t) or "arn:new",
+        lambda task_arn: stopped.append(task_arn),
+        _link_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 429
+    # The in-flight attempt is left untouched: no new worker, no stop.
+    assert launched == []
+    assert stopped == []
+
+
+def test_handle_create_wa_session_link_request_allows_relink_once_cooldown_passes(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    # A connecting session whose worker went quiet: updated_at aged past
+    # the cooldown, so a fresh link is allowed (the stuck worker replaced).
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, updated_at) "
+            "VALUES (%s, %s, 'connecting', now() - interval '5 minutes')",
+            (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/stuck"),
+        )
+    stopped = []
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/fresh",
+        lambda task_arn: stopped.append(task_arn),
+        _link_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 202
+    assert stopped == ["arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/stuck"]
+
+
+def test_handle_create_wa_session_link_request_returns_502_when_launch_fails(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    def failing_launch(t, phone_number):
+        raise RuntimeError("ECS RunTask throttled")
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        failing_launch,
+        _noop_stop,
+        _link_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 502
+    assert "try again" in json.loads(result["body"])["error"].lower()
+    # Nothing was recorded, since the launch never produced a task.
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute("SELECT status FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)).fetchone()
+    assert row is None

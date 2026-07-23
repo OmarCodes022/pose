@@ -18,6 +18,7 @@ from typing import Any
 
 import boto3
 import psycopg
+from botocore.exceptions import ClientError
 from shared.db import get_connection
 
 from .availability_routes import (
@@ -64,7 +65,7 @@ from .service_routes import (
     handle_update_service_request,
 )
 from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
-from .wa_session_routes import WorkerLauncher, handle_create_wa_session_link_request, handle_get_wa_session_request
+from .wa_session_routes import WorkerLauncher, WorkerStopper, handle_create_wa_session_link_request, handle_get_wa_session_request
 from .websocket_routes import route_websocket_event
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             _presign_get(),
             _presign_put(),
             _worker_launcher(),
+            _worker_stopper(),
         )
 
 
@@ -99,6 +101,7 @@ def route_request(
     presign_get: PresignGet | None = None,
     presign_put: PresignPut | None = None,
     launch_worker: WorkerLauncher | None = None,
+    stop_worker: WorkerStopper | None = None,
 ) -> dict[str, Any]:
     path = event.get("path") or event.get("rawPath") or ""
     method = event.get("httpMethod")
@@ -174,9 +177,9 @@ def route_request(
     if path == "/wa-session" and method == "GET":
         return handle_get_wa_session_request(conn, event)
     if path == "/wa-session/link" and method == "POST":
-        if launch_worker is None:
+        if launch_worker is None or stop_worker is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
-        return handle_create_wa_session_link_request(conn, launch_worker, event)
+        return handle_create_wa_session_link_request(conn, launch_worker, stop_worker, event)
     if path == "/tenants" and method == "POST":
         return handle_create_tenant_request(conn, event)
 
@@ -276,3 +279,21 @@ def _worker_launcher() -> WorkerLauncher:
         return response["tasks"][0]["taskArn"]
 
     return launch
+
+
+def _worker_stopper() -> WorkerStopper:
+    ecs = boto3.client("ecs")
+    cluster_arn = os.environ["WORKER_CLUSTER_ARN"]
+
+    def stop(task_arn: str) -> None:
+        # Best-effort: the task may already have stopped on its own
+        # (a banned session exits, an old task timed out), in which case
+        # StopTask still succeeds; only a genuinely malformed/foreign ARN
+        # raises, and there is nothing useful to do about that here beyond
+        # letting the new launch proceed.
+        try:
+            ecs.stop_task(cluster=cluster_arn, task=task_arn, reason="superseded by a new wa-session link")
+        except ClientError as exc:
+            logger.warning("failed to stop superseded worker %s: %s", task_arn, exc)
+
+    return stop
