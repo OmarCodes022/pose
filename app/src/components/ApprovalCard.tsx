@@ -1,14 +1,34 @@
 import { useState } from 'react';
-import { Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import type { PendingDraft } from '../api/conversationDetail';
 import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } from '../api/draftActions';
 import { useApiClient } from '../api/useApiClient';
+import { colors, fonts, radius } from '../theme';
 
 interface ApprovalCardProps {
   conversationId: string;
   draft: PendingDraft;
   onActionComplete: () => void;
 }
+
+// Ported 1:1 from the posé draft-approval card. Two states, matching the
+// prototype: a decision card (approve / reject / propose another time) and
+// a send card (editable draft + regenerate + send reply). All data and
+// mutations are the real draftActions API — only the presentation changed.
+const L = {
+  appr_title: 'Confirmation request',
+  appr_draft: 'AI-drafted reply',
+  appr_approve: 'Approve',
+  appr_reject: 'Reject',
+  appr_propose: 'Propose another time',
+  propose_ph: 'New time, e.g. today 16:30',
+  send_proposal: 'Send',
+  regen_ph: 'Tell the AI how to adjust…',
+  regen: 'Regenerate',
+  send: 'Send reply',
+} as const;
+
+const LABEL = { fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase' as const, color: colors.t3 };
 
 export function ApprovalCard({ conversationId, draft, onActionComplete }: ApprovalCardProps) {
   const client = useApiClient();
@@ -72,82 +92,121 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
   }
 
   return (
-    <View style={styles.container}>
-      {isPendingDecision ? (
-        <>
-          <Text style={styles.draftText}>{draft.text}</Text>
-          <View style={styles.buttonRow}>
-            <Button title="Approve" onPress={handleApprove} disabled={isSubmitting} />
-            <Button title="Reject" onPress={handleReject} disabled={isSubmitting} />
-            <Button title="Propose new time" onPress={() => setShowProposeInput(true)} disabled={isSubmitting} />
-          </View>
-          {showProposeInput && (
-            <View style={styles.proposeRow}>
-              <TextInput
-                style={styles.input}
-                placeholder="2026-01-02T15:00:00Z"
-                value={proposedStartsAt}
-                onChangeText={setProposedStartsAt}
-              />
-              <Button title="Send proposal" onPress={handleSendProposal} disabled={isSubmitting} />
+    <View
+      style={{
+        alignSelf: 'stretch',
+        marginTop: 4,
+        borderRadius: 18,
+        backgroundColor: colors.s2,
+        borderWidth: 1,
+        borderColor: 'rgba(226,192,138,0.34)',
+        overflow: 'hidden',
+      }}
+    >
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          paddingVertical: 12,
+          paddingHorizontal: 15,
+          backgroundColor: colors.amberDim,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.line,
+        }}
+      >
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.amber }} />
+        <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.25, color: colors.amber }}>
+          {L.appr_title}
+        </Text>
+      </View>
+
+      <View style={{ padding: 15, gap: 12 }}>
+        {isPendingDecision ? (
+          <>
+            <View style={{ gap: 5 }}>
+              <Text style={LABEL}>{L.appr_draft}</Text>
+              <View style={{ backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.3)', borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 13 }}>
+                <Text style={{ fontSize: 14, lineHeight: 20, color: colors.tx, fontFamily: fonts.body }}>{draft.text}</Text>
+              </View>
             </View>
-          )}
-        </>
-      ) : (
-        <>
-          <TextInput style={styles.textArea} multiline value={editableText} onChangeText={setEditableText} />
-          <View style={styles.regenerateRow}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={handleApprove}
+                disabled={isSubmitting}
+                style={{ flex: 1, paddingVertical: 12, borderRadius: radius.md, backgroundColor: colors.sage, alignItems: 'center' }}
+              >
+                <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.appr_approve}</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleReject}
+                disabled={isSubmitting}
+                style={{ paddingVertical: 12, paddingHorizontal: 15, borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
+              >
+                <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.appr_reject}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => setShowProposeInput(true)}
+              disabled={isSubmitting}
+              style={{ paddingVertical: 11, borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
+            >
+              <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.appr_propose}</Text>
+            </Pressable>
+            {showProposeInput && (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={{ flex: 1, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 12, fontSize: 13, color: colors.tx, fontFamily: fonts.body }}
+                  placeholder={L.propose_ph}
+                  placeholderTextColor={colors.t3}
+                  value={proposedStartsAt}
+                  onChangeText={setProposedStartsAt}
+                />
+                <Pressable
+                  onPress={handleSendProposal}
+                  disabled={isSubmitting}
+                  style={{ paddingHorizontal: 15, justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.blue }}
+                >
+                  <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send_proposal}</Text>
+                </Pressable>
+              </View>
+            )}
+          </>
+        ) : (
+          <>
             <TextInput
-              style={styles.input}
-              placeholder="Instruction for regeneration"
-              value={regenerateInstruction}
-              onChangeText={setRegenerateInstruction}
+              style={{ minHeight: 82, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingVertical: 11, paddingHorizontal: 13, fontSize: 14, lineHeight: 20, color: colors.tx, fontFamily: fonts.body, textAlignVertical: 'top' }}
+              multiline
+              value={editableText}
+              onChangeText={setEditableText}
             />
-            <Button title="Regenerate" onPress={handleRegenerate} disabled={isSubmitting} />
-          </View>
-          <Button title="Send" onPress={handleSend} disabled={isSubmitting} />
-        </>
-      )}
-      {hasError && <Text style={styles.error}>Could not complete this action. Try again.</Text>}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                style={{ flex: 1, minWidth: 0, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 12, fontSize: 13, color: colors.tx, fontFamily: fonts.body }}
+                placeholder={L.regen_ph}
+                placeholderTextColor={colors.t3}
+                value={regenerateInstruction}
+                onChangeText={setRegenerateInstruction}
+              />
+              <Pressable
+                onPress={handleRegenerate}
+                disabled={isSubmitting}
+                style={{ paddingHorizontal: 13, justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 }}
+              >
+                <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{L.regen}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={handleSend}
+              disabled={isSubmitting}
+              style={{ paddingVertical: 12, borderRadius: radius.md, backgroundColor: colors.sage, alignItems: 'center' }}
+            >
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send}</Text>
+            </Pressable>
+          </>
+        )}
+        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not complete this action. Try again.</Text>}
+      </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    gap: 12,
-  },
-  draftText: {
-    fontSize: 15,
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  proposeRow: {
-    gap: 8,
-  },
-  textArea: {
-    minHeight: 80,
-    fontSize: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    padding: 8,
-  },
-  regenerateRow: {
-    gap: 8,
-  },
-  input: {
-    fontSize: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    padding: 8,
-  },
-  error: {
-    fontSize: 14,
-    color: '#FF3B30',
-  },
-});

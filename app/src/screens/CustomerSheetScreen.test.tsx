@@ -57,15 +57,15 @@ function renderCustomerSheet(customerId = 'cust1', customerName = 'Jamal') {
 }
 
 describe('CustomerSheetScreen', () => {
-  it('renders the customer fields pre-filled from the fetched detail', async () => {
+  it('renders the customer name, phone, tags and notes from the fetched detail', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
 
     await renderCustomerSheet();
 
-    await waitFor(() => expect(screen.getByDisplayValue('Jamal')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
     expect(screen.getByText('+15551234567')).toBeTruthy();
-    expect(screen.getByDisplayValue('vip')).toBeTruthy();
-    expect(screen.getByDisplayValue('Prefers evenings')).toBeTruthy();
+    expect(screen.getByText('vip')).toBeTruthy();
+    expect(screen.getByText('Prefers evenings')).toBeTruthy();
   });
 
   it('shows an error state when the request fails', async () => {
@@ -76,14 +76,16 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('Could not load this customer.')).toBeTruthy());
   });
 
-  it('shows the booking stats', async () => {
+  it('shows the booking stats mapped to the design buckets', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ no_show_count: 2, expired_count: 1, visit_count: 9 }));
 
     await renderCustomerSheet();
 
+    // Done = visit_count, No-shows = no_show_count, Cancelled = expired_count, Total = sum.
     await waitFor(() => expect(screen.getByText('9')).toBeTruthy());
     expect(screen.getByText('2')).toBeTruthy();
     expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.getByText('12')).toBeTruthy();
   });
 
   it('renders the empty booking history message when there are no bookings', async () => {
@@ -94,63 +96,37 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('No bookings yet.')).toBeTruthy());
   });
 
-  it('editing fields and tapping Save changes calls updateCustomer with the edited values', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ display_name: 'Jamal B.' }));
+  it('tapping Block calls updateCustomer with blocked true', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ blocked: false }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ blocked: true }));
 
     await renderCustomerSheet();
 
-    const nameInput = await screen.findByDisplayValue('Jamal');
+    await waitFor(() => expect(screen.getByText('Block')).toBeTruthy());
     await act(async () => {
-      fireEvent.changeText(nameInput, 'Jamal B.');
-    });
-    await act(async () => {
-      fireEvent.press(screen.getByText('Save changes'));
+      fireEvent.press(screen.getByTestId('customer-block'));
     });
 
     await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(
-        expect.anything(),
-        'cust1',
-        expect.objectContaining({ display_name: 'Jamal B.', tags: ['vip'], notes: 'Prefers evenings', blocked: false }),
-      ),
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { blocked: true }),
     );
   });
 
-  it('splits the tags field on commas and trims whitespace before saving', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer());
+  it('shows the blocked note and Unblock action for a blocked customer, and unblocking clears it', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ blocked: true }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ blocked: false }));
 
     await renderCustomerSheet();
 
-    const tagsInput = await screen.findByDisplayValue('vip');
+    await waitFor(() => expect(screen.getByText('Unblock')).toBeTruthy());
+    expect(screen.getByText(/While blocked/)).toBeTruthy();
+
     await act(async () => {
-      fireEvent.changeText(tagsInput, 'vip, regular ,  loyal');
-    });
-    await act(async () => {
-      fireEvent.press(screen.getByText('Save changes'));
+      fireEvent.press(screen.getByTestId('customer-block'));
     });
 
     await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(
-        expect.anything(),
-        'cust1',
-        expect.objectContaining({ tags: ['vip', 'regular', 'loyal'] }),
-      ),
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { blocked: false }),
     );
-  });
-
-  it('shows an error message when saving fails', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
-    (updateCustomer as jest.Mock).mockRejectedValue(new Error('network error'));
-
-    await renderCustomerSheet();
-
-    await screen.findByDisplayValue('Jamal');
-    await act(async () => {
-      fireEvent.press(screen.getByText('Save changes'));
-    });
-
-    await waitFor(() => expect(screen.getByText('Could not save changes. Try again.')).toBeTruthy());
   });
 });

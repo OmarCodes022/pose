@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { FlowStepInfo } from '../api/conversationDetail';
+import { colors, fonts, radius } from '../theme';
 
 export interface FlowProgressProps {
   steps: FlowStepInfo[];
@@ -8,15 +9,16 @@ export interface FlowProgressProps {
   completedSteps: string[];
 }
 
-// SPEC.md section 10.2: "✓ service · ✓ créneau · ⏳ détails" - a compact
-// at-a-glance readout of where the booking flow is for this conversation.
+// Ported 1:1 from the posé conversation header's flow chip strip: a
+// horizontal row of chips, one per step, marked ✓ done (sage) / • current
+// (amber, tinted pill) / ○ pending (t3). English L.flow_* labels.
 const STEP_LABELS: Record<string, string> = {
-  greeting: 'Accueil',
+  greeting: 'Greeting',
   propose_services: 'Service',
   lock_service: 'Service',
-  schedule: 'Créneau',
-  collect_details: 'Détails',
-  confirmation_notice: 'Confirmation',
+  schedule: 'Slot',
+  collect_details: 'Details',
+  confirmation_notice: 'Confirm',
 };
 
 function labelFor(key: string): string {
@@ -32,62 +34,35 @@ export function FlowProgress({ steps, currentStep, completedSteps }: FlowProgres
   if (steps.length === 0) return null;
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.container}>
-      {steps.map((step, index) => {
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingBottom: 10 }}
+    >
+      {steps.map((step) => {
         const isDone = completedSteps.includes(step.key);
         const isCurrent = !isDone && step.key === currentStep;
+        const mark = isDone ? '✓' : isCurrent ? '•' : '○';
+        const color = isDone ? colors.sage : isCurrent ? colors.amber : colors.t3;
         return (
-          <View key={step.key} style={styles.stepRow}>
-            {index > 0 && <Text style={styles.separator}>·</Text>}
-            <View style={[styles.chip, isCurrent && styles.chipCurrent]}>
-              <Text style={[styles.label, isDone && styles.labelDone, isCurrent && styles.labelCurrent, !isDone && !isCurrent && styles.labelPending]}>
-                {isDone ? '✓ ' : isCurrent ? '⏳ ' : ''}
-                {labelFor(step.key)}
-              </Text>
-            </View>
+          <View
+            key={step.key}
+            testID={`flow-step-${step.key}`}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              paddingVertical: 4,
+              paddingHorizontal: 9,
+              borderRadius: radius.lg,
+              backgroundColor: isCurrent ? colors.amberDim : 'transparent',
+            }}
+          >
+            <Text style={{ fontSize: 11, color }}>{mark}</Text>
+            <Text style={{ fontSize: 11.5, fontFamily: fonts.bodySemibold, color }}>{labelFor(step.key)}</Text>
           </View>
         );
       })}
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 6,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  separator: {
-    color: '#666666',
-    fontSize: 13,
-  },
-  chip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  chipCurrent: {
-    backgroundColor: '#0a84ff',
-  },
-  label: {
-    fontSize: 13,
-  },
-  labelDone: {
-    color: '#000000',
-  },
-  labelCurrent: {
-    color: '#ffffff',
-    fontWeight: '600',
-  },
-  labelPending: {
-    color: '#666666',
-  },
-});

@@ -1,18 +1,54 @@
 import type { JSX } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import type { CustomerBooking } from '../api/customer';
+import { colors, fonts, radius } from '../theme';
 
 export interface BookingHistoryListProps {
   bookings: CustomerBooking[];
 }
 
-const POSITIVE_STATES = new Set(['completed', 'confirmed']);
-const NEGATIVE_STATES = new Set(['cancelled', 'cancelled_manual', 'no_show', 'expired']);
+// Ported from the posé customer sheet's past-visits list: each visit is a
+// tinted row with the service name, date, and a small uppercase status
+// pill coloured by outcome (done/upcoming/no-show/cancelled).
+type Tone = 'done' | 'upcoming' | 'noshow' | 'cancelled';
 
-function toneFor(state: string): 'positive' | 'negative' | 'neutral' {
-  if (POSITIVE_STATES.has(state)) return 'positive';
-  if (NEGATIVE_STATES.has(state)) return 'negative';
-  return 'neutral';
+const TONE_COLOR: Record<Tone, string> = {
+  done: colors.sage,
+  upcoming: colors.amber,
+  noshow: colors.danger,
+  cancelled: colors.t3,
+};
+
+const TONE_BG: Record<Tone, string> = {
+  done: colors.sageDim,
+  upcoming: colors.amberDim,
+  noshow: 'rgba(229,143,130,0.14)',
+  cancelled: colors.s2,
+};
+
+// Real booking states from services/api mapped to the design's four
+// outcome buckets and its English labels.
+const STATE_PRESENTATION: Record<string, { label: string; tone: Tone }> = {
+  completed: { label: 'Completed', tone: 'done' },
+  confirmed: { label: 'Upcoming', tone: 'upcoming' },
+  tentative: { label: 'Upcoming', tone: 'upcoming' },
+  upcoming: { label: 'Upcoming', tone: 'upcoming' },
+  no_show: { label: 'No-show', tone: 'noshow' },
+  expired: { label: 'Expired', tone: 'noshow' },
+  cancelled: { label: 'Cancelled', tone: 'cancelled' },
+  cancelled_manual: { label: 'Cancelled', tone: 'cancelled' },
+};
+
+function titleCase(state: string): string {
+  return state
+    .split('_')
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function presentationFor(state: string): { label: string; tone: Tone } {
+  return STATE_PRESENTATION[state] ?? { label: titleCase(state), tone: 'cancelled' };
 }
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -32,25 +68,59 @@ function formatStartsAt(startsAt: string): string {
 export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.Element {
   if (bookings.length === 0) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.emptyText}>No bookings yet.</Text>
+      <View>
+        <Text style={{ fontSize: 13, color: colors.t3, fontStyle: 'italic', paddingVertical: 6, fontFamily: fonts.body }}>
+          No bookings yet.
+        </Text>
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
+    <View style={{ gap: 8 }}>
       {bookings.map((booking) => {
-        const tone = toneFor(booking.state);
+        const { label, tone } = presentationFor(booking.state);
         return (
-          <View key={booking.booking_id} style={styles.row}>
-            <View style={styles.rowMain}>
-              <Text style={styles.serviceName}>{booking.service_name ?? 'Unknown service'}</Text>
-              <Text style={styles.dateText}>{formatStartsAt(booking.starts_at)}</Text>
+          <View
+            key={booking.booking_id}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              paddingVertical: 12,
+              paddingHorizontal: 14,
+              borderRadius: radius.xl,
+              backgroundColor: colors.s1,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
+                {booking.service_name ?? 'Unknown service'}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>
+                {formatStartsAt(booking.starts_at)}
+              </Text>
             </View>
-            <View style={[styles.badge, tone === 'positive' && styles.badgePositive, tone === 'negative' && styles.badgeNegative, tone === 'neutral' && styles.badgeNeutral]}>
-              <Text style={[styles.badgeText, tone === 'positive' && styles.badgeTextPositive, tone === 'negative' && styles.badgeTextNegative, tone === 'neutral' && styles.badgeTextNeutral]}>
-                {booking.state}
+            <View
+              style={{
+                paddingVertical: 2,
+                paddingHorizontal: 7,
+                borderRadius: radius.sm,
+                backgroundColor: TONE_BG[tone],
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontFamily: fonts.bodyBold,
+                  letterSpacing: 0.3,
+                  textTransform: 'uppercase',
+                  color: TONE_COLOR[tone],
+                }}
+              >
+                {label}
               </Text>
             </View>
           </View>
@@ -59,61 +129,3 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    gap: 8,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: '#666666',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e0e0e0',
-  },
-  rowMain: {
-    flex: 1,
-    gap: 2,
-  },
-  serviceName: {
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  dateText: {
-    fontSize: 13,
-    color: '#666666',
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  badgePositive: {
-    backgroundColor: 'rgba(52, 199, 89, 0.15)',
-  },
-  badgeNegative: {
-    backgroundColor: 'rgba(255, 59, 48, 0.12)',
-  },
-  badgeNeutral: {
-    backgroundColor: 'rgba(10, 132, 255, 0.12)',
-  },
-  badgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  badgeTextPositive: {
-    color: '#34c759',
-  },
-  badgeTextNegative: {
-    color: '#FF3B30',
-  },
-  badgeTextNeutral: {
-    color: '#0a84ff',
-  },
-});
