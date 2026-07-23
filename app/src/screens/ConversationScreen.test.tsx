@@ -153,8 +153,8 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('✓ Accueil')).toBeTruthy());
-    expect(screen.getByText('⏳ Créneau')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Greeting')).toBeTruthy());
+    expect(screen.getByText('Slot')).toBeTruthy();
   });
 
   it('shows a Take over button when ai_status is auto, and calls takeoverConversation on tap', async () => {
