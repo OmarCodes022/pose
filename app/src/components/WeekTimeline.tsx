@@ -1,24 +1,38 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
-import { layoutDayTimeline, timelineHourRange } from '../utils/timelineLayout';
+import { colors, fonts, radius } from '../theme';
 
-const PX_PER_MINUTE = 1;
-const HOUR_LABEL_WIDTH = 40;
-const DAY_COLUMN_WIDTH = 120;
-const HEADER_HEIGHT = 40;
-
+// posé calendar week view (screens/calendar.html week mode): one compact
+// row per day — the weekday + date on the left, then a wrap of time
+// chips coloured by booking state. Tapping the row opens that day;
+// tapping a chip opens the booking. The prototype's week view is a chip
+// list, not a mini-timeline, so it does not reuse the day-view column
+// stacking — the day view keeps that.
 const weekdayFormatter = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+
+// Design copy (L.* English).
+const L = { closed: 'Closed' } as const;
 
 function dayNumber(dateKey: string): string {
   return dateKey.slice(8, 10);
 }
 
-// Week view (SPEC.md section 10.4): 7 day columns side by side,
-// sharing one hour scale so a booking at the same time of day lines
-// up visually across days. Each column reuses the exact same overlap
-// clustering as DayTimeline so tentative-vs-confirmed stacking looks
-// and behaves identically whether the provider is looking at one day
-// or the whole week.
+// Week chip colours, ported from the prototype's weekLayout `C` map:
+// [background, dot]. Falls back to a muted chip for any other state.
+function chipColors(state: string): { bg: string; dot: string } {
+  switch (state) {
+    case 'confirmed':
+      return { bg: colors.sageDim, dot: colors.sage };
+    case 'awaiting':
+      return { bg: colors.amberDim, dot: colors.amber };
+    case 'tentative':
+      return { bg: colors.s1, dot: colors.amber };
+    default:
+      return { bg: colors.s1, dot: colors.t3 };
+  }
+}
+
 export function WeekTimeline({
   weekDates,
   bookingsByDate,
@@ -32,138 +46,116 @@ export function WeekTimeline({
   onPressBooking: (bookingId: string) => void;
   onPressDay: (dateKey: string) => void;
 }) {
-  const allBookings = weekDates.flatMap((date) => bookingsByDate[date] ?? []);
-  const { startHour, endHour } = timelineHourRange(allBookings);
-  const totalMinutes = (endHour - startHour) * 60;
-  const gridHeight = totalMinutes * PX_PER_MINUTE;
-  const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
-
   return (
-    <ScrollView>
-      <View style={styles.row}>
-        <View style={styles.hourColumn}>
-          <View style={{ height: HEADER_HEIGHT }} />
-          <View style={{ height: gridHeight }}>
-            {hours.map((hour) => (
-              <Text key={hour} style={[styles.hourLabel, { top: (hour - startHour) * 60 * PX_PER_MINUTE - 6 }]}>
-                {String(hour).padStart(2, '0')}h
+    <View style={styles.list}>
+      {weekDates.map((date) => {
+        const dayBookings = [...(bookingsByDate[date] ?? [])].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+        const isSelected = date === selectedDate;
+        return (
+          <Pressable
+            key={date}
+            testID={`week-day-${date}`}
+            onPress={() => onPressDay(date)}
+            style={[styles.row, isSelected && styles.rowSelected]}
+          >
+            <View style={styles.dateCell}>
+              <Text style={[styles.weekday, isSelected && styles.weekdaySelected]}>
+                {weekdayFormatter.format(new Date(`${date}T00:00:00Z`)).toUpperCase()}
               </Text>
-            ))}
-          </View>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View style={styles.row}>
-            {weekDates.map((date) => {
-              const blocks = layoutDayTimeline(bookingsByDate[date] ?? []);
-              const isSelected = date === selectedDate;
-              return (
-                <View key={date} style={styles.dayColumn}>
-                  <Pressable testID={`week-day-${date}`} onPress={() => onPressDay(date)} style={[styles.dayHeader, isSelected && styles.dayHeaderSelected]}>
-                    <Text style={styles.dayHeaderWeekday}>{weekdayFormatter.format(new Date(`${date}T00:00:00Z`))}</Text>
-                    <Text style={styles.dayHeaderNumber}>{dayNumber(date)}</Text>
-                  </Pressable>
-                  <View style={[styles.dayBody, { height: gridHeight }]}>
-                    {hours.map((hour) => (
-                      <View key={hour} style={[styles.hourLine, { top: (hour - startHour) * 60 * PX_PER_MINUTE }]} />
-                    ))}
-                    {blocks.map((block) => {
-                      const isTentative = block.booking.state === 'tentative';
-                      const widthPct = 100 / block.columnCount;
-                      return (
-                        <Pressable
-                          key={block.booking.booking_id}
-                          testID={`booking-${block.booking.booking_id}`}
-                          onPress={() => onPressBooking(block.booking.booking_id)}
-                          style={[
-                            styles.block,
-                            isTentative && styles.blockTentative,
-                            {
-                              top: (block.startMinutes - startHour * 60) * PX_PER_MINUTE,
-                              height: Math.max(block.durationMinutes * PX_PER_MINUTE, 18),
-                              left: `${block.column * widthPct}%`,
-                              width: `${widthPct}%`,
-                            },
-                          ]}
-                        >
-                          <Text style={styles.blockText} numberOfLines={1}>
-                            {block.booking.customer_name ?? 'Unknown'}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        </ScrollView>
-      </View>
-    </ScrollView>
+              <Text style={styles.dateNumber}>{dayNumber(date)}</Text>
+            </View>
+            <View style={styles.chips}>
+              {dayBookings.length === 0 ? (
+                <Text style={styles.closed}>{L.closed}</Text>
+              ) : (
+                dayBookings.map((booking) => {
+                  const c = chipColors(booking.state);
+                  return (
+                    <Pressable
+                      key={booking.booking_id}
+                      testID={`booking-${booking.booking_id}`}
+                      accessibilityLabel={booking.state}
+                      onPress={() => onPressBooking(booking.booking_id)}
+                      style={[styles.chip, { backgroundColor: c.bg }]}
+                    >
+                      <View style={[styles.chipDot, { backgroundColor: c.dot }]} />
+                      <Text style={styles.chipTime}>{timeFormatter.format(new Date(booking.starts_at))}</Text>
+                    </Pressable>
+                  );
+                })
+              )}
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  list: {
+    paddingHorizontal: 14,
+    gap: 3,
+  },
   row: {
     flexDirection: 'row',
-  },
-  hourColumn: {
-    width: HOUR_LABEL_WIDTH,
-  },
-  hourLabel: {
-    position: 'absolute',
-    fontSize: 10,
-    color: '#999999',
-  },
-  dayColumn: {
-    width: DAY_COLUMN_WIDTH,
-  },
-  dayHeader: {
-    height: HEADER_HEIGHT,
+    gap: 11,
+    paddingVertical: 11,
+    paddingHorizontal: 9,
+    borderRadius: 13,
     alignItems: 'center',
-    justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e0e0e0',
   },
-  dayHeaderSelected: {
-    backgroundColor: 'rgba(10, 132, 255, 0.08)',
+  rowSelected: {
+    backgroundColor: colors.sageDim,
   },
-  dayHeaderWeekday: {
-    fontSize: 11,
-    color: '#666666',
-    textTransform: 'uppercase',
+  dateCell: {
+    width: 40,
+    alignItems: 'center',
   },
-  dayHeaderNumber: {
-    fontSize: 15,
-    fontWeight: '600',
+  weekday: {
+    fontSize: 10,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.8,
+    color: colors.t3,
   },
-  dayBody: {
-    position: 'relative',
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: '#e0e0e0',
+  weekdaySelected: {
+    color: colors.sage,
   },
-  hourLine: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: '#e0e0e0',
+  dateNumber: {
+    fontFamily: fonts.serifMedium,
+    fontSize: 19,
+    color: colors.tx,
+    marginTop: 1,
   },
-  block: {
-    position: 'absolute',
-    backgroundColor: 'rgba(52, 199, 89, 0.15)',
-    borderLeftWidth: 2,
-    borderLeftColor: '#34c759',
+  chips: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  closed: {
+    fontSize: 12,
+    fontFamily: fonts.serifItalic,
+    color: colors.t3,
+    paddingVertical: 4,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: radius.sm,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  chipDot: {
+    width: 6,
+    height: 6,
     borderRadius: 3,
-    paddingHorizontal: 3,
-    overflow: 'hidden',
   },
-  blockTentative: {
-    backgroundColor: 'rgba(10, 132, 255, 0.1)',
-    borderLeftColor: '#0a84ff',
-    borderStyle: 'dashed',
-  },
-  blockText: {
-    fontSize: 9,
-    fontWeight: '600',
+  chipTime: {
+    fontSize: 11.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.t2,
   },
 });
