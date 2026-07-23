@@ -31,7 +31,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
 
     expect(screen.getByText('Approve')).toBeTruthy();
     expect(screen.getByText('Reject')).toBeTruthy();
-    expect(screen.getByText('Propose new time')).toBeTruthy();
+    expect(screen.getByText('Propose another time')).toBeTruthy();
     expect(screen.queryByDisplayValue(pendingDecisionDraft().text)).toBeNull();
   });
 
@@ -63,19 +63,19 @@ describe('ApprovalCard - state A (pending decision)', () => {
     (proposeDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'propose' });
     await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
-    expect(screen.queryByPlaceholderText('2026-01-02T15:00:00Z')).toBeNull();
+    expect(screen.queryByPlaceholderText('New time, e.g. today 16:30')).toBeNull();
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Propose new time'));
+      fireEvent.press(screen.getByText('Propose another time'));
     });
 
-    const input = screen.getByPlaceholderText('2026-01-02T15:00:00Z');
+    const input = screen.getByPlaceholderText('New time, e.g. today 16:30');
     await act(async () => {
       fireEvent.changeText(input, '2026-02-01T10:00:00Z');
     });
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Send proposal'));
+      fireEvent.press(screen.getByText('Send'));
     });
 
     await waitFor(() => expect(onActionComplete).toHaveBeenCalled());
@@ -113,7 +113,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
     });
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Send'));
+      fireEvent.press(screen.getByText('Send reply'));
     });
 
     await waitFor(() => expect(onActionComplete).toHaveBeenCalled());
@@ -124,7 +124,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
     (regenerateDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'regenerate' });
     await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
-    const instructionInput = screen.getByPlaceholderText('Instruction for regeneration');
+    const instructionInput = screen.getByPlaceholderText('Tell the AI how to adjust…');
     await act(async () => {
       fireEvent.changeText(instructionInput, 'Make it shorter.');
     });
@@ -142,7 +142,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
     await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Send'));
+      fireEvent.press(screen.getByText('Send reply'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not complete this action. Try again.')).toBeTruthy());
@@ -160,6 +160,6 @@ describe('ApprovalCard - state B (path already chosen)', () => {
 
     expect(screen.getByDisplayValue(draft.text)).toBeTruthy();
     expect(screen.queryByText('Approve')).toBeNull();
-    expect(screen.getByText('Send')).toBeTruthy();
+    expect(screen.getByText('Send reply')).toBeTruthy();
   });
 });

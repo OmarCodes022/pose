@@ -31,7 +31,9 @@ export interface CreateBookingInput {
 
 export interface UpdateBookingInput {
   starts_at?: string;
-  state?: 'cancelled_manual';
+  // A provider may cancel or confirm a booking manually (matches
+  // /bookings/{id} PATCH's allowed manual states).
+  state?: 'cancelled_manual' | 'confirmed';
 }
 
 export async function fetchBookings(client: ApiClient, dateFrom: string, dateTo: string): Promise<BookingSummary[]> {

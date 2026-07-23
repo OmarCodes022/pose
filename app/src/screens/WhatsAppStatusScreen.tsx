@@ -1,10 +1,21 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { ApiError } from '../api/client';
+import type { SettingsStackParamList } from '../navigation/types';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
+import { colors, fonts, radius } from '../theme';
+
+// WhatsApp link/status, ported from the posé prototype (isWhatsApp
+// screen): its own header, a status hero (linked check / disconnected
+// broken-link / not-linked), the reply-only reassurance card, and the
+// scan/pairing-code link flow. All backend behaviour is unchanged from
+// the relink rewrite - only the presentation now matches the design.
 
 // WhatsApp pairing codes are short-lived. We refresh a bit under
 // Baileys' own ~2.5min registration timeout so the app mints a fresh
@@ -70,6 +81,35 @@ export function friendlyLinkError(error: unknown): string {
   return 'Could not reach the server. Check your connection and try again.';
 }
 
+// The screen's own header (native headers are hidden app-wide), padded
+// past the notch and drawn like the design: a back chevron and title.
+function Header({ insets }: { insets: EdgeInsets }) {
+  const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'WhatsAppStatus'>>();
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <Pressable onPress={() => navigation.goBack()} hitSlop={8} style={styles.backButton}>
+        <Text style={styles.backIcon}>‹</Text>
+      </Pressable>
+      <Text style={styles.headerTitle}>WhatsApp</Text>
+    </View>
+  );
+}
+
+// Primary sage-filled or outlined action, matching the design's two
+// button treatments.
+function ActionButton({ title, onPress, disabled, variant = 'solid' }: { title: string; onPress: () => void; disabled?: boolean; variant?: 'solid' | 'outline' }) {
+  const solid = variant === 'solid';
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[solid ? styles.btnSolid : styles.btnOutline, disabled && styles.btnDisabled]}
+    >
+      <Text style={solid ? styles.btnSolidText : styles.btnOutlineText}>{title}</Text>
+    </Pressable>
+  );
+}
+
 // Shows a pairing code with a live expiry countdown. Mounted fresh
 // (via a `key` on the code) per code, so its countdown always starts
 // from the full TTL and needs no reset effect. On expiry it calls
@@ -107,26 +147,26 @@ function PairingCodeView({
   }, [expired, autoRefreshExhausted, onExpire]);
 
   return (
-    <>
-      <Text style={styles.status}>Enter this code in WhatsApp</Text>
-      <Text style={styles.description}>WhatsApp - Linked devices - Link with phone number</Text>
-      <View style={styles.pairingCodeWrap}>
+    <View style={styles.hero}>
+      <Text style={styles.heroTitle}>Enter this code in WhatsApp</Text>
+      <Text style={styles.heroSub}>WhatsApp - Linked devices - Link with phone number</Text>
+      <View style={styles.codeCard}>
         <Text style={[styles.pairingCode, expired && styles.pairingCodeExpired]}>{code}</Text>
+        {!expired ? (
+          <Text style={styles.countdown}>Expires in {secondsLeft}s</Text>
+        ) : !autoRefreshExhausted || isLinking ? (
+          <View style={styles.codeRefreshing}>
+            <ActivityIndicator color={colors.sage} />
+            <Text style={styles.heroSub}>Code expired - getting a new one...</Text>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.errorText}>This code expired.</Text>
+            <ActionButton title="Get a new code" onPress={onManualRefresh} disabled={isLinking} />
+          </>
+        )}
       </View>
-      {!expired ? (
-        <Text style={styles.countdown}>Expires in {secondsLeft}s</Text>
-      ) : !autoRefreshExhausted || isLinking ? (
-        <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.description}>Code expired - getting a new one...</Text>
-        </View>
-      ) : (
-        <>
-          <Text style={styles.error}>This code expired.</Text>
-          <Button title="Get a new code" onPress={onManualRefresh} disabled={isLinking} />
-        </>
-      )}
-    </>
+    </View>
   );
 }
 
@@ -157,22 +197,50 @@ export function ConnectingView({
   if (!timedOut) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator />
-        <Text style={styles.description}>Waiting for a code...</Text>
+        <ActivityIndicator color={colors.sage} />
+        <Text style={styles.heroSub}>Waiting for a code...</Text>
       </View>
     );
   }
 
   return (
     <View style={styles.center}>
-      <Text style={styles.description}>This is taking longer than expected.</Text>
-      <Button title="Start over" onPress={onStartOver} disabled={isLinking} />
+      <Text style={styles.heroSub}>This is taking longer than expected.</Text>
+      <ActionButton title="Start over" onPress={onStartOver} disabled={isLinking} />
+    </View>
+  );
+}
+
+// The CSS-drawn status icons from the design, ported as nested Views.
+function StatusIcon({ status }: { status: string | null }) {
+  if (status === 'disconnected' || status === 'banned') {
+    return (
+      <View style={[styles.iconRing, { backgroundColor: 'rgba(229,143,130,0.13)' }]}>
+        <View style={styles.brokenLink}>
+          <View style={styles.brokenLinkBar} />
+        </View>
+      </View>
+    );
+  }
+  if (status === 'linked') {
+    return (
+      <View style={[styles.iconRing, { backgroundColor: colors.sageDim }]}>
+        <View style={styles.iconRingBorder} />
+        <Text style={styles.checkMark}>✓</Text>
+      </View>
+    );
+  }
+  // Not linked yet: a neutral chat-bubble glyph.
+  return (
+    <View style={[styles.iconRing, { backgroundColor: colors.sageDim }]}>
+      <View style={styles.chatBubble} />
     </View>
   );
 }
 
 export function WhatsAppStatusScreen() {
   const client = useApiClient();
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [phoneNumber, setPhoneNumber] = useState('');
   const [isLinking, setIsLinking] = useState(false);
@@ -205,49 +273,56 @@ export function WhatsAppStatusScreen() {
     void handleLink();
   }, [handleLink]);
 
+  const frame = (children: ReactNode) => (
+    <View style={styles.screen}>
+      <Header insets={insets} />
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+
   if (isLoading) {
-    return (
+    return frame(
       <View style={styles.center}>
-        <ActivityIndicator size="large" />
-      </View>
+        <ActivityIndicator size="large" color={colors.sage} />
+      </View>,
     );
   }
 
   if (isError || !data) {
-    return (
+    return frame(
       <View style={styles.center}>
-        <Text style={styles.status}>Could not load the WhatsApp session status.</Text>
-        <Text style={styles.description}>Check your connection, then pull back and reopen this screen.</Text>
-      </View>
+        <Text style={styles.heroTitle}>Could not load the WhatsApp session status.</Text>
+        <Text style={styles.heroSub}>Check your connection, then pull back and reopen this screen.</Text>
+      </View>,
     );
   }
 
   if (data.status === 'connecting') {
-    return (
-      <View style={styles.container}>
-        {data.pairing_code ? (
-          // Keyed on the code so a genuinely new code remounts the view
-          // and restarts its countdown from scratch, with no reset effect.
-          <PairingCodeView
-            key={data.pairing_code}
-            code={data.pairing_code}
-            autoRefreshExhausted={autoRefreshCount >= MAX_AUTO_REFRESHES}
-            isLinking={isLinking}
-            onExpire={onCodeExpired}
-            onManualRefresh={() => void handleLink()}
-          />
-        ) : data.qr_code ? (
-          <>
-            <Text style={styles.status}>Scan this code in WhatsApp</Text>
-            <Text style={styles.description}>WhatsApp - Linked devices - Link a device</Text>
-            <View style={styles.qrWrap}>
-              <QRCode value={data.qr_code} size={220} />
-            </View>
-          </>
-        ) : (
-          <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} />
-        )}
-      </View>
+    return frame(
+      data.pairing_code ? (
+        // Keyed on the code so a genuinely new code remounts the view
+        // and restarts its countdown from scratch, with no reset effect.
+        <PairingCodeView
+          key={data.pairing_code}
+          code={data.pairing_code}
+          autoRefreshExhausted={autoRefreshCount >= MAX_AUTO_REFRESHES}
+          isLinking={isLinking}
+          onExpire={onCodeExpired}
+          onManualRefresh={() => void handleLink()}
+        />
+      ) : data.qr_code ? (
+        <View style={styles.hero}>
+          <Text style={styles.heroTitle}>Scan this code in WhatsApp</Text>
+          <Text style={styles.heroSub}>WhatsApp - Linked devices - Link a device</Text>
+          <View style={styles.qrWrap}>
+            <QRCode value={data.qr_code} size={190} />
+          </View>
+        </View>
+      ) : (
+        <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} />
+      ),
     );
   }
 
@@ -258,95 +333,312 @@ export function WhatsAppStatusScreen() {
   // status would leave a provider with a dead session and no way to
   // recover from the app. 'connecting' has its own screen above and
   // never reaches here.
-
+  const linked = data.status === 'linked';
+  const statusLabel = data.status ? (STATUS_LABEL[data.status] ?? data.status) : 'Not linked yet';
   const statusHelp = data.status ? STATUS_HELP[data.status] : 'Link your WhatsApp so the assistant can receive and reply to messages.';
 
-  return (
-    <View style={styles.container}>
-      <Text style={styles.status}>{data.status ? (STATUS_LABEL[data.status] ?? data.status) : 'Not linked yet'}</Text>
-      {statusHelp && <Text style={styles.description}>{statusHelp}</Text>}
-      {data.phone_number && <Text style={styles.detail}>{data.phone_number}</Text>}
-      {data.last_seen_at && <Text style={styles.detail}>Last seen {new Date(data.last_seen_at).toLocaleString()}</Text>}
-      <View style={styles.linkRow}>
-        <Text style={styles.description}>
+  return frame(
+    <>
+      <View style={styles.hero}>
+        <StatusIcon status={data.status ?? null} />
+        <Text style={styles.statusLabel}>{statusLabel}</Text>
+        {data.phone_number && <Text style={styles.phone}>{data.phone_number}</Text>}
+        {data.last_seen_at && <Text style={styles.heroSub}>Last seen {new Date(data.last_seen_at).toLocaleString()}</Text>}
+        {statusHelp && <Text style={styles.helpLine}>{statusHelp}</Text>}
+      </View>
+
+      {linked && (
+        <View style={styles.replyCard}>
+          <View style={styles.replyDot} />
+          <Text style={styles.replyText}>
+            posé only ever replies to inbound messages - the safest way to run an AI on your number.
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.linkCard}>
+        <Text style={styles.heroSub}>
           Enter your WhatsApp number to link with a code, or leave blank to scan a QR code on another screen.
         </Text>
         <TextInput
           style={styles.phoneInput}
           placeholder="+33600000001"
+          placeholderTextColor={colors.t3}
           keyboardType="phone-pad"
           value={phoneNumber}
           onChangeText={setPhoneNumber}
           autoCapitalize="none"
           editable={!isLinking}
         />
-        {linkError && <Text style={styles.error}>{linkError}</Text>}
-        {isLinking && <Text style={styles.description}>Starting the link...</Text>}
-        <Button title={data.status ? 'Re-link WhatsApp' : 'Link WhatsApp'} onPress={() => void handleLink()} disabled={isLinking} />
+        {linkError && <Text style={styles.errorText}>{linkError}</Text>}
+        {isLinking && <Text style={styles.heroSub}>Starting the link...</Text>}
+        <ActionButton
+          title={data.status ? 'Re-link WhatsApp' : 'Link WhatsApp'}
+          onPress={() => void handleLink()}
+          disabled={isLinking}
+          variant={linked ? 'outline' : 'solid'}
+        />
       </View>
-    </View>
+    </>,
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    gap: 8,
-  },
-  center: {
+  screen: {
     flex: 1,
+    backgroundColor: colors.s0,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    backgroundColor: colors.s0,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
+  backButton: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
-    gap: 8,
   },
-  status: {
-    fontSize: 18,
-    fontWeight: '600',
+  backIcon: {
+    fontSize: 30,
+    lineHeight: 34,
+    color: colors.sage,
   },
-  detail: {
-    fontSize: 14,
-    color: '#666666',
+  headerTitle: {
+    fontSize: 17,
+    fontFamily: fonts.bodyBold,
+    color: colors.tx,
   },
-  description: {
-    fontSize: 14,
-    color: '#666666',
+  body: {
+    paddingHorizontal: 18,
+    paddingTop: 26,
+    paddingBottom: 32,
   },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+    gap: 12,
+  },
+  hero: {
+    alignItems: 'center',
+  },
+  heroTitle: {
+    fontFamily: fonts.serifMedium,
+    fontSize: 23,
+    color: colors.tx,
+    textAlign: 'center',
+    marginTop: 16,
+  },
+  heroSub: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: colors.t3,
+    textAlign: 'center',
+    marginTop: 5,
+    lineHeight: 12.5 * 1.45,
+  },
+  statusLabel: {
+    fontFamily: fonts.serifMedium,
+    fontSize: 24,
+    color: colors.tx,
+    textAlign: 'center',
+    marginTop: 16,
+  },
+  phone: {
+    fontFamily: fonts.mono,
+    fontSize: 15,
+    letterSpacing: 0.3,
+    color: colors.tx,
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  helpLine: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.t2,
+    textAlign: 'center',
+    lineHeight: 13 * 1.5,
+    maxWidth: 300,
+    marginTop: 12,
+  },
+  // Status icons (CSS-drawn in the design).
+  iconRing: {
+    width: 76,
+    height: 76,
+    borderRadius: radius.round,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconRingBorder: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: radius.round,
+    borderWidth: 2,
+    borderColor: colors.sage,
+  },
+  checkMark: {
+    color: colors.sage,
+    fontSize: 34,
+    lineHeight: 40,
+  },
+  brokenLink: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: colors.danger,
+    overflow: 'hidden',
+  },
+  brokenLinkBar: {
+    position: 'absolute',
+    left: -4,
+    top: 13,
+    width: 38,
+    height: 2,
+    backgroundColor: colors.danger,
+    transform: [{ rotate: '45deg' }],
+  },
+  chatBubble: {
+    width: 30,
+    height: 26,
+    borderRadius: 9,
+    borderBottomLeftRadius: 2,
+    borderWidth: 2,
+    borderColor: colors.sage,
+  },
+  // Reply-only reassurance card.
+  replyCard: {
+    flexDirection: 'row',
+    gap: 11,
+    padding: 15,
+    borderRadius: radius.xl,
+    backgroundColor: colors.sageDim,
+    borderWidth: 1,
+    borderColor: 'rgba(168,198,160,0.24)',
+    marginTop: 24,
+  },
+  replyDot: {
+    width: 9,
+    height: 9,
+    borderRadius: radius.round,
+    backgroundColor: colors.sage,
+    marginTop: 4,
+  },
+  replyText: {
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: colors.t2,
+    lineHeight: 12.5 * 1.5,
+  },
+  // Link / re-link card.
+  linkCard: {
+    marginTop: 22,
+    padding: 16,
+    borderRadius: radius.xl,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line,
+    gap: 12,
+  },
+  phoneInput: {
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    fontFamily: fonts.mono,
+    color: colors.tx,
+  },
+  // Scan / pairing.
   qrWrap: {
+    width: 220,
+    height: 220,
+    backgroundColor: colors.white,
+    borderRadius: 18,
+    padding: 15,
     alignItems: 'center',
-    padding: 16,
+    justifyContent: 'center',
+    marginTop: 20,
   },
-  pairingCodeWrap: {
+  codeCard: {
+    width: '100%',
+    marginTop: 22,
+    padding: 18,
+    borderRadius: radius.xl,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line,
     alignItems: 'center',
-    padding: 16,
+    gap: 10,
   },
   pairingCode: {
-    fontSize: 36,
-    fontWeight: '700',
+    fontFamily: fonts.mono,
+    fontSize: 32,
     letterSpacing: 4,
+    color: colors.tx,
   },
   pairingCodeExpired: {
-    color: '#BBBBBB',
+    color: colors.t3,
     textDecorationLine: 'line-through',
   },
   countdown: {
+    fontFamily: fonts.bodySemibold,
+    fontSize: 12,
+    color: colors.amber,
     textAlign: 'center',
-    fontSize: 14,
-    color: '#666666',
   },
-  phoneInput: {
-    borderWidth: 1,
-    borderColor: '#CCCCCC',
-    borderRadius: 8,
-    padding: 10,
-    fontSize: 16,
-  },
-  linkRow: {
-    marginTop: 8,
+  codeRefreshing: {
+    alignItems: 'center',
     gap: 8,
   },
-  error: {
+  errorText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.danger,
+    textAlign: 'center',
+  },
+  // Buttons.
+  btnSolid: {
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: radius.lg,
+    backgroundColor: colors.sage,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnSolidText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 14.5,
+    color: colors.bg,
+  },
+  btnOutline: {
+    width: '100%',
+    paddingVertical: 13,
+    borderRadius: radius.lg,
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: colors.line2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnOutlineText: {
+    fontFamily: fonts.bodySemibold,
     fontSize: 14,
-    color: '#FF3B30',
+    color: colors.tx,
+  },
+  btnDisabled: {
+    opacity: 0.55,
   },
 });

@@ -1,19 +1,35 @@
+import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantExport, requestDataDeletion } from '../api/dataPrivacy';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
+import { colors, fonts, radius } from '../theme';
 
-// SPEC.md section 10.5 data and privacy: export everything the
-// tenant owns via the OS share sheet, or permanently delete it all.
-// Deletion requires typing the exact business name back - the server
-// re-verifies this too, this is just the first gate, not the only
-// one - and signs the provider out afterward since their tenant no
-// longer exists.
+// Data & privacy, ported 1:1 from the posé prototype (isPrivacy screen):
+// a back header, the EU/RGPD note, and the grouped rows for retention,
+// export, and deletion. Logic is preserved from the original screen:
+// export streams everything the tenant owns through the OS share sheet;
+// deletion requires typing the exact business name back (the server
+// re-verifies too) and signs the provider out afterward. Retention is a
+// design row our API does not yet configure - see BACKEND GAPS.
+
+const L = {
+  set_privacy: 'Data & privacy',
+  privacy_eu: 'Stored & processed in the EU (RGPD).',
+  privacy_retention: 'Keep conversations for',
+  months12: '12 months',
+  privacy_export: 'Export my data',
+  privacy_delete: 'Delete everything',
+} as const;
+
 export function DataPrivacyScreen() {
   const client = useApiClient();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const { signOut } = useAuth();
   const { data: settings } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
 
@@ -52,55 +68,58 @@ export function DataPrivacyScreen() {
   const canDelete = settings !== undefined && confirmText === settings.business_name && !isDeleting;
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.sectionTitle}>Export your data</Text>
-      <Text style={styles.description}>
-        Get everything stored for your business - settings, customers, conversations, bookings - as one file.
-      </Text>
-      {exportError && <Text style={styles.error}>Could not export your data. Try again.</Text>}
-      <Button title="Export data" onPress={() => void handleExport()} disabled={isExporting} />
+    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
+      {/* Back header */}
+      <View style={{ paddingTop: insets.top + 8, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+        <Pressable onPress={() => navigation.goBack()} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>‹</Text>
+        </Pressable>
+        <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.set_privacy}</Text>
+      </View>
 
-      <Text style={styles.sectionTitle}>Danger zone</Text>
-      <Text style={styles.description}>
-        This permanently deletes your business, customers, conversations, and bookings. This cannot be undone. Type your
-        business name to confirm{settings ? `: ${settings.business_name}` : ''}.
-      </Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Business name"
-        value={confirmText}
-        onChangeText={setConfirmText}
-        autoCapitalize="none"
-      />
-      {deleteError && <Text style={styles.error}>Could not delete your data. Try again.</Text>}
-      <Button title="Delete everything" onPress={() => void handleDelete()} disabled={!canDelete} color="#FF3B30" />
+      <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
+        {/* EU / RGPD note */}
+        <View style={{ marginHorizontal: 18, marginTop: 18, flexDirection: 'row', gap: 11, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+          <View style={{ width: 9, height: 9, borderRadius: radius.round, backgroundColor: colors.blue, marginTop: 4 }} />
+          <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>{L.privacy_eu}</Text>
+        </View>
+
+        {/* Retention + export */}
+        <View style={{ marginHorizontal: 18, marginTop: 16, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx }}>{L.privacy_retention}</Text>
+            <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{L.months12}</Text>
+          </View>
+          <Pressable onPress={() => void handleExport()} disabled={isExporting} style={{ paddingVertical: 14, paddingHorizontal: 15 }}>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.privacy_export}</Text>
+          </Pressable>
+        </View>
+        {exportError && <Text style={{ marginHorizontal: 18, marginTop: 8, fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not export your data. Try again.</Text>}
+
+        {/* Danger zone - deletion is gated by typing the exact business name */}
+        <View style={{ marginHorizontal: 18, marginTop: 22, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', padding: 15 }}>
+          <Text style={{ fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>
+            This permanently deletes your business, customers, conversations, and bookings. This cannot be undone. Type your business name to confirm
+            {settings ? `: ${settings.business_name}` : ''}.
+          </Text>
+          <TextInput
+            style={{ marginTop: 12, fontSize: 15, fontFamily: fonts.body, color: colors.tx, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 12 }}
+            placeholder="Business name"
+            placeholderTextColor={colors.t3}
+            value={confirmText}
+            onChangeText={setConfirmText}
+            autoCapitalize="none"
+          />
+          {deleteError && <Text style={{ marginTop: 8, fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not delete your data. Try again.</Text>}
+          <Pressable
+            onPress={() => void handleDelete()}
+            disabled={!canDelete}
+            style={{ marginTop: 12, paddingVertical: 12, borderRadius: radius.md, backgroundColor: canDelete ? 'rgba(229,143,130,0.14)' : 'transparent', borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', alignItems: 'center', opacity: canDelete ? 1 : 0.5 }}
+          >
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.privacy_delete}</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginTop: 16,
-  },
-  description: {
-    fontSize: 14,
-    color: '#666666',
-  },
-  input: {
-    fontSize: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    padding: 8,
-  },
-  error: {
-    fontSize: 14,
-    color: '#FF3B30',
-  },
-});

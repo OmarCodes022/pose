@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { createTenant } from '../api/onboarding';
 import { useApiClient } from '../api/useApiClient';
 import { OnboardingScreen } from './OnboardingScreen';
@@ -24,9 +25,11 @@ async function renderOnboarding() {
   activeQueryClient = queryClient;
   const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
   await render(
-    <QueryClientProvider client={queryClient}>
-      <OnboardingScreen />
-    </QueryClientProvider>,
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } }}>
+      <QueryClientProvider client={queryClient}>
+        <OnboardingScreen />
+      </QueryClientProvider>
+    </SafeAreaProvider>,
   );
   return { invalidateSpy };
 }
@@ -37,12 +40,12 @@ describe('OnboardingScreen', () => {
     const { invalidateSpy } = await renderOnboarding();
 
     await act(async () => {
-      fireEvent.changeText(screen.getByPlaceholderText('Chez Jamal'), 'Chez Jamal');
-      fireEvent.changeText(screen.getByPlaceholderText('fr, en'), 'fr, en');
+      fireEvent.changeText(screen.getByPlaceholderText('Studio Léa'), 'Chez Jamal');
+      fireEvent.changeText(screen.getByPlaceholderText('fr, pt, es'), 'fr, en');
       fireEvent.changeText(screen.getByPlaceholderText('Europe/Paris'), 'Europe/Paris');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Create my account'));
+      fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() =>
@@ -60,7 +63,7 @@ describe('OnboardingScreen', () => {
     await renderOnboarding();
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Create my account'));
+      fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() => expect(screen.getByText('Business name is required.')).toBeTruthy());
@@ -71,12 +74,12 @@ describe('OnboardingScreen', () => {
     await renderOnboarding();
 
     await act(async () => {
-      fireEvent.changeText(screen.getByPlaceholderText('Chez Jamal'), 'Chez Jamal');
-      fireEvent.changeText(screen.getByPlaceholderText('fr, en'), 'fr');
+      fireEvent.changeText(screen.getByPlaceholderText('Studio Léa'), 'Chez Jamal');
+      fireEvent.changeText(screen.getByPlaceholderText('fr, pt, es'), 'fr');
       fireEvent.changeText(screen.getByPlaceholderText('fr'), 'en');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Create my account'));
+      fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() => expect(screen.getByText('Default language must be one of the languages above.')).toBeTruthy());
@@ -88,10 +91,10 @@ describe('OnboardingScreen', () => {
     await renderOnboarding();
 
     await act(async () => {
-      fireEvent.changeText(screen.getByPlaceholderText('Chez Jamal'), 'Chez Jamal');
+      fireEvent.changeText(screen.getByPlaceholderText('Studio Léa'), 'Chez Jamal');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Create my account'));
+      fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not create your account. Try again.')).toBeTruthy());

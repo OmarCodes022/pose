@@ -26,6 +26,9 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
     ...overrides,
   };
 }
@@ -88,7 +91,7 @@ describe('InboxScreen', () => {
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
     expect(screen.getByText('dispo demain ?')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
-    expect(screen.getByText('🤖')).toBeTruthy();
+    expect(screen.getByTestId('ai-status-auto')).toBeTruthy();
   });
 
   it('does not render an unread badge when unread_count is zero', async () => {
@@ -111,7 +114,7 @@ describe('InboxScreen', () => {
 
     await waitFor(() => expect(screen.getByText('Aicha')).toBeTruthy());
     expect(screen.queryByText('0')).toBeNull();
-    expect(screen.getByText('👤')).toBeTruthy();
+    expect(screen.getByTestId('ai-status-manual')).toBeTruthy();
   });
 
   it('shows an empty state when there are no conversations', async () => {
@@ -127,7 +130,7 @@ describe('InboxScreen', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('Could not load conversations.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Could not load conversations/)).toBeTruthy());
   });
 
   it('navigates to the conversation screen with the right params when a row is pressed', async () => {
@@ -202,7 +205,7 @@ describe('InboxScreen - AI kill switch banner', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('AI paused for all conversations')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('AI paused')).toBeTruthy());
   });
 
   it('toggling the switch calls updateTenantSettings with the new value', async () => {

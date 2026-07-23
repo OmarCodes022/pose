@@ -1,8 +1,12 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createFlowStep, fetchFlowSteps, updateFlowStep, type FlowStep } from '../api/flow';
 import { useApiClient } from '../api/useApiClient';
 import { FlowEditorScreen } from './FlowEditorScreen';
+
+const Stack = createNativeStackNavigator();
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/flow');
@@ -38,7 +42,11 @@ function renderFlowEditor() {
   activeQueryClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
-      <FlowEditorScreen />
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="FlowEditor" component={FlowEditorScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
     </QueryClientProvider>,
   );
 }
@@ -52,9 +60,9 @@ describe('FlowEditorScreen', () => {
 
     await renderFlowEditor();
 
-    await waitFor(() => expect(screen.getByText('greeting')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Greeting')).toBeTruthy());
     const rendered = JSON.stringify(screen.toJSON());
-    expect(rendered.indexOf('greeting')).toBeLessThan(rendered.indexOf('schedule'));
+    expect(rendered.indexOf('Greeting')).toBeLessThan(rendered.indexOf('Schedule'));
   });
 
   it('shows an error state when the request fails', async () => {
@@ -73,7 +81,7 @@ describe('FlowEditorScreen', () => {
 
     await renderFlowEditor();
 
-    await waitFor(() => expect(screen.getByText('greeting')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Greeting')).toBeTruthy());
     const moveUpButtons = screen.getAllByText('Move up');
     const moveDownButtons = screen.getAllByText('Move down');
     expect(moveUpButtons[0]).toBeDisabled();
@@ -156,7 +164,7 @@ describe('FlowEditorScreen', () => {
       fireEvent.changeText(screen.getByPlaceholderText('Goal'), 'Ask about the pet');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Add step'));
+      fireEvent.press(screen.getByText('+ Add a step'));
     });
 
     await waitFor(() =>
@@ -175,7 +183,7 @@ describe('FlowEditorScreen', () => {
       fireEvent.changeText(screen.getByPlaceholderText('step key'), 'ask_pet_type');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Add step'));
+      fireEvent.press(screen.getByText('+ Add a step'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not add this step. Try again.')).toBeTruthy());

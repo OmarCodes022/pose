@@ -13,7 +13,7 @@ const Stack = createNativeStackNavigator<CalendarStackParamList>();
 
 export function CalendarNavigator() {
   return (
-    <Stack.Navigator>
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="CalendarList" component={CalendarScreen} options={{ title: 'Calendar' }} />
       <Stack.Screen name="BookingDetail" component={BookingDetailScreen} options={{ title: 'Booking' }} />
       <Stack.Screen name="NewBooking" component={NewBookingScreen} options={{ title: 'New booking' }} />

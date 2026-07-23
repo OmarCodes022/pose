@@ -1,30 +1,66 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
+import { colors, fonts, radius } from '../theme';
 import { layoutDayTimeline, timelineHourRange } from '../utils/timelineLayout';
 
-const PX_PER_MINUTE = 1.2;
-const HOUR_LABEL_WIDTH = 48;
+// posé calendar day agenda (screens/today.html): a real timeline (not a
+// flat list) drawn on the design's hour grid — tentative bookings
+// visually distinct from confirmed, overlapping bookings stacked into
+// their own columns, an optional now-line when the day on screen is
+// today. The layout math lives in utils/timelineLayout.ts so it stays
+// unit-testable without rendering; this file is pure presentation.
+const PX_PER_MINUTE = 0.95;
+const HOUR_LABEL_WIDTH = 44;
+const MIN_BLOCK_HEIGHT = 34;
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
-// SPEC.md section 10.4: a real timeline (not a flat list), tentative
-// bookings visually distinct from confirmed, and overlapping bookings
-// stacked into their own columns rather than drawn on top of each
-// other - the actual layout math lives in utils/timelineLayout.ts so
-// it stays unit-testable without rendering anything.
-export function DayTimeline({ bookings, onPressBooking }: { bookings: BookingSummary[]; onPressBooking: (bookingId: string) => void }) {
+// Design copy (L.* English).
+const L = { now_label: 'now', empty: 'No bookings for this day.' } as const;
+
+// Booking-block styling per state, ported from the prototype's dayLayout
+// `S` map. Confirmed and awaiting carry a coloured left edge; tentative
+// is a dashed amber outline with no edge; anything else (cancelled,
+// completed, expired) falls back to a muted card.
+function blockStyle(state: string): ViewStyle {
+  switch (state) {
+    case 'confirmed':
+      return { backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.32)', borderLeftWidth: 3, borderLeftColor: colors.sage };
+    case 'awaiting':
+      return { backgroundColor: colors.amberDim, borderWidth: 1, borderColor: 'rgba(226,192,138,0.4)', borderLeftWidth: 3, borderLeftColor: colors.amber };
+    case 'tentative':
+      return { backgroundColor: colors.s1, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(226,192,138,0.7)' };
+    default:
+      return { backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 };
+  }
+}
+
+export function DayTimeline({
+  bookings,
+  onPressBooking,
+  isToday = false,
+}: {
+  bookings: BookingSummary[];
+  onPressBooking: (bookingId: string) => void;
+  isToday?: boolean;
+}) {
   const { startHour, endHour } = timelineHourRange(bookings);
   const blocks = layoutDayTimeline(bookings);
   const totalMinutes = (endHour - startHour) * 60;
   const gridHeight = totalMinutes * PX_PER_MINUTE;
   const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
 
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const showNow = isToday && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60;
+  const nowTop = (nowMinutes - startHour * 60) * PX_PER_MINUTE;
+
   return (
-    <ScrollView>
+    <View style={styles.root}>
       <View style={[styles.grid, { height: gridHeight }]}>
         <View style={styles.hourColumn}>
           {hours.map((hour) => (
-            <Text key={hour} style={[styles.hourLabel, { top: (hour - startHour) * 60 * PX_PER_MINUTE - 7 }]}>
+            <Text key={hour} style={[styles.hourLabel, { top: (hour - startHour) * 60 * PX_PER_MINUTE - 6 }]}>
               {String(hour).padStart(2, '0')}:00
             </Text>
           ))}
@@ -34,101 +70,161 @@ export function DayTimeline({ bookings, onPressBooking }: { bookings: BookingSum
             <View key={hour} style={[styles.hourLine, { top: (hour - startHour) * 60 * PX_PER_MINUTE }]} />
           ))}
           {blocks.map((block) => {
-            const isTentative = block.booking.state === 'tentative';
+            const state = block.booking.state;
+            const isAwaiting = state === 'awaiting';
             const widthPct = 100 / block.columnCount;
             return (
               <Pressable
                 key={block.booking.booking_id}
                 testID={`booking-${block.booking.booking_id}`}
+                accessibilityLabel={state}
                 onPress={() => onPressBooking(block.booking.booking_id)}
                 style={[
                   styles.block,
-                  isTentative && styles.blockTentative,
+                  blockStyle(state),
                   {
                     top: (block.startMinutes - startHour * 60) * PX_PER_MINUTE,
-                    height: Math.max(block.durationMinutes * PX_PER_MINUTE, 28),
+                    height: Math.max(block.durationMinutes * PX_PER_MINUTE, MIN_BLOCK_HEIGHT),
                     left: `${block.column * widthPct}%`,
                     width: `${widthPct}%`,
                   },
                 ]}
               >
-                <Text style={styles.blockCustomer} numberOfLines={1}>
+                <View style={styles.blockTimeRow}>
+                  {isAwaiting && <View style={styles.pulseDot} />}
+                  <Text style={styles.blockTime}>{timeFormatter.format(new Date(block.booking.starts_at))}</Text>
+                </View>
+                <Text style={styles.blockName} numberOfLines={1}>
                   {block.booking.customer_name ?? 'Unknown'}
                 </Text>
                 <Text style={styles.blockService} numberOfLines={1}>
-                  {block.booking.service_name ?? 'Unknown service'} · {timeFormatter.format(new Date(block.booking.starts_at))}
+                  {block.booking.service_name ?? 'Unknown service'}
                 </Text>
-                <Text style={[styles.blockState, isTentative && styles.blockStateTentative]}>{block.booking.state}</Text>
               </Pressable>
             );
           })}
+          {showNow && (
+            <View testID="now-line" style={[styles.nowLine, { top: nowTop }]}>
+              <View style={styles.nowDot} />
+              <View style={styles.nowBar} />
+              <Text style={styles.nowLabel}>{L.now_label}</Text>
+            </View>
+          )}
         </View>
       </View>
       {bookings.length === 0 && (
         <View style={styles.emptyState}>
-          <Text>No bookings for this day.</Text>
+          <Text style={styles.emptyText}>{L.empty}</Text>
         </View>
       )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    paddingBottom: 8,
+  },
   grid: {
     flexDirection: 'row',
+    marginHorizontal: 16,
   },
   hourColumn: {
     width: HOUR_LABEL_WIDTH,
   },
   hourLabel: {
     position: 'absolute',
-    fontSize: 11,
-    color: '#999999',
+    left: 0,
+    width: 38,
+    textAlign: 'right',
+    fontSize: 10.5,
+    fontFamily: fonts.body,
+    color: colors.t3,
   },
   bookingsArea: {
     flex: 1,
     position: 'relative',
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: '#e0e0e0',
   },
   hourLine: {
     position: 'absolute',
     left: 0,
     right: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: '#e0e0e0',
+    height: 1,
+    backgroundColor: colors.line,
   },
   block: {
     position: 'absolute',
-    backgroundColor: 'rgba(52, 199, 89, 0.15)',
-    borderLeftWidth: 3,
-    borderLeftColor: '#34c759',
-    borderRadius: 4,
-    padding: 4,
+    borderRadius: radius.md,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
     overflow: 'hidden',
   },
-  blockTentative: {
-    backgroundColor: 'rgba(10, 132, 255, 0.1)',
-    borderLeftColor: '#0a84ff',
-    borderStyle: 'dashed',
+  blockTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  blockCustomer: {
-    fontSize: 12,
-    fontWeight: '600',
+  pulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.amber,
+  },
+  blockTime: {
+    fontSize: 10.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.t2,
+  },
+  blockName: {
+    fontSize: 12.5,
+    fontFamily: fonts.bodySemibold,
+    letterSpacing: 0.1,
+    color: colors.tx,
+    marginTop: 1,
   },
   blockService: {
-    fontSize: 10,
-    color: '#666666',
+    fontSize: 10.5,
+    fontFamily: fonts.body,
+    color: colors.t3,
   },
-  blockState: {
+  nowLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  nowDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: colors.danger,
+    marginLeft: -3,
+  },
+  nowBar: {
+    flex: 1,
+    height: 1.5,
+    backgroundColor: colors.danger,
+    opacity: 0.7,
+  },
+  nowLabel: {
+    position: 'absolute',
+    right: 2,
+    top: -15,
     fontSize: 9,
-    color: '#34c759',
-  },
-  blockStateTentative: {
-    color: '#0a84ff',
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+    color: colors.danger,
   },
   emptyState: {
-    padding: 24,
+    padding: 32,
     alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13.5,
+    fontFamily: fonts.body,
+    color: colors.t3,
   },
 });

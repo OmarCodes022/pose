@@ -1,8 +1,12 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createException, createRule, deleteException, deleteRule, fetchAvailability } from '../api/availability';
 import { useApiClient } from '../api/useApiClient';
 import { HoursScreen } from './HoursScreen';
+
+const Stack = createNativeStackNavigator();
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/availability');
@@ -24,7 +28,11 @@ function renderHours() {
   activeQueryClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
-      <HoursScreen />
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="Hours" component={HoursScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
     </QueryClientProvider>,
   );
 }
@@ -39,7 +47,7 @@ describe('HoursScreen', () => {
     await renderHours();
 
     await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
-    expect(screen.getByText('09:00 - 18:00')).toBeTruthy();
+    expect(screen.getByText('09:00 – 18:00')).toBeTruthy();
   });
 
   it('shows an error state when the request fails', async () => {
@@ -58,7 +66,7 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('2026-12-25 to 2026-12-25 - closed')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('2026-12-25 – 2026-12-25')).toBeTruthy());
   });
 
   it('removing a rule calls deleteRule', async () => {
@@ -70,7 +78,7 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('09:00 - 18:00')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('09:00 – 18:00')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getAllByText('Remove')[0]);
     });
@@ -87,7 +95,7 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('2026-12-25 to 2026-12-25 - closed')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('2026-12-25 – 2026-12-25')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText('Remove'));
     });
@@ -125,7 +133,7 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('Add exception')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('+ Add exception')).toBeTruthy());
     await act(async () => {
       fireEvent.changeText(screen.getAllByPlaceholderText('2026-12-25')[0], '2026-12-25');
     });
@@ -133,7 +141,7 @@ describe('HoursScreen', () => {
       fireEvent.changeText(screen.getAllByPlaceholderText('2026-12-25')[1], '2026-12-26');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Add exception'));
+      fireEvent.press(screen.getByText('+ Add exception'));
     });
 
     await waitFor(() =>

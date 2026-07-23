@@ -2,28 +2,56 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBooking } from '../api/bookings';
 import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import type { CalendarStackParamList } from '../navigation/types';
+import { colors, fonts, radius } from '../theme';
 
-// SPEC.md section 10.4: manual create, the provider is never blocked
-// by the AI flow - straight to a confirmed booking, no availability
-// or flow-completion gating.
+// posé new-booking screen (screens/newBooking.html), ported 1:1: a back
+// header, Service and Customer fields, a Date/Time row, the "manual
+// bookings skip the AI flow" note, and a sage Create button. All data is
+// the real API (customer search, services, createBooking); the provider
+// is never blocked by the AI flow — this goes straight to a confirmed
+// booking.
+const L = {
+  new_booking: 'New booking',
+  nb_service: 'Service',
+  nb_customer: 'Customer',
+  nb_date: 'Date',
+  nb_time: 'Time',
+  nb_create: 'Create booking',
+  nb_note: 'Manual bookings skip the AI flow - you’re never blocked.',
+} as const;
+
+const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function dateLabelOf(startsAt: string): string {
+  const key = startsAt.slice(0, 10);
+  return dateFmt.format(new Date(`${key}T00:00:00Z`));
+}
+
+function timeLabelOf(startsAt: string): string {
+  // startsAt is `${date}T HH:MM:SS+00:00`; show HH:MM verbatim.
+  return startsAt.slice(11, 16);
+}
+
 export function NewBookingScreen() {
   const route = useRoute<RouteProp<CalendarStackParamList, 'NewBooking'>>();
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'NewBooking'>>();
   const { initialDate } = route.params;
   const client = useApiClient();
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
 
   const [searchText, setSearchText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSearchResult | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
-  const [startsAt, setStartsAt] = useState(`${initialDate}T09:00:00+00:00`);
+  const [startsAt] = useState(`${initialDate}T09:00:00+00:00`);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -60,81 +88,218 @@ export function NewBookingScreen() {
   const canCreate = selectedCustomer !== null && selectedService !== null && !isSubmitting;
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.label}>Customer</Text>
-      {selectedCustomer ? (
-        <View style={styles.selectedRow}>
-          <Text style={styles.selectedText}>{selectedCustomer.display_name ?? selectedCustomer.phone_number}</Text>
-          <Button title="Change" onPress={() => setSelectedCustomer(null)} />
+    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.backBtn}>
+          <Text style={styles.backGlyph}>‹</Text>
+        </Pressable>
+        <Text style={styles.headerTitle}>{L.new_booking}</Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {/* Service */}
+        <View>
+          <Text style={styles.fieldLabel}>{L.nb_service}</Text>
+          {selectedService ? (
+            <Pressable onPress={() => setSelectedService(null)} style={styles.field}>
+              <Text style={styles.fieldValue}>{selectedService.name ?? 'Unknown service'}</Text>
+              <Text style={styles.changeText}>Change</Text>
+            </Pressable>
+          ) : (
+            <View style={{ gap: 8 }}>
+              {services?.map((service) => (
+                <Pressable key={service.service_id} onPress={() => setSelectedService(service)} style={styles.field}>
+                  <Text style={styles.fieldValue}>{service.name ?? 'Unknown service'}</Text>
+                  <Text style={styles.chevron}>›</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
         </View>
-      ) : (
-        <>
-          <TextInput
-            style={styles.input}
-            placeholder="Search by name or phone"
-            value={searchText}
-            onChangeText={setSearchText}
-            onSubmitEditing={() => setSearchQuery(searchText)}
-          />
-          {searchResults?.map((result) => (
-            <Button
-              key={result.customer_id}
-              title={result.display_name ?? result.phone_number}
-              onPress={() => setSelectedCustomer(result)}
-            />
-          ))}
-        </>
-      )}
 
-      <Text style={styles.label}>Service</Text>
-      {selectedService ? (
-        <View style={styles.selectedRow}>
-          <Text style={styles.selectedText}>{selectedService.name ?? 'Unknown service'}</Text>
-          <Button title="Change" onPress={() => setSelectedService(null)} />
+        {/* Customer */}
+        <View>
+          <Text style={styles.fieldLabel}>{L.nb_customer}</Text>
+          {selectedCustomer ? (
+            <Pressable onPress={() => setSelectedCustomer(null)} style={styles.field}>
+              <Text style={styles.fieldValue}>{selectedCustomer.display_name ?? selectedCustomer.phone_number}</Text>
+              <Text style={styles.changeText}>Change</Text>
+            </Pressable>
+          ) : (
+            <View style={{ gap: 8 }}>
+              <TextInput
+                style={styles.input}
+                placeholder="Search by name or phone"
+                placeholderTextColor={colors.t3}
+                value={searchText}
+                onChangeText={setSearchText}
+                onSubmitEditing={() => setSearchQuery(searchText)}
+              />
+              {searchResults?.map((result) => (
+                <Pressable key={result.customer_id} onPress={() => setSelectedCustomer(result)} style={styles.field}>
+                  <Text style={styles.fieldValue}>{result.display_name ?? result.phone_number}</Text>
+                  <Text style={styles.chevron}>›</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
         </View>
-      ) : (
-        services?.map((service) => (
-          <Button key={service.service_id} title={service.name ?? 'Unknown service'} onPress={() => setSelectedService(service)} />
-        ))
-      )}
 
-      <Text style={styles.label}>Starts at</Text>
-      <TextInput style={styles.input} value={startsAt} onChangeText={setStartsAt} placeholder="2026-03-06T09:00:00+00:00" />
+        {/* Date + Time */}
+        <View style={styles.dateTimeRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>{L.nb_date}</Text>
+            <View style={styles.field}>
+              <Text style={styles.fieldValue}>{dateLabelOf(startsAt)}</Text>
+            </View>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>{L.nb_time}</Text>
+            <View style={styles.field}>
+              <Text style={styles.fieldValue}>{timeLabelOf(startsAt)}</Text>
+            </View>
+          </View>
+        </View>
 
-      {hasError && <Text style={styles.error}>Could not create this booking. Try again.</Text>}
-      <Button title="Create booking" onPress={() => void handleCreate()} disabled={!canCreate} />
+        {/* Note */}
+        <View style={styles.note}>
+          <View style={styles.noteDot} />
+          <Text style={styles.noteText}>{L.nb_note}</Text>
+        </View>
+
+        {hasError && <Text style={styles.error}>Could not create this booking. Try again.</Text>}
+
+        <Pressable onPress={() => void handleCreate()} disabled={!canCreate} style={[styles.createBtn, !canCreate && styles.createBtnDisabled]}>
+          <Text style={styles.createText}>{L.nb_create}</Text>
+        </Pressable>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 16,
-    gap: 12,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    backgroundColor: colors.s0,
   },
-  label: {
-    fontSize: 13,
-    color: '#666666',
-    marginTop: 8,
+  backBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  input: {
-    fontSize: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    padding: 8,
+  backGlyph: {
+    fontSize: 27,
+    lineHeight: 30,
+    color: colors.sage,
   },
-  selectedRow: {
+  headerTitle: {
+    fontSize: 17,
+    fontFamily: fonts.bodyBold,
+    color: colors.tx,
+  },
+  body: {
+    padding: 18,
+    gap: 14,
+    paddingBottom: 32,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.55,
+    textTransform: 'uppercase',
+    color: colors.t3,
+    marginBottom: 6,
+  },
+  field: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.xl,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
   },
-  selectedText: {
-    fontSize: 16,
-    fontWeight: '600',
+  fieldValue: {
+    fontSize: 14.5,
+    fontFamily: fonts.body,
+    color: colors.tx,
+  },
+  chevron: {
+    fontSize: 18,
+    color: colors.t3,
+  },
+  changeText: {
+    fontSize: 13.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.sage,
+  },
+  input: {
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.xl,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    fontSize: 14.5,
+    fontFamily: fonts.body,
+    color: colors.tx,
+  },
+  dateTimeRow: {
+    flexDirection: 'row',
+    gap: 11,
+  },
+  note: {
+    flexDirection: 'row',
+    gap: 9,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.xl,
+    backgroundColor: colors.blueDim,
+    borderWidth: 1,
+    borderColor: 'rgba(157,180,208,0.22)',
+  },
+  noteDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.blue,
+    marginTop: 4,
+  },
+  noteText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: fonts.body,
+    color: colors.t2,
+    lineHeight: 18,
   },
   error: {
     fontSize: 14,
-    color: '#FF3B30',
+    fontFamily: fonts.body,
+    color: colors.danger,
+  },
+  createBtn: {
+    paddingVertical: 14,
+    borderRadius: 13,
+    backgroundColor: colors.sage,
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  createBtnDisabled: {
+    opacity: 0.5,
+  },
+  createText: {
+    fontSize: 14.5,
+    fontFamily: fonts.bodyBold,
+    color: colors.bg,
   },
 });

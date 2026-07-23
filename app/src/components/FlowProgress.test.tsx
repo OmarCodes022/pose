@@ -18,28 +18,29 @@ describe('FlowProgress', () => {
   it('renders all step labels when given a full steps list', async () => {
     await render(<FlowProgress steps={STEPS} currentStep="schedule" completedSteps={['greeting', 'propose_services']} />);
 
-    expect(screen.getByText(/Accueil/)).toBeTruthy();
-    expect(screen.getByText(/Service/)).toBeTruthy();
-    expect(screen.getByText(/Créneau/)).toBeTruthy();
-    expect(screen.getByText(/Détails/)).toBeTruthy();
+    expect(screen.getByText('Greeting')).toBeTruthy();
+    expect(screen.getByText('Service')).toBeTruthy();
+    expect(screen.getByText('Slot')).toBeTruthy();
+    expect(screen.getByText('Details')).toBeTruthy();
   });
 
-  it('marks a completed step with a checkmark', async () => {
+  it('marks completed steps with a checkmark', async () => {
     await render(<FlowProgress steps={STEPS} currentStep="schedule" completedSteps={['greeting', 'propose_services']} />);
 
-    expect(screen.getByText('✓ Accueil')).toBeTruthy();
+    expect(screen.getAllByText('✓')).toHaveLength(2);
   });
 
-  it('marks the current step distinctly with the hourglass prefix', async () => {
+  it('marks the current step distinctly with the bullet, and pending steps with a ring', async () => {
     await render(<FlowProgress steps={STEPS} currentStep="schedule" completedSteps={['greeting', 'propose_services']} />);
 
-    expect(screen.getByText('⏳ Créneau')).toBeTruthy();
+    expect(screen.getByText('•')).toBeTruthy();
+    expect(screen.getByText('○')).toBeTruthy();
   });
 
   it('falls back to a title-cased label for an unrecognized step key', async () => {
     const steps: FlowStepInfo[] = [...STEPS, { key: 'some_custom_step', required: false }];
     await render(<FlowProgress steps={steps} currentStep="schedule" completedSteps={['greeting']} />);
 
-    expect(screen.getByText(/Some Custom Step/)).toBeTruthy();
+    expect(screen.getByText('Some Custom Step')).toBeTruthy();
   });
 });

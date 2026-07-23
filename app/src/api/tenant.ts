@@ -27,6 +27,9 @@ export interface TenantSettings {
   quiet_hours: QuietHours | null;
   ai_personality: AiPersonality | null;
   ai_globally_paused: boolean;
+  business_address: string | null;
+  access_info: string | null;
+  share_address_on_confirm: boolean;
 }
 
 export type TenantSettingsUpdate = Partial<TenantSettings>;

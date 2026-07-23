@@ -75,7 +75,7 @@ describe('ServicesScreen', () => {
 
     await renderServices();
 
-    await waitFor(() => expect(screen.getByText('inactive')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Inactive')).toBeTruthy());
   });
 
   it('shows the empty state when there are no services', async () => {

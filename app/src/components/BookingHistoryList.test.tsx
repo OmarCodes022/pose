@@ -48,7 +48,7 @@ describe('BookingHistoryList', () => {
   it('renders a recognizable state label for a booking', async () => {
     await render(<BookingHistoryList bookings={BOOKINGS} />);
 
-    expect(screen.getByText('completed')).toBeTruthy();
-    expect(screen.getByText('no_show')).toBeTruthy();
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText('No-show')).toBeTruthy();
   });
 });

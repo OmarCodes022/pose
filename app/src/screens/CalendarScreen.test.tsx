@@ -69,7 +69,7 @@ describe('CalendarScreen', () => {
 
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
     expect(screen.getByText(/Haircut/)).toBeTruthy();
-    expect(screen.getByText('confirmed')).toBeTruthy();
+    expect(screen.getByLabelText('confirmed')).toBeTruthy();
   });
 
   it('shows the empty state when there are no bookings that day', async () => {
@@ -97,7 +97,7 @@ describe('CalendarScreen', () => {
     const firstCallDate = (fetchBookings as jest.Mock).mock.calls[0][1];
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Next >'));
+      fireEvent.press(screen.getByTestId('cal-next'));
     });
 
     await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(2));
@@ -158,7 +158,7 @@ describe('CalendarScreen', () => {
     expect(weekFrom).not.toBe(weekTo); // week view: a 7-day range
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Next >'));
+      fireEvent.press(screen.getByTestId('cal-next'));
     });
     await waitFor(() => expect(fetchBookings).toHaveBeenCalledTimes(3));
     const [, nextWeekFrom] = (fetchBookings as jest.Mock).mock.calls[2];
@@ -183,9 +183,12 @@ describe('CalendarScreen', () => {
       fireEvent.press(screen.getByTestId(`week-day-${wednesdayOfThisWeek}`));
     });
 
-    // Back in day view: the week header grid is gone, and the date
-    // nav shows a single day again, not a "from - to" range.
+    // Back in day view: the week header grid is gone, and the range
+    // fetch collapses to a single day for the tapped date.
     await waitFor(() => expect(screen.queryByTestId(`week-day-${wednesdayOfThisWeek}`)).toBeNull());
-    expect(screen.getByText(wednesdayOfThisWeek)).toBeTruthy();
+    const calls = (fetchBookings as jest.Mock).mock.calls;
+    const [, dayFrom, dayTo] = calls[calls.length - 1];
+    expect(dayFrom).toBe(wednesdayOfThisWeek);
+    expect(dayTo).toBe(wednesdayOfThisWeek);
   });
 });

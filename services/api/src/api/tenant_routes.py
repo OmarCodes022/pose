@@ -30,6 +30,9 @@ _PATCHABLE_FIELDS = {
     "quiet_hours",
     "ai_personality",
     "ai_globally_paused",
+    "business_address",
+    "access_info",
+    "share_address_on_confirm",
 }
 _JSONB_FIELDS = {"languages", "quiet_hours", "ai_personality"}
 _APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
@@ -39,7 +42,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
     row = conn.execute(
         "SELECT business_name, owner_name, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
-        "quiet_hours, ai_personality, ai_globally_paused FROM tenants WHERE id = %s",
+        "quiet_hours, ai_personality, ai_globally_paused, "
+        "business_address, access_info, share_address_on_confirm FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
     if row is None:
@@ -58,6 +62,9 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         quiet_hours,
         ai_personality,
         ai_globally_paused,
+        business_address,
+        access_info,
+        share_address_on_confirm,
     ) = row
     return {
         "business_name": business_name,
@@ -73,6 +80,9 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "quiet_hours": quiet_hours,
         "ai_personality": ai_personality,
         "ai_globally_paused": ai_globally_paused,
+        "business_address": business_address,
+        "access_info": access_info,
+        "share_address_on_confirm": share_address_on_confirm,
     }
 
 

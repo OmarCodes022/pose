@@ -1,8 +1,11 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { ApiError } from '../api/client';
+import type { SettingsStackParamList } from '../navigation/types';
 import { PAIRING_CODE_TTL_SECONDS, WhatsAppStatusScreen } from './WhatsAppStatusScreen';
 
 jest.mock('../api/useApiClient');
@@ -20,12 +23,18 @@ afterEach(() => {
   activeQueryClient = undefined;
 });
 
+const Stack = createNativeStackNavigator<SettingsStackParamList>();
+
 function renderWhatsAppStatus() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   activeQueryClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
-      <WhatsAppStatusScreen />
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="WhatsAppStatus" component={WhatsAppStatusScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
     </QueryClientProvider>,
   );
 }
