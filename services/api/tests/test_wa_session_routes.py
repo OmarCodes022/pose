@@ -43,6 +43,7 @@ def test_fetch_wa_session_status_returns_nulls_when_never_linked(db_conn):
         "last_seen_at": None,
         "qr_code": None,
         "pairing_code": None,
+        "pairing_code_created_at": None,
     }
 
 
@@ -143,6 +144,16 @@ def test_handle_create_wa_session_link_request_passes_phone_number_for_pairing_c
 
     assert result["statusCode"] == 202
     assert launched == [(str(tenant_id), "+33600000001")]
+    # The number is persisted on the session so a later refresh (or a
+    # screen reopen that lost local state) re-mints for the SAME number
+    # instead of silently falling back to QR.
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT phone_number, link_launched_at FROM wa_sessions WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+    assert row[0] == "+33600000001"
+    assert row[1] is not None
 
 
 def test_handle_create_wa_session_link_request_relaunch_overwrites_existing_row(db_conn):
@@ -254,10 +265,11 @@ def test_handle_create_wa_session_link_request_rejects_invalid_phone_number(db_c
 def test_handle_create_wa_session_link_request_rejects_rapid_relink_while_in_progress(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
-    # A link that was just started (status connecting, updated moments ago).
+    # A link that was just launched (status connecting, launched moments ago).
     with tenant_scope(db_conn, tenant_id):
         db_conn.execute(
-            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status) VALUES (%s, %s, 'connecting')",
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, link_launched_at) "
+            "VALUES (%s, %s, 'connecting', now())",
             (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/in-flight"),
         )
     launched = []
@@ -279,11 +291,14 @@ def test_handle_create_wa_session_link_request_rejects_rapid_relink_while_in_pro
 def test_handle_create_wa_session_link_request_allows_relink_once_cooldown_passes(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
-    # A connecting session whose worker went quiet: updated_at aged past
-    # the cooldown, so a fresh link is allowed (the stuck worker replaced).
+    # A connecting session whose worker went quiet: link_launched_at aged
+    # past the cooldown, so a fresh link is allowed (the stuck worker
+    # replaced). Keying on link_launched_at (not updated_at) is the fix:
+    # the worker bumps updated_at constantly, which used to keep the
+    # cooldown perpetually hot and 429 every legitimate retry.
     with tenant_scope(db_conn, tenant_id):
         db_conn.execute(
-            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, updated_at) "
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, link_launched_at) "
             "VALUES (%s, %s, 'connecting', now() - interval '5 minutes')",
             (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/stuck"),
         )
