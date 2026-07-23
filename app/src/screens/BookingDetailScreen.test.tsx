@@ -91,7 +91,7 @@ describe('BookingDetailScreen', () => {
     await renderBookingDetail();
 
     await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
-    expect(screen.getByText('confirmed')).toBeTruthy();
+    expect(screen.getByText('Confirmed')).toBeTruthy();
   });
 
   it('shows an error state when the request fails', async () => {
