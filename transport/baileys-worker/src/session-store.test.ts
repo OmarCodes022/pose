@@ -18,6 +18,14 @@ class FakePg implements PgLike {
 
   async query(text: string, params: unknown[]): Promise<{ rows: any[] }> {
     if (text.includes('INSERT INTO wa_sessions') && text.includes('auth_state_enc')) {
+      // saveAuthState: two params, preserves the existing status on conflict.
+      if (params.length === 2) {
+        const [tenantId, encrypted] = params as [string, Buffer];
+        const existing = this.rows.get(tenantId);
+        this.rows.set(tenantId, { ...existing, auth_state_enc: encrypted, status: existing?.status ?? 'connecting' });
+        return { rows: [] };
+      }
+      // save: three params, overwrites status.
       const [tenantId, encrypted, status] = params as [string, Buffer, string];
       this.rows.set(tenantId, { auth_state_enc: encrypted, status });
       return { rows: [] };
@@ -38,6 +46,17 @@ class FakePg implements PgLike {
       const [tenantId] = params as [string];
       const row = this.rows.get(tenantId);
       return { rows: row?.auth_state_enc ? [{ auth_state_enc: row.auth_state_enc }] : [] };
+    }
+    if (text.startsWith('UPDATE wa_sessions') && text.includes('auth_state_enc = NULL')) {
+      const [tenantId] = params as [string];
+      const existing = this.rows.get(tenantId);
+      if (existing) {
+        existing.auth_state_enc = undefined;
+        existing.status = 'banned';
+        existing.qr_code = undefined;
+        existing.pairing_code = undefined;
+      }
+      return { rows: [] };
     }
     if (text.startsWith('UPDATE wa_sessions')) {
       const [status, tenantId] = params as [string, string];
@@ -119,6 +138,46 @@ describe('EncryptedPgSessionRepository with fakes', () => {
     await repo.updatePairingCode('tenant-1', 'ABCD1234');
     await repo.updateStatus('tenant-1', 'linked');
     expect(pg.rows.get('tenant-1')?.pairing_code).toBeUndefined();
+  });
+
+  it('saveAuthState persists credentials without flipping status to linked', async () => {
+    // Guards the real bug: Baileys fires creds.update the moment a
+    // pairing code is requested. If that forced status to 'linked', the
+    // app would leave the code screen and hide the code mid-pairing.
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    // A session mid-pairing: status connecting, code on screen.
+    await repo.updatePairingCode('tenant-1', 'ABCD1234');
+    expect(pg.rows.get('tenant-1')?.status).toBe('connecting');
+
+    // creds.update fires during pairing -> saveAuthState.
+    await repo.saveAuthState('tenant-1', { creds: { pairingCode: 'ABCD1234' }, keys: {} });
+
+    // Credentials are now stored, but status must stay 'connecting'.
+    expect(pg.rows.get('tenant-1')?.status).toBe('connecting');
+    expect(await repo.load('tenant-1')).toEqual({ creds: { pairingCode: 'ABCD1234' }, keys: {} });
+  });
+
+  it('saveAuthState defaults a brand-new session row to connecting', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.saveAuthState('tenant-1', { creds: {}, keys: {} });
+    expect(pg.rows.get('tenant-1')?.status).toBe('connecting');
+  });
+
+  it('clearAuthState wipes stored creds and marks the session banned so a fresh link can start', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.save('tenant-1', { creds: { registered: true }, keys: {} }, 'linked');
+    expect(pg.rows.get('tenant-1')?.auth_state_enc).toBeDefined();
+
+    await repo.clearAuthState('tenant-1');
+
+    expect(pg.rows.get('tenant-1')?.auth_state_enc).toBeUndefined();
+    expect(pg.rows.get('tenant-1')?.status).toBe('banned');
+    // The point of the wipe: the next load starts from nothing, so the
+    // worker rebuilds a fresh auth state instead of the dead creds.
+    expect(await repo.load('tenant-1')).toBeNull();
   });
 });
 

@@ -16,3 +16,12 @@ export function needsRefresh(expiresAt: number, now: number = Date.now()): boole
 export function computeExpiresAt(expiresInSeconds: number, now: number = Date.now()): number {
   return now + expiresInSeconds * 1000;
 }
+
+// How long to wait before proactively refreshing a still-valid token,
+// so the app never sits on an expired token while foregrounded (the
+// "Could not load your account" 401 wall after ~1h). Clamped to >= 0
+// so an already-past-margin token refreshes immediately rather than
+// scheduling a negative, effectively-instant-but-confusing timeout.
+export function msUntilRefresh(expiresAt: number, now: number = Date.now()): number {
+  return Math.max(0, expiresAt - REFRESH_MARGIN_MS - now);
+}

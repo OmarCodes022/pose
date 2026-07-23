@@ -36,9 +36,23 @@ export function createApiClient(
     return token ? { Authorization: token } : {};
   }
 
+  // Surfaces the server's own {"error": "..."} message when present, so
+  // the UI can show what actually went wrong (e.g. "A link attempt is
+  // already in progress") instead of a generic status code. Falls back
+  // to a method/path/status string when the body is empty or unparseable.
+  async function readErrorMessage(response: Response, method: string, path: string): Promise<string> {
+    try {
+      const body = (await response.json()) as { error?: unknown };
+      if (body && typeof body.error === 'string' && body.error.trim()) return body.error;
+    } catch {
+      // non-JSON or empty body: fall through to the generic message
+    }
+    return `${method} ${path} failed with status ${response.status}`;
+  }
+
   async function parse<T>(response: Response, method: string, path: string): Promise<T> {
     if (!response.ok) {
-      throw new ApiError(response.status, `${method} ${path} failed with status ${response.status}`);
+      throw new ApiError(response.status, await readErrorMessage(response, method, path));
     }
     return (await response.json()) as T;
   }
@@ -70,7 +84,7 @@ export function createApiClient(
     async delete(path: string): Promise<void> {
       const response = await fetchFn(`${baseUrl}${path}`, { method: 'DELETE', headers: authHeaders() });
       if (!response.ok) {
-        throw new ApiError(response.status, `DELETE ${path} failed with status ${response.status}`);
+        throw new ApiError(response.status, await readErrorMessage(response, 'DELETE', path));
       }
     },
   };

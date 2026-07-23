@@ -42,6 +42,30 @@ describe('createApiClient', () => {
     await expect(client.get('/conversations')).rejects.toMatchObject({ status: 403 });
   });
 
+  it('surfaces the server error message so the UI can show what went wrong', async () => {
+    const fetchFn = fakeFetch({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: 'A link attempt is already in progress. Wait a few seconds and try again.' }),
+    });
+    const client = createApiClient('https://api.example.com', () => 'token', fetchFn);
+
+    await expect(client.post('/wa-session/link', {})).rejects.toMatchObject({
+      status: 429,
+      message: 'A link attempt is already in progress. Wait a few seconds and try again.',
+    });
+  });
+
+  it('falls back to a generic message when the error body has no message', async () => {
+    const fetchFn = fakeFetch({ ok: false, status: 500, json: async () => ({}) });
+    const client = createApiClient('https://api.example.com', () => 'token', fetchFn);
+
+    await expect(client.get('/conversations')).rejects.toMatchObject({
+      status: 500,
+      message: 'GET /conversations failed with status 500',
+    });
+  });
+
   it('post sends a json body with the raw access token', async () => {
     const fetchFn = fakeFetch({ ok: true, json: async () => ({ status: 'accepted' }) });
     const client = createApiClient('https://api.example.com', () => 'token-123', fetchFn);

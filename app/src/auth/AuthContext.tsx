@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { cognitoConfig } from './cognitoConfig';
 import { createCognitoTokenRefreshClient, type TokenRefreshClient } from './refreshTokens';
-import { computeExpiresAt, needsRefresh } from './tokenExpiry';
+import { computeExpiresAt, msUntilRefresh, needsRefresh } from './tokenExpiry';
 import { clearTokens, loadTokens, saveTokens, type TokenSet } from './tokenStorage';
 
 export type AuthStatus = 'loading' | 'signedIn' | 'signedOut';
@@ -97,6 +98,58 @@ export function AuthProvider({ children, deps }: { children: ReactNode; deps?: A
       cancelled = true;
     };
   }, [resolvedDeps]);
+
+  // Refresh against a given refresh token and swap in the new tokens.
+  // Shared by the proactive timer and the foreground listener below.
+  // On failure the refresh token is dead (revoked/expired), so clear
+  // and sign out rather than leaving a stale session that only 401s.
+  const refreshWith = useCallback(
+    async (refreshToken: string) => {
+      try {
+        const refreshed = await resolvedDeps.refreshClient.refresh(refreshToken);
+        const next: TokenSet = {
+          accessToken: refreshed.accessToken,
+          idToken: refreshed.idToken,
+          refreshToken,
+          expiresAt: computeExpiresAt(refreshed.expiresInSeconds),
+        };
+        await resolvedDeps.saveTokens(next);
+        setTokens(next);
+        setStatus('signedIn');
+      } catch {
+        await resolvedDeps.clearTokens();
+        setTokens(null);
+        setStatus('signedOut');
+      }
+    },
+    [resolvedDeps],
+  );
+
+  // Proactively refresh a live session before it expires. Cognito ID
+  // tokens last ~1h; without this the app would sit on an expired token
+  // while foregrounded and every REST call would 401 ("Could not load
+  // your account") until a full restart. Reschedules itself whenever
+  // tokens change (each refresh sets a new expiry).
+  useEffect(() => {
+    if (status !== 'signedIn' || !tokens) return;
+    const timer = setTimeout(() => {
+      void refreshWith(tokens.refreshToken);
+    }, msUntilRefresh(tokens.expiresAt));
+    return () => clearTimeout(timer);
+  }, [status, tokens, refreshWith]);
+
+  // Timers do not fire while the app is backgrounded/suspended, so on
+  // return to foreground refresh immediately if the token is at or past
+  // its refresh margin - covers a token that expired while the app was
+  // away, which the scheduled timer above would have slept through.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && status === 'signedIn' && tokens && needsRefresh(tokens.expiresAt)) {
+        void refreshWith(tokens.refreshToken);
+      }
+    });
+    return () => subscription.remove();
+  }, [status, tokens, refreshWith]);
 
   const completeSignIn = useCallback(
     async (result: SignInResult) => {

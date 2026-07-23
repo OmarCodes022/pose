@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { makeConnectionStatusHandler, makeInboundForwarder, makeOutboundDispatchHandler, makePairingCodeHandler, makeQrCodeHandler } from './index.js';
+import {
+  classifyDisconnect,
+  computeBackoffMs,
+  makeConnectionStatusHandler,
+  makeInboundForwarder,
+  makeOutboundDispatchHandler,
+  makePairingCodeHandler,
+  makeQrCodeHandler,
+  MAX_RECONNECT_ATTEMPTS,
+  shouldReconnect,
+} from './index.js';
 import type { InboundEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
 import type { InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
@@ -142,6 +152,59 @@ describe('makePairingCodeHandler', () => {
 
     expect(updates).toEqual([['t1', 'ABCD1234']]);
     expect(published).toEqual([{ tenant_id: 't1', event: 'pairing_code_ready', payload: { pairing_code: 'ABCD1234' } }]);
+  });
+});
+
+describe('shouldReconnect', () => {
+  it('reconnects after an ordinary disconnect', () => {
+    expect(shouldReconnect('disconnected')).toBe(true);
+  });
+
+  it.each(['banned', 'linked', 'connecting'] as const)('does not reconnect for %s', (state) => {
+    expect(shouldReconnect(state)).toBe(false);
+  });
+});
+
+describe('classifyDisconnect', () => {
+  it('stops for a 401/banned that arrives AFTER the device actually linked (real logout)', () => {
+    expect(classifyDisconnect('banned', true)).toBe('stop-logged-out');
+  });
+
+  it('reconnects and RESUMES for an ordinary blip on a linked session', () => {
+    expect(classifyDisconnect('disconnected', true)).toBe('reconnect-resume');
+  });
+
+  it('reconnects FRESH for a banned/401 that arrives before the device ever linked', () => {
+    // The core bug: a pairing/QR code expiring unused yields a pre-link
+    // 401 that must NOT be treated as a real ban - reconnect from clean
+    // creds, not the half-registered ones that cause a doomed passive login.
+    expect(classifyDisconnect('banned', false)).toBe('reconnect-fresh');
+  });
+
+  it('reconnects FRESH for a pre-link disconnect (code expired, never linked)', () => {
+    expect(classifyDisconnect('disconnected', false)).toBe('reconnect-fresh');
+  });
+});
+
+describe('computeBackoffMs', () => {
+  it('grows exponentially with attempt (using the high end of the jitter range)', () => {
+    // random()=1 gives the top of the full-jitter window: exp/2 + exp/2 = exp.
+    expect(computeBackoffMs(0, () => 1, 3000, 60_000)).toBe(3000);
+    expect(computeBackoffMs(1, () => 1, 3000, 60_000)).toBe(6000);
+    expect(computeBackoffMs(2, () => 1, 3000, 60_000)).toBe(12_000);
+  });
+
+  it('caps the delay so it never runs away', () => {
+    expect(computeBackoffMs(20, () => 1, 3000, 60_000)).toBe(60_000);
+  });
+
+  it('applies jitter: random()=0 gives half the exponential, spreading retries', () => {
+    expect(computeBackoffMs(1, () => 0, 3000, 60_000)).toBe(3000);
+  });
+
+  it('has a sane, bounded max-attempt cap', () => {
+    expect(MAX_RECONNECT_ATTEMPTS).toBeGreaterThan(0);
+    expect(MAX_RECONNECT_ATTEMPTS).toBeLessThanOrEqual(20);
   });
 });
 

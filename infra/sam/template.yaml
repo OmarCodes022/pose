@@ -693,6 +693,19 @@ Resources:
               Effect: Allow
               Action: ecs:RunTask
               Resource: !Ref WorkerTaskDefinition
+            # A tenant only ever has one live worker: wa-session/link
+            # stops the previously-launched task before launching a new
+            # one, so repeated re-links do not pile up duplicate Fargate
+            # tasks racing on the same WhatsApp account. StopTask acts on
+            # dynamic task ARNs, so it is scoped by cluster (the task
+            # definition condition ties it to this stack's worker tasks).
+            - Sid: StopWorkerTask
+              Effect: Allow
+              Action: ecs:StopTask
+              Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/${WorkerCluster}/*
+              Condition:
+                ArnEquals:
+                  ecs:cluster: !GetAtt WorkerCluster.Arn
             - Sid: PassWorkerRoles
               Effect: Allow
               Action: iam:PassRole
