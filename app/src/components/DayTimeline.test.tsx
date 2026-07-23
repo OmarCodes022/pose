@@ -24,7 +24,7 @@ describe('DayTimeline', () => {
 
     expect(screen.getByTestId('booking-b1')).toBeTruthy();
     expect(screen.getByText('Jamal')).toBeTruthy();
-    expect(screen.getByText('confirmed')).toBeTruthy();
+    expect(screen.getByLabelText('confirmed')).toBeTruthy();
   });
 
   it('shows the empty state when there are no bookings', async () => {
@@ -72,6 +72,6 @@ describe('DayTimeline', () => {
       />,
     );
 
-    expect(screen.getByText('tentative')).toBeTruthy();
+    expect(screen.getByLabelText('tentative')).toBeTruthy();
   });
 });

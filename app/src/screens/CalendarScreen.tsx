@@ -1,26 +1,62 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { ActivityIndicator, Button, StyleSheet, Text, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BookingSummary } from '../api/bookings';
 import { fetchBookings } from '../api/bookings';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
 import type { CalendarStackParamList } from '../navigation/types';
+import { colors, fonts, radius } from '../theme';
 import { localDateKeyOf } from '../utils/timelineLayout';
 import { addDays, datesInWeek, mondayOfWeek, toDateKey } from '../utils/week';
 
-// SPEC.md section 10.4: day and week views, tentative bookings
-// visually distinct from confirmed with real overlap stacking (both
-// live in DayTimeline/WeekTimeline, sharing the same layout math from
-// utils/timelineLayout.ts), tap a booking for detail, manual create.
+// posé calendar (screens/calendar.html + today.html), ported 1:1: serif
+// header with a Day/Week segmented toggle, a prev/next date nav, then
+// either the day timeline (DayTimeline) or the week chip list
+// (WeekTimeline), a manual New booking button, and the "what the colours
+// mean" legend. All data is the real bookings API; only presentation is
+// the design's.
 type ViewMode = 'day' | 'week';
+
+// Design copy (L.* English).
+const L = {
+  calendar: 'Calendar',
+  cal_day: 'Day',
+  cal_week: 'Week',
+  today: 'Today',
+  new_booking: 'New booking',
+  states_title: 'What the colours mean',
+  exp_confirmed: 'Confirmed - the client replied to confirm, so the slot is locked and the AI won’t give it away.',
+  exp_tentative: 'Tentative - a slot the AI is holding while it waits for the client to confirm. It can still fall through.',
+  exp_awaiting: 'Awaiting you - the AI needs your approval before it confirms this booking.',
+} as const;
+
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const dayNumFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', timeZone: 'UTC' });
+
+function dayLabel(dateKey: string): string {
+  const d = new Date(`${dateKey}T00:00:00Z`);
+  return `${weekdayFmt.format(d)} · ${monthDayFmt.format(d)}`;
+}
+
+function weekLabel(startKey: string, endKey: string): string {
+  const start = new Date(`${startKey}T00:00:00Z`);
+  const end = new Date(`${endKey}T00:00:00Z`);
+  const sameMonth = startKey.slice(0, 7) === endKey.slice(0, 7);
+  const endLabel = sameMonth ? dayNumFmt.format(end) : monthDayFmt.format(end);
+  return `${monthDayFmt.format(start)} – ${endLabel}`;
+}
 
 export function CalendarScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'CalendarList'>>();
   const client = useApiClient();
+  const insets = useSafeAreaInsets();
   const [viewMode, setViewMode] = useState<ViewMode>('day');
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
 
@@ -28,11 +64,14 @@ export function CalendarScreen() {
   const weekEnd = addDays(weekStart, 6);
   const rangeFrom = viewMode === 'day' ? selectedDate : weekStart;
   const rangeTo = viewMode === 'day' ? selectedDate : weekEnd;
+  const todayKey = toDateKey(new Date());
+  const isToday = viewMode === 'day' && selectedDate === todayKey;
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['bookings', rangeFrom, rangeTo],
     queryFn: () => fetchBookings(client, rangeFrom, rangeTo),
   });
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
 
   function goToBooking(bookingId: string) {
     navigation.navigate('BookingDetail', { bookingId });
@@ -43,54 +82,93 @@ export function CalendarScreen() {
     setViewMode('day');
   }
 
+  const step = viewMode === 'day' ? 1 : 7;
+
   return (
-    <View style={styles.container}>
-      <View style={styles.viewModeRow}>
-        <Button title="Day" onPress={() => setViewMode('day')} disabled={viewMode === 'day'} />
-        <Button title="Week" onPress={() => setViewMode('week')} disabled={viewMode === 'week'} />
-      </View>
+    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
+      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 6, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
+        {/* Header */}
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>{tenant?.business_name ?? ' '}</Text>
+            <Text style={styles.title}>{L.calendar}</Text>
+          </View>
+          <View style={styles.toggle}>
+            <Pressable onPress={() => setViewMode('day')} style={[styles.toggleBtn, viewMode === 'day' && styles.toggleBtnActive]}>
+              <Text style={[styles.toggleText, viewMode === 'day' && styles.toggleTextActive]}>{L.cal_day}</Text>
+            </Pressable>
+            <Pressable onPress={() => setViewMode('week')} style={[styles.toggleBtn, viewMode === 'week' && styles.toggleBtnActive]}>
+              <Text style={[styles.toggleText, viewMode === 'week' && styles.toggleTextActive]}>{L.cal_week}</Text>
+            </Pressable>
+          </View>
+        </View>
 
-      <View style={styles.dateNav}>
-        {viewMode === 'day' ? (
-          <>
-            <Button title="< Prev" onPress={() => setSelectedDate((d) => addDays(d, -1))} />
-            <Text style={styles.dateLabel}>{selectedDate}</Text>
-            <Button title="Next >" onPress={() => setSelectedDate((d) => addDays(d, 1))} />
-          </>
+        {/* Date nav */}
+        <View style={styles.dateNav}>
+          <Pressable testID="cal-prev" onPress={() => setSelectedDate((d) => addDays(d, -step))} style={styles.navBtn}>
+            <Text style={styles.navGlyph}>‹</Text>
+          </Pressable>
+          <View style={styles.dateLabelRow}>
+            <Text style={styles.dateLabel}>{viewMode === 'day' ? dayLabel(selectedDate) : weekLabel(weekStart, weekEnd)}</Text>
+            {isToday && (
+              <View style={styles.todayPill}>
+                <Text style={styles.todayPillText}>{L.today}</Text>
+              </View>
+            )}
+          </View>
+          <Pressable testID="cal-next" onPress={() => setSelectedDate((d) => addDays(d, step))} style={styles.navBtn}>
+            <Text style={styles.navGlyph}>›</Text>
+          </Pressable>
+        </View>
+
+        {/* Body */}
+        {isLoading ? (
+          <View style={styles.center}>
+            <ActivityIndicator color={colors.sage} />
+          </View>
+        ) : isError ? (
+          <View style={styles.center}>
+            <Text style={styles.errorText}>Could not load bookings.</Text>
+          </View>
+        ) : viewMode === 'day' ? (
+          <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} />
         ) : (
-          <>
-            <Button title="< Prev" onPress={() => setSelectedDate((d) => addDays(d, -7))} />
-            <Text style={styles.dateLabel}>
-              {weekStart} - {weekEnd}
-            </Text>
-            <Button title="Next >" onPress={() => setSelectedDate((d) => addDays(d, 7))} />
-          </>
+          <WeekTimeline
+            weekDates={datesInWeek(weekStart)}
+            bookingsByDate={groupByLocalDate(data ?? [])}
+            selectedDate={selectedDate}
+            onPressBooking={goToBooking}
+            onPressDay={goToDay}
+          />
         )}
-      </View>
 
-      {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" />
+        {/* New booking */}
+        <View style={styles.newBookingWrap}>
+          <Pressable onPress={() => navigation.navigate('NewBooking', { initialDate: selectedDate })} style={styles.newBookingBtn}>
+            <Text style={styles.newBookingPlus}>+</Text>
+            <Text style={styles.newBookingText}>{L.new_booking}</Text>
+          </Pressable>
         </View>
-      ) : isError ? (
-        <View style={styles.center}>
-          <Text>Could not load bookings.</Text>
-        </View>
-      ) : viewMode === 'day' ? (
-        <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} />
-      ) : (
-        <WeekTimeline
-          weekDates={datesInWeek(weekStart)}
-          bookingsByDate={groupByLocalDate(data ?? [])}
-          selectedDate={selectedDate}
-          onPressBooking={goToBooking}
-          onPressDay={goToDay}
-        />
-      )}
 
-      <View style={styles.newBookingRow}>
-        <Button title="New booking" onPress={() => navigation.navigate('NewBooking', { initialDate: selectedDate })} />
-      </View>
+        {/* Legend */}
+        <View style={styles.legend}>
+          <Text style={styles.legendTitle}>{L.states_title}</Text>
+          <View style={{ gap: 12 }}>
+            <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
+            <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
+            <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function LegendRow({ swatch, text }: { swatch: ReactNode; text: string }) {
+  return (
+    <View style={styles.legendRow}>
+      {swatch}
+      <Text style={styles.legendText}>{text}</Text>
     </View>
   );
 }
@@ -105,37 +183,180 @@ function groupByLocalDate(bookings: BookingSummary[]): Record<string, BookingSum
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  viewModeRow: {
+  header: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 12,
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 12,
-    paddingTop: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  eyebrow: {
+    fontSize: 11,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 1.76,
+    textTransform: 'uppercase',
+    color: colors.t3,
+  },
+  title: {
+    fontFamily: fonts.serifMedium,
+    fontSize: 31,
+    letterSpacing: 0.2,
+    marginTop: 3,
+    color: colors.tx,
+  },
+  toggle: {
+    flexDirection: 'row',
+    backgroundColor: colors.s2,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: radius.lg,
+    padding: 3,
+    gap: 2,
+  },
+  toggleBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 13,
+    borderRadius: radius.sm,
+  },
+  toggleBtnActive: {
+    backgroundColor: colors.tx,
+  },
+  toggleText: {
+    fontSize: 12.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.t2,
+  },
+  toggleTextActive: {
+    color: colors.bg,
   },
   dateNav: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e0e0e0',
+    paddingHorizontal: 18,
+    paddingBottom: 14,
   },
-  dateLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  center: {
-    flex: 1,
+  navBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.round,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line2,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
   },
-  newBookingRow: {
-    padding: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e0e0e0',
+  navGlyph: {
+    fontSize: 18,
+    lineHeight: 20,
+    color: colors.t2,
+  },
+  dateLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  dateLabel: {
+    fontSize: 15,
+    fontFamily: fonts.bodySemibold,
+    letterSpacing: 0.1,
+    color: colors.tx,
+  },
+  todayPill: {
+    backgroundColor: colors.sageDim,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm,
+  },
+  todayPillText: {
+    fontSize: 10.5,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: colors.sage,
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+  },
+  errorText: {
+    fontSize: 14,
+    fontFamily: fonts.body,
+    color: colors.t2,
+  },
+  newBookingWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 16,
+  },
+  newBookingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 13,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    borderColor: colors.line2,
+  },
+  newBookingPlus: {
+    fontSize: 17,
+    color: colors.sage,
+  },
+  newBookingText: {
+    fontSize: 14,
+    fontFamily: fonts.bodySemibold,
+    color: colors.sage,
+  },
+  legend: {
+    marginHorizontal: 18,
+    marginTop: 22,
+    padding: 16,
+    borderRadius: radius.xxl,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  legendTitle: {
+    fontSize: 11,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 1.43,
+    textTransform: 'uppercase',
+    color: colors.t3,
+    marginBottom: 12,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    gap: 11,
+  },
+  legendText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: fonts.body,
+    color: colors.t2,
+    lineHeight: 19,
+  },
+  swatch: {
+    width: 13,
+    height: 13,
+    borderRadius: 3,
+    marginTop: 2,
+  },
+  swatchConfirmed: {
+    backgroundColor: colors.sageDim,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.sage,
+  },
+  swatchTentative: {
+    backgroundColor: colors.s2,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.amber,
+  },
+  swatchAwaiting: {
+    backgroundColor: colors.amberDim,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.amber,
   },
 });
