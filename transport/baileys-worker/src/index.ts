@@ -16,6 +16,7 @@ import { Pool } from 'pg';
 
 import { BaileysTransport, createBaileysMediaDownloader, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
 import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
+import { createLogger, type Logger } from './log.js';
 import { PgConversationDirectory } from './directory.js';
 import { S3MediaStore } from './media-store.js';
 import { SqsQueueClient, type InboundEnvelope, type NotifEventEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
@@ -147,7 +148,79 @@ function requireEnv(name: string): string {
   return value;
 }
 
-async function main(): Promise<void> {
+// Baileys never reconnects itself: its own socket.js end() function
+// tears the connection down, emits exactly one final connection.update
+// with connection: 'close', then destroys its event emitter - the
+// caller is expected to notice and open a fresh socket. Confirmed by
+// hand against a real WhatsApp account: without this, a single
+// "Connection Terminated" network blip left the worker's DB status
+// stuck at whatever it was (often still 'linked') with the process
+// otherwise alive and looping, but nothing actually listening on the
+// WhatsApp side ever again. 'banned' means Baileys itself logged the
+// session out (its own 401 signal) - re-linking needs a brand new QR
+// or pairing code, not a reconnect of the same auth state.
+export function shouldReconnect(state: ConnectionState): boolean {
+  return state === 'disconnected';
+}
+
+export type DisconnectAction = 'stop-logged-out' | 'reconnect-resume' | 'reconnect-fresh';
+
+// Decides what to do when a connection ends, given whether the device
+// had actually linked during this session (an 'open'/'linked' event, or
+// creds already registered).
+//
+// The bug this fixes: a pairing/QR code that expires UNUSED ends the
+// connection, and on the automatic reconnect Baileys - because
+// requestPairingCode already wrote half-registration data into creds -
+// attempts a "passive login" with those stale creds. WhatsApp correctly
+// rejects resuming a dead provisional session with a 401, which our old
+// code mislabeled as a permanent ban (wipe creds, stop). That 401 is
+// NOT a real ban: no device was ever linked. Reproduced identically on
+// two different numbers - it was never number-flagging, always this.
+//
+// - 'stop-logged-out': a 401 AFTER a real link = a genuine logout of a
+//   linked device. Wipe creds and stop; re-linking is a new action.
+// - 'reconnect-resume': a linked session merely blipped. Reconnect and
+//   reload persisted creds to resume the real session.
+// - 'reconnect-fresh': never linked (code expired pre-link). Reconnect
+//   but from a clean auth state, so the retry does a fresh registration
+//   and mints a new code instead of a doomed passive login.
+export function classifyDisconnect(outcome: ConnectionState, wasLinked: boolean): DisconnectAction {
+  if (outcome === 'banned' && wasLinked) return 'stop-logged-out';
+  if (wasLinked) return 'reconnect-resume';
+  return 'reconnect-fresh';
+}
+
+const RECONNECT_BASE_DELAY_MS = 3000;
+const RECONNECT_MAX_DELAY_MS = 60_000;
+// After this many consecutive reconnects that never re-open the socket,
+// stop trying. A session that will not come back on its own (revoked
+// device, dead network) should not reconnect forever - that burns the
+// task and, worse, hammers WhatsApp in a way that can get the number
+// flagged. The status is left 'disconnected' and the provider was
+// already notified (session_disconnected), so a fresh re-link is the
+// recovery path. A blip on an established session resets the counter,
+// so this only bites genuinely-stuck sessions.
+export const MAX_RECONNECT_ATTEMPTS = 8;
+
+// Exponential backoff with full jitter, capped. attempt is 0-based.
+// Jitter spreads retries so many workers recovering from the same
+// outage do not reconnect in lockstep.
+export function computeBackoffMs(
+  attempt: number,
+  random: () => number = Math.random,
+  baseMs = RECONNECT_BASE_DELAY_MS,
+  capMs = RECONNECT_MAX_DELAY_MS,
+): number {
+  const exp = Math.min(capMs, baseMs * 2 ** attempt);
+  return Math.round(exp / 2 + random() * (exp / 2));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function main(log: Logger): Promise<void> {
   const tenantId = requireEnv('TENANT_ID');
   const databaseUrl = requireEnv('DATABASE_URL');
   const kmsKeyId = requireEnv('KMS_KEY_ID');
@@ -160,6 +233,9 @@ async function main(): Promise<void> {
   // number" over scanning a QR (api's wa-session/link, section 15
   // Phase 4 revisited). Absent means the existing QR flow, unchanged.
   const pairingPhoneNumber = process.env.PAIRING_PHONE_NUMBER;
+
+  log = log.child({ tenant_id: tenantId });
+  log.info('worker starting', { mode: pairingPhoneNumber ? 'pairing-code' : 'qr' });
 
   // node-postgres does not negotiate TLS on its own the way psycopg
   // does - RDS rejects unencrypted connections outright ("no pg_hba.conf
@@ -181,59 +257,218 @@ async function main(): Promise<void> {
   const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl, notifQueueUrl);
   const mediaStore = new S3MediaStore(new S3Client({}), mediaBucketName);
 
-  const existingAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null;
-  const authState: BaileysAuthState = existingAuthState ?? { creds: initAuthCreds(), keys: {} };
-
-  const transport = new BaileysTransport(
-    tenantId,
-    authState,
-    createBaileysSocketFactory(),
-    directory,
-    mediaStore,
-    createBaileysMediaDownloader(),
-    async (state) => {
-      await sessions.save(tenantId, state, 'linked');
-    },
-  );
-
-  transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
-  transport.onConnectionEvent(
-    makeConnectionStatusHandler((t, status) => sessions.updateStatus(t, status), (event) => queue.publishNotifEvent(event), tenantId),
-  );
-  transport.onQrCode(
-    makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (event) => queue.publishNotifEvent(event), tenantId),
-  );
-
-  // Only valid against a fresh, unregistered auth state (Baileys'
-  // own precondition) - the same state initAuthCreds() just built two
-  // lines up when there was no existing session, exactly the case a
-  // provider requesting phone-number linking is in.
-  if (pairingPhoneNumber && !authState.creds.registered) {
-    const handlePairingCode = makePairingCodeHandler(
-      (t, code) => sessions.updatePairingCode(t, code),
-      (event) => queue.publishNotifEvent(event),
-      tenantId,
-    );
-    const pairingCode = await transport.requestPairingCode(pairingPhoneNumber);
-    await handlePairingCode(pairingCode);
-  }
+  // Reassigned on every reconnect so the outbound dispatch loop below
+  // always sends through whichever socket is currently live, rather
+  // than a stale one captured at startup.
+  let transport: BaileysTransport | undefined;
 
   const handleOutbound = makeOutboundDispatchHandler(
-    (t, c) => transport.sendTyping(t, c),
-    (message) => transport.sendMessage(message),
-    (t, c, waMessageId, newText) => transport.editMessage(t, c, waMessageId, newText),
-    (t, c, waMessageId) => transport.deleteMessage(t, c, waMessageId),
+    (t, c) => transport!.sendTyping(t, c),
+    (message) => transport!.sendMessage(message),
+    (t, c, waMessageId, newText) => transport!.editMessage(t, c, waMessageId, newText),
+    (t, c, waMessageId) => transport!.deleteMessage(t, c, waMessageId),
     (result) => queue.publishSendResult(result),
   );
+
+  // Runs independently of the connect/reconnect loop below: outbound
+  // sends just wait for a transport to exist, so a mid-reconnect gap
+  // delays delivery instead of dropping the queue message.
+  void (async () => {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      if (!transport) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      try {
+        await queue.consumeOutbound(handleOutbound);
+      } catch (error) {
+        // Any single failure - a transient SQS/DB blip, a malformed
+        // queue body, or a reconnect that nulled `transport` mid-send -
+        // must not kill this pump for the life of the process, or the
+        // worker goes quiet-but-alive again. Log and keep polling; SQS's
+        // visibility timeout redelivers whatever failed after receipt.
+        log.error('outbound dispatch loop error (continuing)', { error });
+        await sleep(500);
+      }
+    }
+  })();
+
+  let authState: BaileysAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null ?? { creds: initAuthCreds(), keys: {} };
+
+  let reconnectAttempts = 0;
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    await queue.consumeOutbound(handleOutbound);
+    // Reset each cycle: did this connection ever actually open? A blip
+    // on a healthy, established session resets the backoff counter,
+    // while a session that never opens (pairing rejected, dead network)
+    // lets the counter climb toward MAX_RECONNECT_ATTEMPTS.
+    let everOpened = false;
+    const connectionOutcome = await new Promise<ConnectionState>((resolveConnection) => {
+      transport = new BaileysTransport(
+        tenantId,
+        authState,
+        createBaileysSocketFactory(),
+        directory,
+        mediaStore,
+        createBaileysMediaDownloader(),
+        // Persist credentials only - never force status here. Status is
+        // driven solely by connection events below, so a creds.update
+        // during pairing no longer prematurely flips the session to
+        // 'linked' and hides the pairing code from the provider.
+        async (state) => {
+          await sessions.saveAuthState(tenantId, state);
+        },
+        (context, error) => log.error(`transport callback failed: ${context}`, { error }),
+      );
+
+      transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
+      transport.onConnectionEvent(async (event) => {
+        if (event.state === 'linked') {
+          everOpened = true;
+          log.info('session linked');
+        } else if (event.state === 'connecting') {
+          log.info('connecting to WhatsApp');
+        }
+        // Unblock the reconnect loop from the RAW event first, before any
+        // awaited DB/SQS write. A status-write failure is most likely
+        // exactly during a disconnect (same network blip that dropped the
+        // socket), and if that await threw before we resolved, the
+        // reconnect would never fire - reviving the silent-death bug
+        // (process alive, no reconnect, status frozen at 'linked').
+        if (event.state === 'disconnected' || event.state === 'banned') {
+          log.warn('connection ended', { state: event.state });
+          resolveConnection(event.state);
+        }
+        try {
+          await makeConnectionStatusHandler(
+            (t, status) => sessions.updateStatus(t, status),
+            (notifEvent) => queue.publishNotifEvent(notifEvent),
+            tenantId,
+          )(event);
+        } catch (error) {
+          log.error('failed to persist connection status (reconnect still proceeds)', { error });
+        }
+      });
+      // Pairing mode (a phone number was supplied against an
+      // unregistered auth state, Baileys' own precondition) vs the
+      // default QR flow. In pairing mode we never surface a QR: the qr
+      // event is just Baileys' signal that the socket is open and
+      // WhatsApp is ready to link, which is the only safe moment to
+      // call requestPairingCode - calling it at startup throws
+      // "Connection Closed" (428) because the WebSocket is not open
+      // yet, and that rejection previously crashed the whole worker.
+      if (pairingPhoneNumber && !authState.creds.registered) {
+        const handlePairingCode = makePairingCodeHandler(
+          (t, code) => sessions.updatePairingCode(t, code),
+          (notifEvent) => queue.publishNotifEvent(notifEvent),
+          tenantId,
+        );
+        let pairingRequested = false;
+        transport.onQrCode(async () => {
+          if (pairingRequested) return; // one code per connection; a reconnect re-arms this via a fresh transport
+          pairingRequested = true;
+          try {
+            const code = await transport!.requestPairingCode(pairingPhoneNumber);
+            // Never log the code itself (it authorizes a device link).
+            log.info('pairing code generated');
+            await handlePairingCode(code);
+          } catch (error) {
+            pairingRequested = false; // let the next qr retry rather than leaving the provider with no code
+            log.error('failed to request pairing code', { error });
+          }
+        });
+      } else {
+        transport.onQrCode(
+          makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (qrEvent) => queue.publishNotifEvent(qrEvent), tenantId),
+        );
+      }
+    });
+
+    transport = undefined;
+
+    const wasLinked = everOpened || authState.creds.registered;
+    const action = classifyDisconnect(connectionOutcome, wasLinked);
+
+    if (action === 'stop-logged-out') {
+      // A genuine logout of a device that WAS linked. Creds are dead;
+      // wipe them and stop. Re-linking is a new, provider-initiated action.
+      log.warn('session logged out by WhatsApp; clearing credentials and stopping');
+      try {
+        await sessions.clearAuthState(tenantId);
+      } catch (error) {
+        log.error('failed to clear dead credentials', { error });
+      }
+      break;
+    }
+
+    // A healthy session that merely blipped resets the backoff; a
+    // never-opening one accumulates toward the cap.
+    if (everOpened) reconnectAttempts = 0;
+    if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      log.error('giving up after max reconnect attempts; leaving session disconnected', { attempts: reconnectAttempts });
+      break;
+    }
+
+    const delayMs = computeBackoffMs(reconnectAttempts);
+    reconnectAttempts += 1;
+    log.info('reconnecting after backoff', {
+      attempt: reconnectAttempts,
+      max_attempts: MAX_RECONNECT_ATTEMPTS,
+      delay_ms: delayMs,
+      mode: action,
+    });
+
+    if (action === 'reconnect-resume') {
+      // An established, linked session: reload persisted creds so the
+      // retry resumes the real session with whatever was last saved.
+      authState = ((await sessions.load(tenantId)) as BaileysAuthState | null) ?? authState;
+    } else {
+      // 'reconnect-fresh': the persisted creds are the half-registered
+      // remains of a dead pre-link attempt. Reloading them triggers the
+      // doomed passive-login 401. Start from a clean auth state so the
+      // retry does a fresh registration and mints a new code, and
+      // overwrite the stale creds in storage so a task restart is clean
+      // too (status stays 'connecting' - saveAuthState never flips it).
+      authState = { creds: initAuthCreds(), keys: {} };
+      try {
+        await sessions.saveAuthState(tenantId, authState);
+      } catch (error) {
+        log.error('failed to persist fresh pre-link credentials', { error });
+      }
+    }
+    await sleep(delayMs);
   }
+
+  log.info('worker main loop exited');
 }
 
 if (process.env.RUN_BAILEYS_WORKER === 'true') {
-  main().catch((error: unknown) => {
-    console.error('baileys-worker fatal error', error);
-    process.exitCode = 1;
+  const rootLog = createLogger();
+  // Safety net for a long-lived per-tenant worker: a single stray
+  // promise rejection from deep inside Baileys' async event handlers
+  // (e.g. a requestPairingCode that raced the socket) must never take
+  // the whole process down - that is exactly the silent-death class of
+  // bug the reconnect loop exists to survive. Log and keep running; a
+  // genuinely fatal path still surfaces through main()'s own catch.
+  process.on('unhandledRejection', (reason) => {
+    rootLog.error('unhandled rejection (kept alive)', { error: reason });
   });
+  main(rootLog)
+    .then(() => {
+      // The connect/reconnect loop ended for good (banned, or max
+      // reconnects exhausted). Exit so ECS actually stops the task and a
+      // fresh re-link launches a brand-new one - without this, the
+      // detached outbound loop keeps the event loop alive and the dead
+      // worker lingers as a RUNNING task forever, looking alive while
+      // being connected to nothing.
+      rootLog.info('worker done; exiting');
+      process.exit(0);
+    })
+    .catch((error: unknown) => {
+      // A fatal setup error (missing env, DB unreachable): log and exit
+      // non-zero so ECS replaces the task, rather than lingering half-dead.
+      rootLog.error('fatal error; exiting', { error });
+      process.exit(1);
+    });
 }
