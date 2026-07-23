@@ -63,8 +63,13 @@ class FakePg implements PgLike {
       const existing = this.rows.get(tenantId);
       if (existing) {
         existing.status = status;
-        existing.qr_code = undefined;
-        existing.pairing_code = undefined;
+        // Only the terminal-status update clears the code (its SQL
+        // contains `pairing_code = NULL`); the 'connecting' update leaves
+        // a live code in place.
+        if (text.includes('pairing_code = NULL')) {
+          existing.qr_code = undefined;
+          existing.pairing_code = undefined;
+        }
       }
       return { rows: [] };
     }
@@ -178,6 +183,31 @@ describe('EncryptedPgSessionRepository with fakes', () => {
     // The point of the wipe: the next load starts from nothing, so the
     // worker rebuilds a fresh auth state instead of the dead creds.
     expect(await repo.load('tenant-1')).toBeNull();
+  });
+
+  it("updateStatus('connecting') keeps a live pairing code on screen", async () => {
+    // Guards the real bug: Baileys can emit a 'connecting' update AFTER
+    // the pairing code was minted. Clearing the code here wiped a fresh
+    // code the provider still needed, and the one-shot guard then refused
+    // to mint another - a dead end.
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updatePairingCode('tenant-1', 'ABCD1234');
+    await repo.updateStatus('tenant-1', 'connecting');
+    expect(pg.rows.get('tenant-1')?.pairing_code).toBe('ABCD1234');
+    expect(pg.rows.get('tenant-1')?.status).toBe('connecting');
+  });
+
+  it("updateStatus('disconnected') clears the now-dead code", async () => {
+    // The give-up path marks the session disconnected; the stale code
+    // must go so the app returns to the entry screen instead of showing
+    // a fresh-looking code the provider never requested.
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.updatePairingCode('tenant-1', 'ABCD1234');
+    await repo.updateStatus('tenant-1', 'disconnected');
+    expect(pg.rows.get('tenant-1')?.pairing_code).toBeUndefined();
+    expect(pg.rows.get('tenant-1')?.status).toBe('disconnected');
   });
 });
 

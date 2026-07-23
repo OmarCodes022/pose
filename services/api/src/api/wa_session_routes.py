@@ -57,18 +57,29 @@ def _error(status_code: int, message: str) -> dict[str, Any]:
 
 def fetch_wa_session_status(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any]:
     row = conn.execute(
-        "SELECT phone_number, status, last_seen_at, qr_code, pairing_code FROM wa_sessions WHERE tenant_id = %s",
+        "SELECT phone_number, status, last_seen_at, qr_code, pairing_code, pairing_code_created_at "
+        "FROM wa_sessions WHERE tenant_id = %s",
         (tenant_id,),
     ).fetchone()
     if row is None:
-        return {"phone_number": None, "status": None, "last_seen_at": None, "qr_code": None, "pairing_code": None}
-    phone_number, status, last_seen_at, qr_code, pairing_code = row
+        return {
+            "phone_number": None,
+            "status": None,
+            "last_seen_at": None,
+            "qr_code": None,
+            "pairing_code": None,
+            "pairing_code_created_at": None,
+        }
+    phone_number, status, last_seen_at, qr_code, pairing_code, pairing_code_created_at = row
     return {
         "phone_number": phone_number,
         "status": status,
         "last_seen_at": last_seen_at.isoformat() if last_seen_at else None,
         "qr_code": qr_code,
         "pairing_code": pairing_code,
+        # Server truth for the code's age so the app shows its real
+        # remaining validity instead of a mount-reset client timer.
+        "pairing_code_created_at": pairing_code_created_at.isoformat() if pairing_code_created_at else None,
     }
 
 
@@ -112,22 +123,27 @@ def handle_create_wa_session_link_request(
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
 
         row = conn.execute(
-            "SELECT worker_task_id, status, EXTRACT(EPOCH FROM (now() - updated_at)) "
+            "SELECT worker_task_id, status, EXTRACT(EPOCH FROM (now() - link_launched_at)) "
             "FROM wa_sessions WHERE tenant_id = %s",
             (tenant_id,),
         ).fetchone()
         existing_task = row[0] if row else None
         status = row[1] if row else None
-        seconds_since_update = row[2] if row else None
+        # Seconds since the last worker LAUNCH - not since the last row
+        # write. The worker rewrites the row on every creds.update, so
+        # keying the cooldown off updated_at kept it perpetually hot and
+        # silently 429'd every legitimate retry (the "same code forever"
+        # bug). link_launched_at only moves when we actually launch.
+        seconds_since_launch = row[2] if row else None
 
-        # A link is already in flight and was touched moments ago: reject
+        # A link was launched moments ago and is still connecting: reject
         # rather than relaunching, which would invalidate the in-flight
         # code and risk flagging the number. The app surfaces this
         # message and lets the current attempt finish.
         if (
             status == "connecting"
-            and seconds_since_update is not None
-            and seconds_since_update < LINK_COOLDOWN_SECONDS
+            and seconds_since_launch is not None
+            and seconds_since_launch < LINK_COOLDOWN_SECONDS
         ):
             logger.info("wa-session link rejected (already in progress) tenant=%s", tenant_id)
             return _error(429, "A link attempt is already in progress. Wait a few seconds and try again.")
@@ -148,12 +164,18 @@ def handle_create_wa_session_link_request(
             logger.error("failed to launch worker tenant=%s", tenant_id, exc_info=True)
             return _error(502, "Could not start the WhatsApp link right now. Please try again in a moment.")
 
+        # Record the phone number so a later refresh (or a screen reopen
+        # that lost local state) re-mints for the SAME number instead of
+        # silently falling back to QR, and stamp link_launched_at for the
+        # cooldown. Clear any prior code + its timestamp so a stale code
+        # never lingers past a relaunch.
         conn.execute(
-            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, qr_code, pairing_code) "
-            "VALUES (%s, %s, 'connecting', NULL, NULL) "
-            "ON CONFLICT (tenant_id) DO UPDATE SET worker_task_id = %s, status = 'connecting', "
-            "qr_code = NULL, pairing_code = NULL",
-            (tenant_id, task_arn, task_arn),
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, phone_number, status, qr_code, pairing_code, "
+            "pairing_code_created_at, link_launched_at) "
+            "VALUES (%s, %s, %s, 'connecting', NULL, NULL, NULL, now()) "
+            "ON CONFLICT (tenant_id) DO UPDATE SET worker_task_id = %s, phone_number = %s, status = 'connecting', "
+            "qr_code = NULL, pairing_code = NULL, pairing_code_created_at = NULL, link_launched_at = now()",
+            (tenant_id, task_arn, phone_number, task_arn, phone_number),
         )
 
     logger.info("wa-session link launched tenant=%s task=%s", tenant_id, task_arn)

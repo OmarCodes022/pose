@@ -46,7 +46,7 @@ describe('WhatsAppStatusScreen', () => {
       status: null,
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -64,7 +64,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'linked',
       last_seen_at: '2026-01-01T10:00:00Z',
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -80,7 +80,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'disconnected',
       last_seen_at: '2026-01-01T10:00:00Z',
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -103,7 +103,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'connecting',
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -117,7 +117,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'connecting',
       last_seen_at: null,
       qr_code: 'raw-qr-string',
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -132,7 +132,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'connecting',
       last_seen_at: null,
       qr_code: null,
-      pairing_code: 'ABCD1234',
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -148,7 +148,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'connecting',
       last_seen_at: null,
       qr_code: null,
-      pairing_code: 'ABCD1234',
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -157,13 +157,53 @@ describe('WhatsAppStatusScreen', () => {
     expect(screen.getByText(`Expires in ${PAIRING_CODE_TTL_SECONDS}s`)).toBeTruthy();
   });
 
+  it('derives the countdown from the server timestamp (shows real remaining time, not a fresh TTL)', async () => {
+    const createdAt = new Date(Date.now() - 30 * 1000).toISOString(); // minted 30s ago
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234',
+      pairing_code_created_at: createdAt,
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
+    // ~80s left (110 - 30), never the fresh full TTL.
+    expect(screen.queryByText(`Expires in ${PAIRING_CODE_TTL_SECONDS}s`)).toBeNull();
+    expect(screen.getByText(/Expires in (7[5-9]|8[0-1])s/)).toBeTruthy();
+  });
+
+  it('treats an already-old code as expired and auto-mints a fresh one', async () => {
+    const staleCreatedAt = new Date(Date.now() - (PAIRING_CODE_TTL_SECONDS + 60) * 1000).toISOString();
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234',
+      pairing_code_created_at: staleCreatedAt,
+    });
+    (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
+    // Not shown as fresh, and the stale code triggers an automatic re-mint
+    // (for the remembered number) rather than sitting on a dead code.
+    expect(screen.queryByText(`Expires in ${PAIRING_CODE_TTL_SECONDS}s`)).toBeNull();
+    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), '+33600000001'));
+  });
+
   it('prefers the pairing code over the QR code when both happen to be present', async () => {
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
       phone_number: null,
       status: 'connecting',
       last_seen_at: null,
       qr_code: 'raw-qr-string',
-      pairing_code: 'ABCD1234',
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
@@ -178,7 +218,7 @@ describe('WhatsAppStatusScreen', () => {
       status: null,
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
     (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
 
@@ -198,7 +238,7 @@ describe('WhatsAppStatusScreen', () => {
       status: null,
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
     (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
 
@@ -221,7 +261,7 @@ describe('WhatsAppStatusScreen', () => {
       status: null,
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
     (requestWaSessionLink as jest.Mock).mockRejectedValue(new TypeError('Network request failed'));
 
@@ -241,7 +281,7 @@ describe('WhatsAppStatusScreen', () => {
       status: null,
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
     (requestWaSessionLink as jest.Mock).mockRejectedValue(
       new ApiError(429, 'A link attempt is already in progress. Wait a few seconds and try again.'),
@@ -265,7 +305,7 @@ describe('WhatsAppStatusScreen', () => {
       status: 'banned',
       last_seen_at: null,
       qr_code: null,
-      pairing_code: null,
+      pairing_code: null, pairing_code_created_at: null,
     });
 
     await renderWhatsAppStatus();
