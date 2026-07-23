@@ -1,3 +1,5 @@
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Share } from 'react-native';
@@ -48,12 +50,18 @@ afterEach(() => {
   activeQueryClient = undefined;
 });
 
+const Stack = createNativeStackNavigator();
+
 function renderDataPrivacy() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   activeQueryClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
-      <DataPrivacyScreen />
+      <NavigationContainer>
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="DataPrivacy" component={DataPrivacyScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
     </QueryClientProvider>,
   );
 }
@@ -66,7 +74,7 @@ describe('DataPrivacyScreen', () => {
     await renderDataPrivacy();
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Export data'));
+      fireEvent.press(screen.getByText('Export my data'));
     });
 
     await waitFor(() => expect(Share.share).toHaveBeenCalledWith({ message: JSON.stringify(exportData, null, 2) }));
@@ -78,7 +86,7 @@ describe('DataPrivacyScreen', () => {
     await renderDataPrivacy();
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Export data'));
+      fireEvent.press(screen.getByText('Export my data'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not export your data. Try again.')).toBeTruthy());
