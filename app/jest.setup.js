@@ -86,6 +86,14 @@ notifyManager.setBatchNotifyFunction((fn) => fn());
 // throws "No safe area value available". Provide fixed zero insets and
 // passthrough provider/view globally so any screen test renders without
 // wiring a provider by hand.
+// useFonts() loads real .ttf assets, which never resolve under Jest, so
+// App would sit forever on its font-gate blank view. Report fonts as
+// loaded so the tree renders; the family strings are inert in tests.
+jest.mock('expo-font', () => {
+  const actual = jest.requireActual('expo-font');
+  return { ...actual, useFonts: () => [true, null], isLoaded: () => true, loadAsync: jest.fn(() => Promise.resolve()) };
+});
+
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
   const { View } = require('react-native');

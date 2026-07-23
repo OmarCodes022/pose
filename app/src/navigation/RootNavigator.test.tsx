@@ -56,7 +56,7 @@ describe('RootNavigator', () => {
 
     await renderRoot();
 
-    await waitFor(() => expect(screen.getByText('Set up your business')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Let’s set up your studio')).toBeTruthy());
   });
 
   it('shows the tab navigator when signed in with a tenant already linked', async () => {
