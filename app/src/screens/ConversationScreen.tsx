@@ -3,19 +3,19 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAudioPlayer } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
-import { deleteMessage, editMessage } from '../api/messageActions';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn, PressableScale, PulseView, Ring } from '../components/anim';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Avatar } from '../components/Avatar';
 import { FlowProgress } from '../components/FlowProgress';
+import { EditMessageSheet, MessageActionsSheet } from '../components/MessageActionsSheet';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
@@ -30,9 +30,32 @@ const L = {
   channel: 'WhatsApp',
   search_ph: 'Search in chat',
   search_none: 'No matches',
-  type_ph: 'Type a message...',
+  type_ph: 'Message… (typing takes over)',
   ai_typing: 'writing a reply…',
 } as const;
+
+// Weekday names for the date-divider pills (design: m.dayLabel).
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+// A message's calendar day, as a label relative to today: Today / Yesterday
+// / weekday / DD-MM. Drives the centered date dividers between day groups.
+function dayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(today) - startOf(d)) / 86400000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays > 1 && diffDays < 7) return WEEKDAYS[d.getDay()];
+  return `${d.getDate().toString().padStart(2, '0')}-${(d.getMonth() + 1).toString().padStart(2, '0')}`;
+}
 
 // Author -> bubble treatment. Customer bubbles sit left on --s1; the two
 // "our side" authors sit right, tinted sage (the AI) or clay (you), each
@@ -85,6 +108,11 @@ export function ConversationScreen() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  // The message the actions/edit bottom sheets are open for (design:
+  // msgMenu / editOpen). Held at screen level so the sheet overlays the
+  // whole conversation, not an individual bubble.
+  const [menuFor, setMenuFor] = useState<ConversationMessage | null>(null);
+  const [editingFor, setEditingFor] = useState<ConversationMessage | null>(null);
 
   const queryKey = ['conversation', conversationId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchConversationDetail(client, conversationId) });
@@ -144,9 +172,17 @@ export function ConversationScreen() {
       <FlowProgress steps={data.flow_progress.steps} currentStep={data.flow_progress.current_step} completedSteps={data.flow_progress.completed_steps} />
       <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} client={client} onChanged={invalidate} />
       <ScrollView contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
-        {visibleMessages.map((message, i) => (
-          <MessageBubble key={message.message_id} index={i} message={message} conversationId={conversationId} client={client} onChanged={invalidate} />
-        ))}
+        {visibleMessages.map((message, i) => {
+          // A centered date pill precedes the first message of each new
+          // calendar day (suppressed while searching, per design).
+          const showDay = !searchOpen && (i === 0 || dayKey(message.sent_at) !== dayKey(visibleMessages[i - 1].sent_at));
+          return (
+            <Fragment key={message.message_id}>
+              {showDay && <DateDivider label={dayLabel(message.sent_at)} />}
+              <MessageBubble index={i} message={message} onOpenMenu={setMenuFor} />
+            </Fragment>
+          );
+        })}
         {showTyping && <TypingIndicator />}
         {searchOpen && q.length > 0 && visibleMessages.length === 0 && (
           <Text style={{ alignSelf: 'center', marginTop: 20, color: colors.t3, fontSize: 13, fontFamily: fonts.body }}>{L.search_none}</Text>
@@ -156,7 +192,38 @@ export function ConversationScreen() {
         <ApprovalCard conversationId={conversationId} draft={data.pending_draft} customerMessage={lastCustomerMessage} customerName={customerName} onActionComplete={invalidate} />
       )}
       <ComposeBar conversationId={conversationId} client={client} onSent={invalidate} bottomInset={insets.bottom} />
+      {menuFor && (
+        <MessageActionsSheet
+          message={menuFor}
+          conversationId={conversationId}
+          client={client}
+          onClose={() => setMenuFor(null)}
+          onEdit={(m) => {
+            setMenuFor(null);
+            setEditingFor(m);
+          }}
+          onChanged={invalidate}
+        />
+      )}
+      {editingFor && (
+        <EditMessageSheet
+          message={editingFor}
+          conversationId={conversationId}
+          client={client}
+          onClose={() => setEditingFor(null)}
+          onChanged={invalidate}
+        />
+      )}
     </FadeSlideIn>
+  );
+}
+
+// A centered day pill separating message groups (design: m.showDay).
+function DateDivider({ label }: { label: string }) {
+  return (
+    <View style={{ alignSelf: 'center', backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingVertical: 4, paddingHorizontal: 12 }}>
+      <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.4, color: colors.t3 }}>{label}</Text>
+    </View>
   );
 }
 
@@ -276,9 +343,13 @@ function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversa
         <PulseView period={2000} style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: accent }} />
       </View>
       <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{label}</Text>
-      {aiStatus === 'auto' ? (
+      {/* Design shows Take over only in auto, Resume AI only in manual; while
+          paused/awaiting-approval the banner carries no button (the action
+          lives in the approval card below). */}
+      {aiStatus === 'auto' && (
         <StatusButton label="Take over" variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
-      ) : (
+      )}
+      {aiStatus === 'manual' && (
         <StatusButton label="Resume AI" variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
       )}
     </View>
@@ -384,11 +455,7 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
   );
 }
 
-function MessageBubble({ message, index, conversationId, client, onChanged }: { message: ConversationMessage; index: number; conversationId: string; client: ApiClient; onChanged: () => void }) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editText, setEditText] = useState(message.content ?? '');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
+function MessageBubble({ message, index, onOpenMenu }: { message: ConversationMessage; index: number; onOpenMenu: (message: ConversationMessage) => void }) {
   const b = BUBBLE[message.author];
   const rightSide = b.align === 'flex-end';
   const isOwn = message.author !== 'customer';
@@ -399,9 +466,6 @@ function MessageBubble({ message, index, conversationId, client, onChanged }: { 
     borderBottomLeftRadius: rightSide ? 20 : 7,
     borderBottomRightRadius: rightSide ? 7 : 20,
   } as const;
-  // Only a message this side sent, confirmed by WhatsApp (wa_message_id)
-  // and not already deleted, can be edited/deleted - matches the API.
-  const canModify = isOwn && message.kind === 'text' && !!message.wa_message_id && !deleted;
   const pad =
     deleted || message.kind === 'text'
       ? { paddingVertical: 10, paddingHorizontal: 13 }
@@ -409,47 +473,16 @@ function MessageBubble({ message, index, conversationId, client, onChanged }: { 
         ? { padding: 4 }
         : { paddingVertical: 7, paddingHorizontal: 9 };
 
-  async function handleSaveEdit() {
-    const trimmed = editText.trim();
-    if (!trimmed) return;
-    setIsSubmitting(true);
-    try {
-      await editMessage(client, conversationId, message.message_id, trimmed);
-      setIsEditing(false);
-      onChanged();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  async function handleDelete() {
-    setIsSubmitting(true);
-    try {
-      await deleteMessage(client, conversationId, message.message_id);
-      onChanged();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  if (isEditing) {
-    return (
-      <View style={[{ alignSelf: b.align, maxWidth: '83%', backgroundColor: b.bg, borderWidth: 1, borderColor: b.border, paddingVertical: 10, paddingHorizontal: 13 }, bubbleRadius]}>
-        <TextInput style={{ minHeight: 40, maxHeight: 110, backgroundColor: colors.field, borderRadius: radius.md, padding: 8, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }} value={editText} onChangeText={setEditText} multiline />
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 6, justifyContent: 'flex-end' }}>
-          <BubbleAction label="Cancel" color={colors.t3} onPress={() => { setEditText(message.content ?? ''); setIsEditing(false); }} disabled={isSubmitting} />
-          <BubbleAction label="Save" color={colors.sage} onPress={() => void handleSaveEdit()} disabled={isSubmitting || editText.trim().length === 0} />
-        </View>
-      </View>
-    );
-  }
-
   return (
     <FadeSlideIn fade={false} delay={Math.min(index, 8) * 45} style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
       {b.label && !deleted && (
         <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: b.labelColor, alignSelf: 'flex-end' }}>{b.label}</Text>
       )}
-      <View
+      {/* Long-press opens the message-actions sheet (design: msgMenu). No
+          inline Edit/Delete - that surface was invented and has been removed. */}
+      <Pressable
+        testID={`message-${message.message_id}`}
+        onLongPress={deleted ? undefined : () => onOpenMenu(message)}
         style={[
           {
             backgroundColor: deleted ? 'transparent' : b.bg,
@@ -466,13 +499,7 @@ function MessageBubble({ message, index, conversationId, client, onChanged }: { 
         ) : (
           <MessageContent message={message} />
         )}
-        {canModify && (
-          <View style={{ flexDirection: 'row', gap: 12, marginTop: 5, justifyContent: 'flex-end' }}>
-            <BubbleAction label="Edit" color={colors.t2} onPress={() => setIsEditing(true)} disabled={isSubmitting} />
-            <BubbleAction label="Delete" color={colors.danger} onPress={() => void handleDelete()} disabled={isSubmitting} />
-          </View>
-        )}
-      </View>
+      </Pressable>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
         <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
         {isOwn && !deleted && (
