@@ -427,7 +427,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backIcon: {
-    fontSize: 30,
+    fontSize: 27,
     lineHeight: 34,
     color: colors.sage,
   },
@@ -509,7 +509,7 @@ const styles = StyleSheet.create({
   },
   checkMark: {
     color: colors.sage,
-    fontSize: 34,
+    fontSize: 32,
     lineHeight: 40,
   },
   brokenLink: {
@@ -541,7 +541,8 @@ const styles = StyleSheet.create({
   replyCard: {
     flexDirection: 'row',
     gap: 11,
-    padding: 15,
+    paddingVertical: 14,
+    paddingHorizontal: 15,
     borderRadius: radius.xl,
     backgroundColor: colors.sageDim,
     borderWidth: 1,
@@ -615,8 +616,8 @@ const styles = StyleSheet.create({
   },
   pairingCode: {
     fontFamily: fonts.mono,
-    fontSize: 32,
-    letterSpacing: 4,
+    fontSize: 30,
+    letterSpacing: 4.2,
     color: colors.tx,
   },
   pairingCodeExpired: {
@@ -646,7 +647,7 @@ const styles = StyleSheet.create({
   btnSolid: {
     width: '100%',
     paddingVertical: 14,
-    borderRadius: radius.lg,
+    borderRadius: 13,
     backgroundColor: colors.sage,
     alignItems: 'center',
     justifyContent: 'center',
@@ -659,7 +660,7 @@ const styles = StyleSheet.create({
   btnOutline: {
     width: '100%',
     paddingVertical: 13,
-    borderRadius: radius.lg,
+    borderRadius: 13,
     backgroundColor: 'transparent',
     borderWidth: 1.5,
     borderColor: colors.line2,
