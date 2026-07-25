@@ -1,7 +1,7 @@
 import type { JSX } from 'react';
 import { Text, View } from 'react-native';
 import type { CustomerBooking } from '../api/customer';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 export interface BookingHistoryListProps {
   bookings: CustomerBooking[];
@@ -70,7 +70,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
     return (
       <View>
         <Text style={{ fontSize: 13, color: colors.t3, fontStyle: 'italic', paddingVertical: 6, fontFamily: fonts.body }}>
-          No bookings yet.
+          No past visits yet
         </Text>
       </View>
     );
@@ -89,7 +89,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
               gap: 12,
               paddingVertical: 12,
               paddingHorizontal: 14,
-              borderRadius: radius.xl,
+              borderRadius: 13,
               backgroundColor: colors.s1,
               borderWidth: 1,
               borderColor: colors.line,
@@ -103,25 +103,31 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
                 {formatStartsAt(booking.starts_at)}
               </Text>
             </View>
-            <View
-              style={{
-                paddingVertical: 2,
-                paddingHorizontal: 7,
-                borderRadius: radius.sm,
-                backgroundColor: TONE_BG[tone],
-              }}
-            >
-              <Text
+            {/* Right column mirrors the design (price above, status pill below).
+                CustomerBooking carries no price yet, so only the pill renders;
+                the layout leaves room for price when the API exposes it. */}
+            <View style={{ alignItems: 'flex-end' }}>
+              <View
                 style={{
-                  fontSize: 10,
-                  fontFamily: fonts.bodyBold,
-                  letterSpacing: 0.3,
-                  textTransform: 'uppercase',
-                  color: TONE_COLOR[tone],
+                  alignSelf: 'flex-end',
+                  paddingVertical: 2,
+                  paddingHorizontal: 7,
+                  borderRadius: 6,
+                  backgroundColor: TONE_BG[tone],
                 }}
               >
-                {label}
-              </Text>
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontFamily: fonts.bodyBold,
+                    letterSpacing: 0.3,
+                    textTransform: 'uppercase',
+                    color: TONE_COLOR[tone],
+                  }}
+                >
+                  {label}
+                </Text>
+              </View>
             </View>
           </View>
         );

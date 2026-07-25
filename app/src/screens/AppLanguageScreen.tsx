@@ -53,7 +53,7 @@ export function AppLanguageScreen() {
                 key={lang.code}
                 testID={`lang-${lang.code}`}
                 onPress={() => void select(lang.code)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, borderBottomWidth: i < LANGS.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: selected ? colors.sageDim : 'transparent', borderBottomWidth: i < LANGS.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
               >
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{lang.label}</Text>

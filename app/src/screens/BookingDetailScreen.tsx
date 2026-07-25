@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 // Booking detail, ported from the posé booking sheet (bkOpen): a status
 // pill, serif customer name, service, sage "when", then Confirm / Open
@@ -90,7 +90,7 @@ export function BookingDetailScreen() {
         <View style={{ gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3 }}>{L.title}</Text>
-            <View style={{ backgroundColor: status.bg, paddingVertical: 4, paddingHorizontal: 10, borderRadius: radius.md }}>
+            <View style={{ backgroundColor: status.bg, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8 }}>
               <Text testID="booking-status" accessibilityLabel={data.state} style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.4, textTransform: 'uppercase', color: status.color }}>{status.label}</Text>
             </View>
           </View>
@@ -184,7 +184,7 @@ function BookingActions({
       {showReschedule && (
         <View style={{ gap: 8 }}>
           <TextInput
-            style={{ backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.xl, padding: 12, fontSize: 14, color: colors.tx, fontFamily: fonts.body }}
+            style={{ backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, padding: 12, fontSize: 14, color: colors.tx, fontFamily: fonts.body }}
             placeholder="2026-03-06T10:00:00+00:00"
             placeholderTextColor={colors.t3}
             value={newStartsAt}
@@ -205,7 +205,7 @@ function BookingActions({
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 13, borderRadius: radius.xl, backgroundColor: colors.sage, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
+    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: colors.sage, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
       <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{label}</Text>
     </Pressable>
   );
@@ -213,7 +213,7 @@ function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: (
 
 function SecondaryButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={{ flex: 1, paddingVertical: 12, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
+    <Pressable onPress={onPress} style={{ flex: 1, paddingVertical: 12, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
       <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{label}</Text>
     </Pressable>
   );
@@ -221,7 +221,7 @@ function SecondaryButton({ label, onPress }: { label: string; onPress: () => voi
 
 function OutlineButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 12, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
+    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
       <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{label}</Text>
     </Pressable>
   );

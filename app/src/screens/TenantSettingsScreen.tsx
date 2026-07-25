@@ -1,10 +1,11 @@
 import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type AiPersonality, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { colors, fonts, radius } from '../theme';
 
 // AI & languages, ported 1:1 from the posé prototype (isBehavior screen):
@@ -97,23 +98,29 @@ function BehaviorForm({
   client: ReturnType<typeof useApiClient>;
   onSaved: () => void;
 }) {
+  const [tone, setTone] = useState(settings.ai_personality?.tone);
+  const [length, setLength] = useState(settings.ai_personality?.length);
   const [tutoiement, setTutoiement] = useState(settings.ai_personality?.tutoiement ?? false);
   const [emoji, setEmoji] = useState(settings.ai_personality?.emoji ?? false);
 
   async function persist(next: Partial<AiPersonality>) {
-    const ai_personality: AiPersonality = {
-      tone: settings.ai_personality?.tone,
-      length: settings.ai_personality?.length,
-      tutoiement,
-      emoji,
-      ...next,
-    };
+    const ai_personality: AiPersonality = { tone, length, tutoiement, emoji, ...next };
     try {
       await updateTenantSettings(client, { ai_personality });
       onSaved();
     } catch {
-      // Leave the optimistic toggle; the next fetch reconciles.
+      // Leave the optimistic change; the next fetch reconciles.
     }
+  }
+
+  function pickTone(value: string) {
+    setTone(value);
+    void persist({ tone: value });
+  }
+
+  function pickLength(value: string) {
+    setLength(value);
+    void persist({ length: value });
   }
 
   function toggleTutoiement() {
@@ -128,8 +135,7 @@ function BehaviorForm({
     void persist({ emoji: value });
   }
 
-  const tone = settings.ai_personality?.tone;
-  const length = settings.ai_personality?.length;
+  const lengthHint = LENGTH_HINTS[length ?? ''] ?? LENGTH_HINTS.short;
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
@@ -160,21 +166,13 @@ function BehaviorForm({
       {/* Personality */}
       <Text style={{ paddingHorizontal: 18, paddingBottom: 8, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>{L.personality}</Text>
       <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-        <SegmentRow
-          label={L.tone}
-          options={TONE_OPTS}
-          selected={tone}
-          onPick={(v) => void persist({ tone: v })}
-          testIDPrefix="tone"
-        />
-        <SegmentRow
-          label={L.msg_length}
-          options={LENGTH_OPTS}
-          selected={length}
-          onPick={(v) => void persist({ length: v })}
-          hint={length ? LENGTH_HINTS[length] : undefined}
-          testIDPrefix="length"
-        />
+        <PickerBlock label={L.tone}>
+          <SegmentedControl testIDPrefix="tone" options={TONE_OPTS} value={tone} onChange={pickTone} />
+        </PickerBlock>
+        <PickerBlock label={L.msg_length}>
+          <SegmentedControl testIDPrefix="length" options={LENGTH_OPTS} value={length} onChange={pickLength} />
+          <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 17, marginTop: 9, fontFamily: fonts.body }}>{lengthHint}</Text>
+        </PickerBlock>
         <ToggleRow testID="tutoiement-toggle" label={L.tutoiement} value={tutoiement} onPress={toggleTutoiement} />
         <ToggleRow testID="emoji-toggle" label={L.use_emoji} value={emoji} onPress={toggleEmoji} last />
       </View>
@@ -182,40 +180,11 @@ function BehaviorForm({
   );
 }
 
-function SegmentRow({
-  label,
-  options,
-  selected,
-  onPick,
-  hint,
-  testIDPrefix,
-}: {
-  label: string;
-  options: readonly { value: string; label: string }[];
-  selected?: string;
-  onPick: (value: string) => void;
-  hint?: string;
-  testIDPrefix: string;
-}) {
+function PickerBlock({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <View style={{ paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+    <View style={{ paddingTop: 13, paddingBottom: 14, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx, marginBottom: 10 }}>{label}</Text>
-      <View style={{ flexDirection: 'row', gap: 7 }}>
-        {options.map((opt) => {
-          const active = selected === opt.value;
-          return (
-            <Pressable
-              key={opt.value}
-              testID={`${testIDPrefix}-${opt.value}`}
-              onPress={() => onPick(opt.value)}
-              style={{ flex: 1, paddingVertical: 9, borderRadius: radius.md, alignItems: 'center', backgroundColor: active ? colors.sageDim : colors.s2, borderWidth: 1, borderColor: active ? 'rgba(168,198,160,0.32)' : colors.line2 }}
-            >
-              <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: active ? colors.sage : colors.t2 }}>{opt.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      {hint ? <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 17, marginTop: 9, fontFamily: fonts.body }}>{hint}</Text> : null}
+      {children}
     </View>
   );
 }

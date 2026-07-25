@@ -4,6 +4,7 @@ import { ScrollView, Text, TextInput, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { colors, fonts, radius } from '../theme';
 
 // Booking rules (isRules): the confirmation window, approval timeout +
@@ -76,26 +77,17 @@ function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: 
   );
 }
 
+const BEHAVIOR_OPTS = [
+  { value: 'hold', label: L.beh_hold },
+  { value: 'auto_approve', label: L.beh_auto },
+] as const;
+
 function BehaviorRow({ value, onSave }: { value: 'hold' | 'auto_approve' | undefined; onSave: (b: 'hold' | 'auto_approve') => void }) {
   return (
     <RowShell>
       <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx, marginBottom: 9 }}>{L.timeout_beh}</Text>
-      <View style={{ flexDirection: 'row', backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.lg, padding: 3, gap: 2 }}>
-        <SegChip label={L.beh_hold} active={value === 'hold'} onPress={() => onSave('hold')} />
-        <SegChip label={L.beh_auto} active={value === 'auto_approve'} onPress={() => onSave('auto_approve')} />
-      </View>
+      <SegmentedControl variant="track" testIDPrefix="timeout-behavior" options={BEHAVIOR_OPTS} value={value} onChange={onSave} />
     </RowShell>
-  );
-}
-
-function SegChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Text
-      onPress={onPress}
-      style={{ flex: 1, textAlign: 'center', paddingVertical: 8, borderRadius: radius.md, fontSize: 13, fontFamily: fonts.bodySemibold, overflow: 'hidden', backgroundColor: active ? colors.sage : 'transparent', color: active ? colors.bg : colors.t2 }}
-    >
-      {label}
-    </Text>
   );
 }
 

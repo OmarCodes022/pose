@@ -13,36 +13,64 @@ import { deleteMessage, editMessage } from '../api/messageActions';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import { ApprovalCard } from '../components/ApprovalCard';
+import { Avatar } from '../components/Avatar';
 import { FlowProgress } from '../components/FlowProgress';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
 // Conversation, ported from the posé prototype (isConversation): a
-// sticky header with tinted avatar, the flow chip strip, the AI-status
-// bar with takeover/resume, message bubbles tinted by author (customer /
-// posé AI / You), the inline draft-approval card, and the composer.
-// SPEC.md 10.2. All takeover/send/edit/delete/media logic is preserved.
+// sticky header with tinted avatar + search/menu controls, the flow chip
+// strip, the AI-status bar with takeover/resume, message bubbles tinted by
+// author with timestamps + delivery ticks, the inline draft-approval card,
+// and the composer. SPEC.md 10.2. All takeover/send/edit/delete/media
+// logic is preserved.
 
-// Author -> bubble treatment. Customer bubbles sit left on --s1; the
-// two "our side" authors sit right, tinted sage (the AI) or clay (you),
-// each with a small label above the text.
+const L = {
+  channel: 'WhatsApp',
+  search_ph: 'Search in chat',
+  search_none: 'No matches',
+  type_ph: 'Type a message...',
+} as const;
+
+// Author -> bubble treatment. Customer bubbles sit left on --s1; the two
+// "our side" authors sit right, tinted sage (the AI) or clay (you), each
+// with a small uppercase label above the bubble.
 const BUBBLE: Record<ConversationMessage['author'], { align: 'flex-start' | 'flex-end'; bg: string; border: string; label: string | null; labelColor: string }> = {
   customer: { align: 'flex-start', bg: colors.s1, border: colors.line, label: null, labelColor: colors.t3 },
   agent: { align: 'flex-end', bg: colors.sageDim, border: 'rgba(168,198,160,0.32)', label: 'posé AI', labelColor: colors.sage },
   provider: { align: 'flex-end', bg: colors.clayDim, border: 'rgba(221,165,136,0.32)', label: 'You', labelColor: colors.clay },
 };
 
-const AI_STATUS: Record<ConversationDetail['ai_status'], { label: string; accent: string }> = {
-  auto: { label: 'AI is replying', accent: colors.sage },
-  paused: { label: 'AI paused · awaiting your approval', accent: colors.amber },
-  manual: { label: 'You have taken over this conversation', accent: colors.clay },
+// Status bar: accent hue + tinted background + label per AI status.
+const AI_STATUS: Record<ConversationDetail['ai_status'], { label: string; accent: string; dim: string }> = {
+  auto: { label: 'AI is replying', accent: colors.sage, dim: colors.sageDim },
+  paused: { label: 'AI paused · awaiting your approval', accent: colors.amber, dim: colors.amberDim },
+  manual: { label: "You've taken over", accent: colors.blue, dim: colors.blueDim },
 };
 
-function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+function formatMessageTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+}
+
+function SearchIcon({ color }: { color: string }) {
+  return (
+    <View style={{ width: 15, height: 15 }}>
+      <View style={{ width: 11, height: 11, borderWidth: 2, borderColor: color, borderRadius: radius.round }} />
+      <View style={{ position: 'absolute', right: -1, bottom: -1, width: 6, height: 2, backgroundColor: color, borderRadius: 1, transform: [{ rotate: '45deg' }] }} />
+    </View>
+  );
+}
+
+function DotsIcon({ color }: { color: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 2.5 }}>
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={{ width: 3.5, height: 3.5, borderRadius: radius.round, backgroundColor: color }} />
+      ))}
+    </View>
+  );
 }
 
 export function ConversationScreen() {
@@ -53,28 +81,27 @@ export function ConversationScreen() {
   const client = useApiClient();
   const queryClient = useQueryClient();
 
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
   const queryKey = ['conversation', conversationId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchConversationDetail(client, conversationId) });
   const customerId = data?.customer_id;
 
   const header = (
-    <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12, paddingBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.s0 }}>
-      <Pressable onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
-      </Pressable>
-      <View style={{ width: 37, height: 37, borderRadius: radius.round, backgroundColor: colors.sageDim, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontFamily: fonts.serifSemibold, fontSize: 14, color: colors.sage }}>{initialsFor(customerName)}</Text>
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{customerName}</Text>
-        <Text style={{ fontSize: 11.5, color: colors.t3, fontFamily: fonts.body }}>WhatsApp</Text>
-      </View>
-      {customerId && (
-        <Pressable onPress={() => navigation.navigate('CustomerSheet', { customerId, customerName })} hitSlop={8} style={{ paddingHorizontal: 6, paddingVertical: 6 }}>
-          <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Customer</Text>
-        </Pressable>
-      )}
-    </View>
+    <ConversationHeader
+      customerName={customerName}
+      insetsTop={insets.top}
+      onBack={() => navigation.goBack()}
+      onOpenCustomer={customerId ? () => navigation.navigate('CustomerSheet', { customerId, customerName }) : undefined}
+      searchOpen={searchOpen}
+      searchQuery={searchQuery}
+      onToggleSearch={() => {
+        setSearchOpen((v) => !v);
+        setSearchQuery('');
+      }}
+      onSearchChange={setSearchQuery}
+    />
   );
 
   if (isLoading) {
@@ -101,25 +128,95 @@ export function ConversationScreen() {
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey });
 
+  const q = searchQuery.trim().toLowerCase();
+  const visibleMessages = q ? data.messages.filter((m) => (m.content ?? '').toLowerCase().includes(q)) : data.messages;
+  const lastCustomerMessage = [...data.messages].reverse().find((m) => m.author === 'customer' && !m.deleted_at)?.content ?? undefined;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       {header}
       <FlowProgress steps={data.flow_progress.steps} currentStep={data.flow_progress.current_step} completedSteps={data.flow_progress.completed_steps} />
       <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} client={client} onChanged={invalidate} />
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-        {data.messages.map((message) => (
+      <ScrollView contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
+        {visibleMessages.map((message) => (
           <MessageBubble key={message.message_id} message={message} conversationId={conversationId} client={client} onChanged={invalidate} />
         ))}
+        {searchOpen && q.length > 0 && visibleMessages.length === 0 && (
+          <Text style={{ alignSelf: 'center', marginTop: 20, color: colors.t3, fontSize: 13, fontFamily: fonts.body }}>{L.search_none}</Text>
+        )}
       </ScrollView>
-      {data.pending_draft && <ApprovalCard conversationId={conversationId} draft={data.pending_draft} onActionComplete={invalidate} />}
+      {data.pending_draft && (
+        <ApprovalCard conversationId={conversationId} draft={data.pending_draft} customerMessage={lastCustomerMessage} customerName={customerName} onActionComplete={invalidate} />
+      )}
       <ComposeBar conversationId={conversationId} client={client} onSent={invalidate} bottomInset={insets.bottom} />
+    </View>
+  );
+}
+
+function ConversationHeader({
+  customerName,
+  insetsTop,
+  onBack,
+  onOpenCustomer,
+  searchOpen,
+  searchQuery,
+  onToggleSearch,
+  onSearchChange,
+}: {
+  customerName: string;
+  insetsTop: number;
+  onBack: () => void;
+  onOpenCustomer?: () => void;
+  searchOpen: boolean;
+  searchQuery: string;
+  onToggleSearch: () => void;
+  onSearchChange: (text: string) => void;
+}) {
+  return (
+    <View style={{ paddingTop: insetsTop + 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.s0 }}>
+      <View style={{ paddingHorizontal: 12, paddingBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Pressable onPress={onBack} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
+        </Pressable>
+        <Avatar name={customerName} size={37} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodyBold, letterSpacing: 0.15, color: colors.tx }}>{customerName}</Text>
+          <Text style={{ fontSize: 11.5, color: colors.t3, fontFamily: fonts.body }}>{L.channel}</Text>
+        </View>
+        <Pressable onPress={onToggleSearch} accessibilityLabel="Search" hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+          <SearchIcon color={colors.t2} />
+        </Pressable>
+        {onOpenCustomer && (
+          <Pressable onPress={onOpenCustomer} accessibilityLabel="Customer" hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+            <DotsIcon color={colors.t2} />
+          </Pressable>
+        )}
+      </View>
+      {searchOpen && (
+        <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 }}>
+            <SearchIcon color={colors.t3} />
+            <TextInput
+              style={{ flex: 1, minWidth: 0, fontSize: 14, color: colors.tx, fontFamily: fonts.body, padding: 0 }}
+              placeholder={L.search_ph}
+              placeholderTextColor={colors.t3}
+              value={searchQuery}
+              onChangeText={onSearchChange}
+              autoFocus
+            />
+            <Pressable onPress={onToggleSearch} hitSlop={8}>
+              <Text style={{ color: colors.t3, fontSize: 15 }}>✕</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
 
 function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversationId: string; aiStatus: ConversationDetail['ai_status']; client: ApiClient; onChanged: () => void }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { label, accent } = AI_STATUS[aiStatus];
+  const { label, accent, dim } = AI_STATUS[aiStatus];
 
   async function run(action: () => Promise<unknown>) {
     setIsSubmitting(true);
@@ -132,22 +229,35 @@ function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversa
   }
 
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: `${accent}14`, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: dim, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accent }} />
-      <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, fontFamily: fonts.bodyMedium }}>{label}</Text>
+      <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{label}</Text>
       {aiStatus === 'auto' ? (
-        <StatusButton label="Take over" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
+        <StatusButton label="Take over" variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
       ) : (
-        <StatusButton label="Resume AI" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
+        <StatusButton label="Resume AI" variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
       )}
     </View>
   );
 }
 
-function StatusButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function StatusButton({ label, variant, onPress, disabled }: { label: string; variant: 'outline' | 'filled'; onPress: () => void; disabled?: boolean }) {
+  const filled = variant === 'filled';
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, opacity: disabled ? 0.5 : 1 }}>
-      <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={{
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        borderRadius: 9,
+        backgroundColor: filled ? colors.sage : colors.s2,
+        borderWidth: filled ? 0 : 1,
+        borderColor: colors.line2,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: filled ? colors.bg : colors.tx }}>{label}</Text>
     </Pressable>
   );
 }
@@ -199,23 +309,31 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
 
   const canSend = !isSending && text.trim().length > 0;
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 12, paddingTop: 10, paddingBottom: Math.max(bottomInset, 10), gap: 8, backgroundColor: colors.s0 }}>
+    <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 12, paddingTop: 8, paddingBottom: Math.max(bottomInset, 12), gap: 7, backgroundColor: colors.s2 }}>
       {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not send this message. Try again.</Text>}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-        <Pressable onPress={() => void handleAttachImage()} disabled={isSending} hitSlop={6} style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 20, color: colors.t2, marginTop: -2 }}>+</Text>
-          <Text style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>Attach</Text>
+      <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3, paddingHorizontal: 9, borderRadius: 8, backgroundColor: colors.sageDim, borderWidth: 1, borderColor: colors.line }}>
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sage }} />
+        <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{L.channel}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+        <Pressable onPress={() => void handleAttachImage()} disabled={isSending} accessibilityLabel="Attach" hitSlop={6} style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 23, color: colors.t2, marginTop: -2 }}>+</Text>
         </Pressable>
         <TextInput
-          style={{ flex: 1, minHeight: 40, maxHeight: 110, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.xl, paddingHorizontal: 14, paddingVertical: 9, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }}
-          placeholder="Type a message..."
+          style={{ flex: 1, minHeight: 40, maxHeight: 110, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, fontSize: 14, color: colors.tx, fontFamily: fonts.body }}
+          placeholder={L.type_ph}
           placeholderTextColor={colors.t3}
           value={text}
           onChangeText={setText}
           multiline
         />
-        <Pressable onPress={() => void handleSend()} disabled={!canSend} style={{ height: 40, paddingHorizontal: 16, borderRadius: radius.xl, backgroundColor: canSend ? colors.sage : colors.s2, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSend ? colors.bg : colors.t3 }}>Send</Text>
+        <Pressable
+          onPress={() => void handleSend()}
+          disabled={!canSend}
+          accessibilityLabel="Send"
+          style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: canSend ? colors.sage : colors.s1, borderWidth: canSend ? 0 : 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Text style={{ fontSize: 19, fontFamily: fonts.bodyBold, color: canSend ? colors.bg : colors.t3, marginTop: -2 }}>→</Text>
         </Pressable>
       </View>
     </View>
@@ -229,18 +347,23 @@ function MessageBubble({ message, conversationId, client, onChanged }: { message
 
   const b = BUBBLE[message.author];
   const rightSide = b.align === 'flex-end';
-  const bubbleRadius = { borderRadius: 20, [rightSide ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: 7 } as const;
+  const isOwn = message.author !== 'customer';
+  const deleted = !!message.deleted_at;
+  const bubbleRadius = {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderBottomLeftRadius: rightSide ? 20 : 7,
+    borderBottomRightRadius: rightSide ? 7 : 20,
+  } as const;
   // Only a message this side sent, confirmed by WhatsApp (wa_message_id)
   // and not already deleted, can be edited/deleted - matches the API.
-  const canModify = message.author !== 'customer' && message.kind === 'text' && !!message.wa_message_id && !message.deleted_at;
-
-  if (message.deleted_at) {
-    return (
-      <View style={{ alignSelf: b.align, maxWidth: '82%', paddingVertical: 10, paddingHorizontal: 13, borderRadius: 20, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line2 }}>
-        <Text style={{ fontSize: 14.5, fontStyle: 'italic', color: colors.t3, fontFamily: fonts.body }}>Message deleted</Text>
-      </View>
-    );
-  }
+  const canModify = isOwn && message.kind === 'text' && !!message.wa_message_id && !deleted;
+  const pad =
+    deleted || message.kind === 'text'
+      ? { paddingVertical: 10, paddingHorizontal: 13 }
+      : message.kind === 'image'
+        ? { padding: 4 }
+        : { paddingVertical: 7, paddingHorizontal: 9 };
 
   async function handleSaveEdit() {
     const trimmed = editText.trim();
@@ -267,7 +390,7 @@ function MessageBubble({ message, conversationId, client, onChanged }: { message
 
   if (isEditing) {
     return (
-      <View style={[{ alignSelf: b.align, maxWidth: '82%', backgroundColor: b.bg, borderWidth: 1, borderColor: b.border, paddingVertical: 10, paddingHorizontal: 13 }, bubbleRadius]}>
+      <View style={[{ alignSelf: b.align, maxWidth: '83%', backgroundColor: b.bg, borderWidth: 1, borderColor: b.border, paddingVertical: 10, paddingHorizontal: 13 }, bubbleRadius]}>
         <TextInput style={{ minHeight: 40, maxHeight: 110, backgroundColor: colors.field, borderRadius: radius.md, padding: 8, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }} value={editText} onChangeText={setEditText} multiline />
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 6, justifyContent: 'flex-end' }}>
           <BubbleAction label="Cancel" color={colors.t3} onPress={() => { setEditText(message.content ?? ''); setIsEditing(false); }} disabled={isSubmitting} />
@@ -278,15 +401,40 @@ function MessageBubble({ message, conversationId, client, onChanged }: { message
   }
 
   return (
-    <View style={[{ alignSelf: b.align, maxWidth: '82%', backgroundColor: b.bg, borderWidth: 1, borderColor: b.border, paddingVertical: 9, paddingHorizontal: 13 }, bubbleRadius]}>
-      {b.label && <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: b.labelColor, marginBottom: 3 }}>{b.label}</Text>}
-      <MessageContent message={message} />
-      {canModify && (
-        <View style={{ flexDirection: 'row', gap: 12, marginTop: 5, justifyContent: 'flex-end' }}>
-          <BubbleAction label="Edit" color={colors.t2} onPress={() => setIsEditing(true)} disabled={isSubmitting} />
-          <BubbleAction label="Delete" color={colors.danger} onPress={() => void handleDelete()} disabled={isSubmitting} />
-        </View>
+    <View style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
+      {b.label && !deleted && (
+        <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: b.labelColor, alignSelf: 'flex-end' }}>{b.label}</Text>
       )}
+      <View
+        style={[
+          {
+            backgroundColor: deleted ? 'transparent' : b.bg,
+            borderWidth: 1,
+            borderStyle: deleted ? 'dashed' : 'solid',
+            borderColor: deleted ? colors.line2 : b.border,
+          },
+          pad,
+          bubbleRadius,
+        ]}
+      >
+        {deleted ? (
+          <Text style={{ fontSize: 14.5, fontStyle: 'italic', color: colors.t3, fontFamily: fonts.body }}>Message deleted</Text>
+        ) : (
+          <MessageContent message={message} />
+        )}
+        {canModify && (
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 5, justifyContent: 'flex-end' }}>
+            <BubbleAction label="Edit" color={colors.t2} onPress={() => setIsEditing(true)} disabled={isSubmitting} />
+            <BubbleAction label="Delete" color={colors.danger} onPress={() => void handleDelete()} disabled={isSubmitting} />
+          </View>
+        )}
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
+        <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
+        {isOwn && !deleted && (
+          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: colors.t3, lineHeight: 11, marginLeft: 1 }}>{message.wa_message_id ? '✓✓' : '✓'}</Text>
+        )}
+      </View>
     </View>
   );
 }
@@ -306,8 +454,8 @@ function MessageContent({ message }: { message: ConversationMessage }) {
   if (message.kind === 'image' && message.media_url) {
     return (
       <View>
-        <Image source={{ uri: message.media_url }} style={{ width: 220, height: 220, borderRadius: 12 }} resizeMode="cover" />
-        {message.content ? <Text style={{ fontSize: 14.5, color: colors.tx, marginTop: 5, fontFamily: fonts.body }}>{message.content}</Text> : null}
+        <Image source={{ uri: message.media_url }} style={{ width: 200, height: 200, borderRadius: 11 }} resizeMode="cover" />
+        {message.content ? <Text style={{ fontSize: 14.5, color: colors.tx, marginTop: 5, marginHorizontal: 6, marginBottom: 3, fontFamily: fonts.body }}>{message.content}</Text> : null}
       </View>
     );
   }
@@ -323,7 +471,7 @@ function MessageContent({ message }: { message: ConversationMessage }) {
     );
   }
   const text = message.kind === 'text' ? (message.content ?? '') : `[${message.kind} attachment]`;
-  return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 20 }}>{text}</Text>;
+  return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 21 }}>{text}</Text>;
 }
 
 function AudioPlayer({ url }: { url: string }) {

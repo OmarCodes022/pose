@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 // posé calendar week view (screens/calendar.html week mode): one compact
 // row per day — the weekday + date on the left, then a wrap of time
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    borderRadius: radius.sm,
+    borderRadius: 8,
     paddingVertical: 4,
     paddingHorizontal: 8,
   },
