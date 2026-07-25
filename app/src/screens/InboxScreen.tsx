@@ -84,7 +84,12 @@ export function InboxScreen() {
 
   const tabNav = navigation.getParent<BottomTabNavigationProp<RootTabParamList>>();
   const goSettings = () => tabNav?.navigate('Settings');
-  const goWhatsApp = () => tabNav?.navigate('Settings', { screen: 'WhatsAppStatus' });
+  // initial: false puts SettingsHome underneath WhatsAppStatus in the
+  // Settings stack, so the WhatsApp screen's back button returns to the
+  // Settings list. Without it, WhatsAppStatus becomes the stack's root and
+  // Back falls through to the previous tab (the "can't get back to
+  // Settings after linking" bug).
+  const goWhatsApp = () => tabNav?.navigate('Settings', { screen: 'WhatsAppStatus', initial: false });
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
