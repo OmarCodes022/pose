@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchCustomerDetail, updateCustomer } from '../api/customer';
 import { useApiClient } from '../api/useApiClient';
+import { PressScale, ScrIn } from '../components/anim';
 import { BookingHistoryList } from '../components/BookingHistoryList';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
@@ -15,7 +16,9 @@ import { colors, fonts, radius } from '../theme';
 // centred avatar/name/phone header, Call / Open chat / Block actions, the
 // four booking stats, editable tag chips, an editable private-notes field,
 // and past-visit history. Copy is the design's English L strings; data is
-// the real /customers API.
+// the real /customers API. The design wraps the whole screen in the `scrIn`
+// entrance (opacity 0->1 + translateY 8->0, .3s ease); here it is staggered
+// section-by-section so the header, cards and tiles cascade in.
 const L = {
   customer: 'Contact',
   call: 'Call',
@@ -33,6 +36,9 @@ const L = {
   stat_cancel: 'Cancelled',
   history: 'History',
 } as const;
+
+// Stagger step (ms) between successive entrance elements.
+const STEP = 45;
 
 const TINTS = [
   { dim: colors.sageDim, hue: colors.sage },
@@ -91,54 +97,58 @@ export function CustomerSheetScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      {/* Header */}
-      <View style={{ paddingTop: insets.top + 6, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <Pressable onPress={() => navigation.goBack()} testID="customer-back" style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>‹</Text>
+      {/* Sticky header (design: padding 8px 12px 10px, 1px bottom line). */}
+      <ScrIn testID="customer-header" style={{ paddingTop: insets.top + 8, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+        <Pressable onPress={() => navigation.goBack()} testID="customer-back" style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', paddingBottom: 3 }}>
+          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 27 }}>‹</Text>
         </Pressable>
         <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.customer}</Text>
-      </View>
+      </ScrIn>
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 28 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <ProfileHeader name={name} phone={data.phone_number} role={data.vip_note} />
+        <ScrIn delay={STEP}>
+          <ProfileHeader name={name} phone={data.phone_number} role={data.vip_note} />
+        </ScrIn>
 
         {data.blocked && (
-          <View style={{ margin: 18, marginTop: 14, marginBottom: 0, flexDirection: 'row', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13, backgroundColor: 'rgba(229,143,130,0.12)', borderWidth: 1, borderColor: 'rgba(229,143,130,0.3)' }}>
+          <ScrIn delay={STEP * 2} style={{ margin: 18, marginTop: 14, marginBottom: 0, flexDirection: 'row', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13, backgroundColor: 'rgba(229,143,130,0.12)', borderWidth: 1, borderColor: 'rgba(229,143,130,0.3)' }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger, marginTop: 4 }} />
             <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18, fontFamily: fonts.body }}>{L.blocked_note}</Text>
-          </View>
+          </ScrIn>
         )}
 
-        <ActionRow
-          phone={data.phone_number}
-          blocked={data.blocked}
-          onChat={() => navigation.goBack()}
-          client={client}
-          customerId={customerId}
-          onChanged={invalidate}
-        />
+        <ScrIn delay={STEP * 2}>
+          <ActionRow
+            phone={data.phone_number}
+            blocked={data.blocked}
+            onChat={() => navigation.goBack()}
+            client={client}
+            customerId={customerId}
+            onChanged={invalidate}
+          />
+        </ScrIn>
 
-        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingTop: 14 }}>
-          <StatBlock label={L.stat_total} value={data.visit_count + data.no_show_count + data.expired_count} color={colors.tx} />
-          <StatBlock label={L.stat_done} value={data.visit_count} color={colors.sage} />
-          <StatBlock label={L.stat_no} value={data.no_show_count} color={colors.danger} />
-          <StatBlock label={L.stat_cancel} value={data.expired_count} color={colors.t2} />
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 4 }}>
+          <StatBlock label={L.stat_total} value={data.visit_count + data.no_show_count + data.expired_count} color={colors.tx} delay={STEP * 3} />
+          <StatBlock label={L.stat_done} value={data.visit_count} color={colors.sage} delay={STEP * 3 + 40} />
+          <StatBlock label={L.stat_no} value={data.no_show_count} color={colors.danger} delay={STEP * 3 + 80} />
+          <StatBlock label={L.stat_cancel} value={data.expired_count} color={colors.t2} delay={STEP * 3 + 120} />
         </View>
 
-        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+        <ScrIn delay={STEP * 4} style={{ paddingHorizontal: 18, paddingTop: 16 }}>
           <SectionLabel>{L.tags}</SectionLabel>
           <TagsEditor tags={data.tags} client={client} customerId={customerId} onChanged={invalidate} />
-        </View>
+        </ScrIn>
 
-        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+        <ScrIn delay={STEP * 5} style={{ paddingHorizontal: 18, paddingTop: 16 }}>
           <SectionLabel>{L.notes}</SectionLabel>
           <NotesEditor notes={data.notes} client={client} customerId={customerId} onChanged={invalidate} />
-        </View>
+        </ScrIn>
 
-        <View style={{ paddingHorizontal: 18, paddingTop: 18 }}>
+        <ScrIn delay={STEP * 6} style={{ paddingHorizontal: 18, paddingTop: 18 }}>
           <SectionLabel>{L.history}</SectionLabel>
           <BookingHistoryList bookings={data.bookings} />
-        </View>
+        </ScrIn>
       </ScrollView>
     </View>
   );
@@ -149,7 +159,7 @@ function ProfileHeader({ name, phone, role }: { name: string; phone: string; rol
   return (
     <View style={{ paddingTop: 22, paddingHorizontal: 18, paddingBottom: 4, alignItems: 'center' }}>
       <View style={{ width: 82, height: 82, borderRadius: radius.round, backgroundColor: tint.dim, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontFamily: fonts.serif, fontSize: 32, color: tint.hue }}>{initialsFor(name)}</Text>
+        <Text style={{ fontFamily: fonts.serifMedium, fontSize: 32, color: tint.hue }}>{initialsFor(name)}</Text>
       </View>
       <Text style={{ fontFamily: fonts.serifMedium, fontSize: 25, color: colors.tx, marginTop: 12 }}>{name}</Text>
       {/* Design shows a "role" line here (e.g. "Regular · Paris 11e"); the API
@@ -157,7 +167,7 @@ function ProfileHeader({ name, phone, role }: { name: string; phone: string; rol
       {!!role && (
         <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 2, fontFamily: fonts.body, textAlign: 'center' }}>{role}</Text>
       )}
-      <Text style={{ fontFamily: fonts.mono, fontSize: 13.5, color: colors.t2, marginTop: 8, letterSpacing: 0.3 }}>{phone}</Text>
+      <Text style={{ fontFamily: fonts.mono, fontSize: 13.5, color: colors.t2, marginTop: 8, letterSpacing: 0.27 }}>{phone}</Text>
     </View>
   );
 }
@@ -224,24 +234,27 @@ function ActionButton({
   testID?: string;
 }) {
   return (
-    <Pressable
+    <PressScale
       onPress={onPress}
       disabled={disabled}
       testID={testID}
-      style={{ flex: 1, alignItems: 'center', gap: 6, paddingVertical: 13, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
+      containerStyle={{ flex: 1 }}
+      style={{ alignItems: 'center', gap: 6, paddingVertical: 13, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
     >
       {children}
       <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: labelColor }}>{label}</Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
-function StatBlock({ label, value, color }: { label: string; value: number; color: string }) {
+function StatBlock({ label, value, color, delay }: { label: string; value: number; color: string; delay: number }) {
   return (
-    <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
-      <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color }}>{value}</Text>
-      <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.3, textTransform: 'uppercase', color: colors.t3, marginTop: 2 }}>{label}</Text>
-    </View>
+    <ScrIn delay={delay} style={{ flex: 1 }}>
+      <View style={{ alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+        <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color }}>{value}</Text>
+        <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.3, textTransform: 'uppercase', color: colors.t3, marginTop: 2 }}>{label}</Text>
+      </View>
+    </ScrIn>
   );
 }
 
@@ -291,9 +304,9 @@ function TagsEditor({
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.clayDim, borderWidth: 1, borderColor: 'rgba(221,165,136,0.25)', paddingVertical: 6, paddingLeft: 11, paddingRight: 8, borderRadius: 9 }}
         >
           <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.clay }}>{tag}</Text>
-          <Pressable onPress={() => removeTag(index)} testID={`tag-remove-${tag}`} hitSlop={6}>
+          <PressScale onPress={() => removeTag(index)} testID={`tag-remove-${tag}`} hitSlop={6} activeScale={0.8}>
             <Text style={{ fontSize: 12, color: colors.clay, opacity: 0.7 }}>✕</Text>
-          </Pressable>
+          </PressScale>
         </View>
       ))}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.field, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line2, borderRadius: 9, paddingVertical: 5, paddingLeft: 11, paddingRight: 6 }}>
@@ -307,9 +320,9 @@ function TagsEditor({
           testID="tag-input"
           style={{ width: 88, padding: 0, fontSize: 12.5, color: colors.tx, fontFamily: fonts.body }}
         />
-        <Pressable onPress={addTag} testID="tag-add" style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
+        <PressScale onPress={addTag} testID="tag-add" activeScale={0.88} style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 16, lineHeight: 18, color: colors.clay }}>+</Text>
-        </Pressable>
+        </PressScale>
       </View>
     </View>
   );

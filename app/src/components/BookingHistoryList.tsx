@@ -2,6 +2,7 @@ import type { JSX } from 'react';
 import { Text, View } from 'react-native';
 import type { CustomerBooking } from '../api/customer';
 import { colors, fonts } from '../theme';
+import { ScrIn } from './anim';
 
 export interface BookingHistoryListProps {
   bookings: CustomerBooking[];
@@ -78,11 +79,12 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
 
   return (
     <View style={{ gap: 8 }}>
-      {bookings.map((booking) => {
+      {bookings.map((booking, index) => {
         const { label, tone } = presentationFor(booking.state);
         return (
-          <View
+          <ScrIn
             key={booking.booking_id}
+            delay={index * 45}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -129,7 +131,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
                 </Text>
               </View>
             </View>
-          </View>
+          </ScrIn>
         );
       })}
     </View>
