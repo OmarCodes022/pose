@@ -182,6 +182,51 @@ describe('InboxScreen', () => {
   });
 });
 
+describe('InboxScreen - search', () => {
+  it('filters the list by customer name and shows a no-matches state', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: 'hi', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c2', customer_name: 'Aicha', last_message_preview: 'bonjour', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
+    fireEvent.changeText(screen.getByTestId('inbox-search'), 'aic');
+    await waitFor(() => expect(screen.queryByText('Jamal')).toBeNull());
+    expect(screen.getByText('Aicha')).toBeTruthy();
+
+    fireEvent.changeText(screen.getByTestId('inbox-search'), 'zzz');
+    await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy());
+  });
+});
+
+describe('InboxScreen - needs-you approval', () => {
+  it('shows the summary banner, an Approve badge, and filters to paused conversations', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: 'hi', last_message_at: null, unread_count: 0, ai_status: 'paused' },
+          { conversation_id: 'c2', customer_name: 'Aicha', last_message_preview: 'bonjour', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('1 awaiting your approval')).toBeTruthy());
+    expect(screen.getByText('Approve')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('inbox-needs-banner'));
+    await waitFor(() => expect(screen.queryByText('Aicha')).toBeNull());
+    expect(screen.getByText('Jamal')).toBeTruthy();
+  });
+});
+
 describe('InboxScreen - AI kill switch banner', () => {
   function mockClientWithTenant(settings: TenantSettings, patch: jest.Mock = jest.fn().mockResolvedValue(settings)) {
     const get = jest.fn((path: string) => {
