@@ -2,7 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBooking } from '../api/bookings';
 import { searchCustomers, type CustomerSearchResult } from '../api/customer';
@@ -107,7 +107,7 @@ export function NewBookingScreen() {
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <PressableScale onPress={() => navigation.goBack()} scaleTo={0.9} style={styles.backBtn}>
-          <Text style={styles.backGlyph}>‹</Text>
+          <Text style={styles.backGlyph}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
         </PressableScale>
         <Text style={styles.headerTitle}>{L.new_booking}</Text>
       </View>

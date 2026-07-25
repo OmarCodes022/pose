@@ -2,7 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversations } from '../api/conversations';
 import { searchCustomers } from '../api/customer';
@@ -104,7 +104,7 @@ export function NewChatScreen() {
             hitSlop={8}
             style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
+            <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
           </Pressable>
           <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.new_chat}</Text>
         </View>

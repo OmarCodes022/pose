@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAudioPlayer } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { Fragment, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
@@ -284,7 +284,7 @@ function ConversationHeader({
     <View style={{ paddingTop: insetsTop + 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.s0 }}>
       <View style={{ paddingHorizontal: 12, paddingBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <Pressable onPress={onBack} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
+          <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
         </Pressable>
         <Avatar name={customerName} size={37} />
         <View style={{ flex: 1, minWidth: 0 }}>

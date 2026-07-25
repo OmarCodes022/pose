@@ -2,7 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { ApiError } from '../api/client';
@@ -86,7 +86,7 @@ function Header({ insets }: { insets: EdgeInsets }) {
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
       <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={styles.backButton}>
-        <Text style={styles.backIcon}>‹</Text>
+        <Text style={styles.backIcon}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
       </PressableScale>
       <Text style={styles.headerTitle}>WhatsApp</Text>
     </View>
