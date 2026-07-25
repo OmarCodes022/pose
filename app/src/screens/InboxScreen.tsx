@@ -112,9 +112,7 @@ export function InboxScreen() {
   // Back falls through to the previous tab (the "can't get back to
   // Settings after linking" bug).
   const goWhatsApp = () => tabNav?.navigate('Settings', { screen: 'WhatsAppStatus', initial: false });
-  // The new-conversation screen's backend lives on a separate branch;
-  // wire the FAB up when it lands. See DESIGN_TODO_inbox.md.
-  const goNewChat = () => {};
+  const goNewChat = () => navigation.navigate('NewChat');
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
