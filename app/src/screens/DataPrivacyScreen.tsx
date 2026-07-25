@@ -1,12 +1,13 @@
 import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantExport, requestDataDeletion } from '../api/dataPrivacy';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
+import { FadeSlideIn, PressableScale } from '../components/anim';
 import { colors, fonts, radius } from '../theme';
 
 // Data & privacy, ported 1:1 from the posé prototype (isPrivacy screen):
@@ -71,33 +72,33 @@ export function DataPrivacyScreen() {
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       {/* Back header */}
       <View style={{ paddingTop: insets.top + 8, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <Pressable onPress={() => navigation.goBack()} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>‹</Text>
-        </Pressable>
+        </PressableScale>
         <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.set_privacy}</Text>
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         {/* EU / RGPD note */}
-        <View style={{ marginHorizontal: 18, marginTop: 18, flexDirection: 'row', gap: 11, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+        <FadeSlideIn delay={0} style={{ marginHorizontal: 18, marginTop: 18, flexDirection: 'row', gap: 11, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
           <View style={{ width: 9, height: 9, borderRadius: radius.round, backgroundColor: colors.blue, marginTop: 4 }} />
           <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>{L.privacy_eu}</Text>
-        </View>
+        </FadeSlideIn>
 
         {/* Retention + export */}
-        <View style={{ marginHorizontal: 18, marginTop: 16, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
+        <FadeSlideIn delay={60} style={{ marginHorizontal: 18, marginTop: 16, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
             <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx }}>{L.privacy_retention}</Text>
             <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{L.months12}</Text>
           </View>
-          <Pressable onPress={() => void handleExport()} disabled={isExporting} style={{ paddingVertical: 14, paddingHorizontal: 15 }}>
+          <PressableScale onPress={() => void handleExport()} disabled={isExporting} style={{ paddingVertical: 14, paddingHorizontal: 15 }}>
             <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.privacy_export}</Text>
-          </Pressable>
-        </View>
+          </PressableScale>
+        </FadeSlideIn>
         {exportError && <Text style={{ marginHorizontal: 18, marginTop: 8, fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not export your data. Try again.</Text>}
 
         {/* Danger zone - deletion is gated by typing the exact business name */}
-        <View style={{ marginHorizontal: 18, marginTop: 22, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', padding: 15 }}>
+        <FadeSlideIn delay={120} style={{ marginHorizontal: 18, marginTop: 22, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', padding: 15 }}>
           <Text style={{ fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>
             This permanently deletes your business, customers, conversations, and bookings. This cannot be undone. Type your business name to confirm
             {settings ? `: ${settings.business_name}` : ''}.
@@ -111,14 +112,16 @@ export function DataPrivacyScreen() {
             autoCapitalize="none"
           />
           {deleteError && <Text style={{ marginTop: 8, fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not delete your data. Try again.</Text>}
-          <Pressable
-            onPress={() => void handleDelete()}
-            disabled={!canDelete}
-            style={{ marginTop: 12, paddingVertical: 12, borderRadius: radius.md, backgroundColor: canDelete ? 'rgba(229,143,130,0.14)' : 'transparent', borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', alignItems: 'center', opacity: canDelete ? 1 : 0.5 }}
-          >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.privacy_delete}</Text>
-          </Pressable>
-        </View>
+          <View style={{ marginTop: 12, opacity: canDelete ? 1 : 0.5 }}>
+            <PressableScale
+              onPress={() => void handleDelete()}
+              disabled={!canDelete}
+              style={{ paddingVertical: 12, borderRadius: radius.md, backgroundColor: canDelete ? 'rgba(229,143,130,0.14)' : 'transparent', borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)', alignItems: 'center' }}
+            >
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.privacy_delete}</Text>
+            </PressableScale>
+          </View>
+        </FadeSlideIn>
       </ScrollView>
     </View>
   );

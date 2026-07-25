@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Text, TextInput, View } from 'react-native';
 import type { PendingDraft } from '../api/conversationDetail';
 import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } from '../api/draftActions';
 import { useApiClient } from '../api/useApiClient';
+import { FadeSlideIn, PressableScale, PulseView } from './anim';
 import { colors, fonts, radius } from '../theme';
 
 interface ApprovalCardProps {
@@ -94,7 +95,8 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
   }
 
   return (
-    <View
+    <FadeSlideIn
+      duration={220}
       style={{
         alignSelf: 'stretch',
         marginTop: 4,
@@ -103,11 +105,12 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
         borderWidth: 1,
         borderColor: 'rgba(226,192,138,0.34)',
         overflow: 'hidden',
+        // Design box-shadow: 0 20px 44px -26px rgba(0,0,0,.85).
         shadowColor: '#000',
-        shadowOpacity: 0.5,
+        shadowOpacity: 0.6,
         shadowRadius: 22,
-        shadowOffset: { width: 0, height: 14 },
-        elevation: 8,
+        shadowOffset: { width: 0, height: 16 },
+        elevation: 10,
       }}
     >
       <View
@@ -122,7 +125,7 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
           borderBottomColor: colors.line,
         }}
       >
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.amber }} />
+        <PulseView period={1800} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.amber }} />
         <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.25, color: colors.amber }}>
           {L.appr_title}
         </Text>
@@ -146,28 +149,28 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
               </View>
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
+              <PressableScale
                 onPress={handleApprove}
                 disabled={isSubmitting}
                 style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: colors.sage, alignItems: 'center' }}
               >
                 <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.appr_approve}</Text>
-              </Pressable>
-              <Pressable
+              </PressableScale>
+              <PressableScale
                 onPress={handleReject}
                 disabled={isSubmitting}
                 style={{ paddingVertical: 12, paddingHorizontal: 15, borderRadius: 12, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
               >
                 <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.appr_reject}</Text>
-              </Pressable>
+              </PressableScale>
             </View>
-            <Pressable
+            <PressableScale
               onPress={() => setShowProposeInput(true)}
               disabled={isSubmitting}
               style={{ paddingVertical: 11, borderRadius: 12, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
             >
               <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.appr_propose}</Text>
-            </Pressable>
+            </PressableScale>
             {showProposeInput && (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <TextInput
@@ -177,13 +180,13 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
                   value={proposedStartsAt}
                   onChangeText={setProposedStartsAt}
                 />
-                <Pressable
+                <PressableScale
                   onPress={handleSendProposal}
                   disabled={isSubmitting}
                   style={{ paddingHorizontal: 15, justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.blue }}
                 >
                   <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send_proposal}</Text>
-                </Pressable>
+                </PressableScale>
               </View>
             )}
           </>
@@ -203,25 +206,25 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
                 value={regenerateInstruction}
                 onChangeText={setRegenerateInstruction}
               />
-              <Pressable
+              <PressableScale
                 onPress={handleRegenerate}
                 disabled={isSubmitting}
                 style={{ paddingHorizontal: 13, justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 }}
               >
                 <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{L.regen}</Text>
-              </Pressable>
+              </PressableScale>
             </View>
-            <Pressable
+            <PressableScale
               onPress={handleSend}
               disabled={isSubmitting}
               style={{ paddingVertical: 12, borderRadius: 12, backgroundColor: colors.sage, alignItems: 'center' }}
             >
               <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send}</Text>
-            </Pressable>
+            </PressableScale>
           </>
         )}
         {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not complete this action. Try again.</Text>}
       </View>
-    </View>
+    </FadeSlideIn>
   );
 }

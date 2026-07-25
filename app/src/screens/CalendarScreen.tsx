@@ -2,12 +2,13 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BookingSummary } from '../api/bookings';
 import { fetchBookings } from '../api/bookings';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { PressableScale, ScrIn } from '../components/anim';
 import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
 import type { CalendarStackParamList } from '../navigation/types';
@@ -87,78 +88,81 @@ export function CalendarScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 6, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>{tenant?.business_name ?? ' '}</Text>
-            <Text style={styles.title}>{L.calendar}</Text>
+        {/* Whole screen enters with the design's `scrIn .3s ease`. */}
+        <ScrIn style={styles.screen}>
+          {/* Header */}
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.eyebrow}>{tenant?.business_name ?? ' '}</Text>
+              <Text style={styles.title}>{L.calendar}</Text>
+            </View>
+            <View style={styles.toggle}>
+              <PressableScale onPress={() => setViewMode('day')} style={[styles.toggleBtn, viewMode === 'day' && styles.toggleBtnActive]}>
+                <Text style={[styles.toggleText, viewMode === 'day' && styles.toggleTextActive]}>{L.cal_day}</Text>
+              </PressableScale>
+              <PressableScale onPress={() => setViewMode('week')} style={[styles.toggleBtn, viewMode === 'week' && styles.toggleBtnActive]}>
+                <Text style={[styles.toggleText, viewMode === 'week' && styles.toggleTextActive]}>{L.cal_week}</Text>
+              </PressableScale>
+            </View>
           </View>
-          <View style={styles.toggle}>
-            <Pressable onPress={() => setViewMode('day')} style={[styles.toggleBtn, viewMode === 'day' && styles.toggleBtnActive]}>
-              <Text style={[styles.toggleText, viewMode === 'day' && styles.toggleTextActive]}>{L.cal_day}</Text>
-            </Pressable>
-            <Pressable onPress={() => setViewMode('week')} style={[styles.toggleBtn, viewMode === 'week' && styles.toggleBtnActive]}>
-              <Text style={[styles.toggleText, viewMode === 'week' && styles.toggleTextActive]}>{L.cal_week}</Text>
-            </Pressable>
-          </View>
-        </View>
 
-        {/* Date nav */}
-        <View style={styles.dateNav}>
-          <Pressable testID="cal-prev" onPress={() => setSelectedDate((d) => addDays(d, -step))} style={styles.navBtn}>
-            <Text style={styles.navGlyph}>‹</Text>
-          </Pressable>
-          <View style={styles.dateLabelRow}>
-            <Text style={styles.dateLabel}>{viewMode === 'day' ? dayLabel(selectedDate) : weekLabel(weekStart, weekEnd)}</Text>
-            {isToday && (
-              <View style={styles.todayPill}>
-                <Text style={styles.todayPillText}>{L.today}</Text>
-              </View>
-            )}
+          {/* Date nav */}
+          <View style={styles.dateNav}>
+            <PressableScale testID="cal-prev" scaleTo={0.9} onPress={() => setSelectedDate((d) => addDays(d, -step))} style={styles.navBtn}>
+              <Text style={styles.navGlyph}>‹</Text>
+            </PressableScale>
+            <View style={styles.dateLabelRow}>
+              <Text style={styles.dateLabel}>{viewMode === 'day' ? dayLabel(selectedDate) : weekLabel(weekStart, weekEnd)}</Text>
+              {isToday && (
+                <View style={styles.todayPill}>
+                  <Text style={styles.todayPillText}>{L.today}</Text>
+                </View>
+              )}
+            </View>
+            <PressableScale testID="cal-next" scaleTo={0.9} onPress={() => setSelectedDate((d) => addDays(d, step))} style={styles.navBtn}>
+              <Text style={styles.navGlyph}>›</Text>
+            </PressableScale>
           </View>
-          <Pressable testID="cal-next" onPress={() => setSelectedDate((d) => addDays(d, step))} style={styles.navBtn}>
-            <Text style={styles.navGlyph}>›</Text>
-          </Pressable>
-        </View>
 
-        {/* Body */}
-        {isLoading ? (
-          <View style={styles.center}>
-            <ActivityIndicator color={colors.sage} />
-          </View>
-        ) : isError ? (
-          <View style={styles.center}>
-            <Text style={styles.errorText}>Could not load bookings.</Text>
-          </View>
-        ) : viewMode === 'day' ? (
-          <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} />
-        ) : (
-          <WeekTimeline
-            weekDates={datesInWeek(weekStart)}
-            bookingsByDate={groupByLocalDate(data ?? [])}
-            selectedDate={selectedDate}
-            onPressBooking={goToBooking}
-            onPressDay={goToDay}
-          />
-        )}
+          {/* Body */}
+          {isLoading ? (
+            <View style={styles.center}>
+              <ActivityIndicator color={colors.sage} />
+            </View>
+          ) : isError ? (
+            <View style={styles.center}>
+              <Text style={styles.errorText}>Could not load bookings.</Text>
+            </View>
+          ) : viewMode === 'day' ? (
+            <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} />
+          ) : (
+            <WeekTimeline
+              weekDates={datesInWeek(weekStart)}
+              bookingsByDate={groupByLocalDate(data ?? [])}
+              selectedDate={selectedDate}
+              onPressBooking={goToBooking}
+              onPressDay={goToDay}
+            />
+          )}
 
-        {/* New booking */}
-        <View style={styles.newBookingWrap}>
-          <Pressable onPress={() => navigation.navigate('NewBooking', { initialDate: selectedDate })} style={styles.newBookingBtn}>
-            <Text style={styles.newBookingPlus}>+</Text>
-            <Text style={styles.newBookingText}>{L.new_booking}</Text>
-          </Pressable>
-        </View>
-
-        {/* Legend */}
-        <View style={styles.legend}>
-          <Text style={styles.legendTitle}>{L.states_title}</Text>
-          <View style={{ gap: 12 }}>
-            <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
-            <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
-            <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />
+          {/* New booking */}
+          <View style={styles.newBookingWrap}>
+            <PressableScale onPress={() => navigation.navigate('NewBooking', { initialDate: selectedDate })} style={styles.newBookingBtn}>
+              <Text style={styles.newBookingPlus}>+</Text>
+              <Text style={styles.newBookingText}>{L.new_booking}</Text>
+            </PressableScale>
           </View>
-        </View>
+
+          {/* Legend */}
+          <View style={styles.legend}>
+            <Text style={styles.legendTitle}>{L.states_title}</Text>
+            <View style={{ gap: 12 }}>
+              <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
+              <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
+              <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />
+            </View>
+          </View>
+        </ScrIn>
       </ScrollView>
     </View>
   );
@@ -183,6 +187,10 @@ function groupByLocalDate(bookings: BookingSummary[]): Record<string, BookingSum
 }
 
 const styles = StyleSheet.create({
+  // Design wraps the whole calendar in `animation:scrIn .3s ease;padding-bottom:16px`.
+  screen: {
+    paddingBottom: 16,
+  },
   header: {
     paddingHorizontal: 18,
     paddingTop: 6,
@@ -248,7 +256,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   navGlyph: {
-    fontSize: 18,
+    fontSize: 16,
     lineHeight: 20,
     color: colors.t2,
   },
@@ -260,7 +268,7 @@ const styles = StyleSheet.create({
   dateLabel: {
     fontSize: 15,
     fontFamily: fonts.bodySemibold,
-    letterSpacing: 0.1,
+    letterSpacing: 0.15,
     color: colors.tx,
   },
   todayPill: {

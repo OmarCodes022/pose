@@ -12,6 +12,7 @@ import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { deleteMessage, editMessage } from '../api/messageActions';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
+import { FadeSlideIn, PressableScale, PulseView, Ring } from '../components/anim';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Avatar } from '../components/Avatar';
 import { FlowProgress } from '../components/FlowProgress';
@@ -30,6 +31,7 @@ const L = {
   search_ph: 'Search in chat',
   search_none: 'No matches',
   type_ph: 'Type a message...',
+  ai_typing: 'writing a reply…',
 } as const;
 
 // Author -> bubble treatment. Customer bubbles sit left on --s1; the two
@@ -131,16 +133,21 @@ export function ConversationScreen() {
   const q = searchQuery.trim().toLowerCase();
   const visibleMessages = q ? data.messages.filter((m) => (m.content ?? '').toLowerCase().includes(q)) : data.messages;
   const lastCustomerMessage = [...data.messages].reverse().find((m) => m.author === 'customer' && !m.deleted_at)?.content ?? undefined;
+  // The "AI is replying" indicator: when the AI holds the conversation and
+  // the last thing said was the customer's, the agent is composing a reply.
+  const lastMessage = data.messages[data.messages.length - 1];
+  const showTyping = !searchOpen && data.ai_status === 'auto' && !!lastMessage && lastMessage.author === 'customer' && !lastMessage.deleted_at;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
+    <FadeSlideIn style={{ flex: 1, backgroundColor: colors.s0 }}>
       {header}
       <FlowProgress steps={data.flow_progress.steps} currentStep={data.flow_progress.current_step} completedSteps={data.flow_progress.completed_steps} />
       <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} client={client} onChanged={invalidate} />
       <ScrollView contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
-        {visibleMessages.map((message) => (
-          <MessageBubble key={message.message_id} message={message} conversationId={conversationId} client={client} onChanged={invalidate} />
+        {visibleMessages.map((message, i) => (
+          <MessageBubble key={message.message_id} index={i} message={message} conversationId={conversationId} client={client} onChanged={invalidate} />
         ))}
+        {showTyping && <TypingIndicator />}
         {searchOpen && q.length > 0 && visibleMessages.length === 0 && (
           <Text style={{ alignSelf: 'center', marginTop: 20, color: colors.t3, fontSize: 13, fontFamily: fonts.body }}>{L.search_none}</Text>
         )}
@@ -149,7 +156,41 @@ export function ConversationScreen() {
         <ApprovalCard conversationId={conversationId} draft={data.pending_draft} customerMessage={lastCustomerMessage} customerName={customerName} onActionComplete={invalidate} />
       )}
       <ComposeBar conversationId={conversationId} client={client} onSent={invalidate} bottomInset={insets.bottom} />
-    </View>
+    </FadeSlideIn>
+  );
+}
+
+// The animated "AI is replying" bubble (design: typingVisible). A sage,
+// right-aligned bubble with three pulseGlow dots (staggered 0/.2/.4s) and
+// the "writing a reply…" caption. Mirrors the agent-side bubble treatment.
+function TypingIndicator() {
+  return (
+    <FadeSlideIn fade={false} style={{ alignSelf: 'flex-end', alignItems: 'flex-end', gap: 3 }}>
+      <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: colors.sage }}>posé AI</Text>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          backgroundColor: colors.sageDim,
+          borderWidth: 1,
+          borderColor: 'rgba(168,198,160,0.32)',
+          borderTopLeftRadius: 20,
+          borderTopRightRadius: 20,
+          borderBottomRightRadius: 7,
+          borderBottomLeftRadius: 20,
+          paddingVertical: 11,
+          paddingHorizontal: 14,
+        }}
+      >
+        <View style={{ flexDirection: 'row', gap: 4 }}>
+          {[0, 200, 400].map((delay) => (
+            <PulseView key={delay} period={1200} delay={delay} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sage }} />
+          ))}
+        </View>
+        <Text style={{ fontSize: 11.5, color: colors.sage, fontFamily: fonts.body }}>{L.ai_typing}</Text>
+      </View>
+    </FadeSlideIn>
   );
 }
 
@@ -230,7 +271,10 @@ function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversa
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: dim, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accent }} />
+      <View style={{ width: 7, height: 7 }}>
+        {aiStatus === 'auto' && <Ring size={7} color={accent} />}
+        <PulseView period={2000} style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: accent }} />
+      </View>
       <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{label}</Text>
       {aiStatus === 'auto' ? (
         <StatusButton label="Take over" variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
@@ -244,7 +288,7 @@ function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversa
 function StatusButton({ label, variant, onPress, disabled }: { label: string; variant: 'outline' | 'filled'; onPress: () => void; disabled?: boolean }) {
   const filled = variant === 'filled';
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       disabled={disabled}
       style={{
@@ -258,7 +302,7 @@ function StatusButton({ label, variant, onPress, disabled }: { label: string; va
       }}
     >
       <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: filled ? colors.bg : colors.tx }}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -316,9 +360,9 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
         <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{L.channel}</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-        <Pressable onPress={() => void handleAttachImage()} disabled={isSending} accessibilityLabel="Attach" hitSlop={6} style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
+        <PressableScale onPress={() => void handleAttachImage()} disabled={isSending} accessibilityLabel="Attach" hitSlop={6} style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 23, color: colors.t2, marginTop: -2 }}>+</Text>
-        </Pressable>
+        </PressableScale>
         <TextInput
           style={{ flex: 1, minHeight: 40, maxHeight: 110, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, fontSize: 14, color: colors.tx, fontFamily: fonts.body }}
           placeholder={L.type_ph}
@@ -327,20 +371,20 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
           onChangeText={setText}
           multiline
         />
-        <Pressable
+        <PressableScale
           onPress={() => void handleSend()}
           disabled={!canSend}
           accessibilityLabel="Send"
           style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: canSend ? colors.sage : colors.s1, borderWidth: canSend ? 0 : 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
         >
           <Text style={{ fontSize: 19, fontFamily: fonts.bodyBold, color: canSend ? colors.bg : colors.t3, marginTop: -2 }}>→</Text>
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );
 }
 
-function MessageBubble({ message, conversationId, client, onChanged }: { message: ConversationMessage; conversationId: string; client: ApiClient; onChanged: () => void }) {
+function MessageBubble({ message, index, conversationId, client, onChanged }: { message: ConversationMessage; index: number; conversationId: string; client: ApiClient; onChanged: () => void }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(message.content ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -401,7 +445,7 @@ function MessageBubble({ message, conversationId, client, onChanged }: { message
   }
 
   return (
-    <View style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
+    <FadeSlideIn fade={false} delay={Math.min(index, 8) * 45} style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
       {b.label && !deleted && (
         <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: b.labelColor, alignSelf: 'flex-end' }}>{b.label}</Text>
       )}
@@ -435,7 +479,7 @@ function MessageBubble({ message, conversationId, client, onChanged }: { message
           <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: colors.t3, lineHeight: 11, marginLeft: 1 }}>{message.wa_message_id ? '✓✓' : '✓'}</Text>
         )}
       </View>
-    </View>
+    </FadeSlideIn>
   );
 }
 

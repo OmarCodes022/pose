@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createService, fetchServices, updateService, type Service, type ServiceLabel } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
+import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
@@ -171,17 +172,20 @@ function ServiceForm({
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <Header
-        title={existing ? L.svc_edit : L.svc_new}
-        onBack={onBack}
-        insetTop={insets.top}
-        right={
-          <Pressable testID="save-service-header" onPress={() => void handleSave()} disabled={!canSave} style={{ paddingVertical: 6, paddingHorizontal: 8 }}>
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSave ? colors.sage : colors.t3 }}>{L.save}</Text>
-          </Pressable>
-        }
-      />
-      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 24 + insets.bottom, gap: 16 }} showsVerticalScrollIndicator={false}>
+      <Entrance>
+        <Header
+          title={existing ? L.svc_edit : L.svc_new}
+          onBack={onBack}
+          insetTop={insets.top}
+          right={
+            <PressableScale testID="save-service-header" onPress={() => void handleSave()} disabled={!canSave} baseOpacity={canSave ? 1 : 0.999} style={{ paddingVertical: 6, paddingHorizontal: 8 }}>
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSave ? colors.sage : colors.t3 }}>{L.save}</Text>
+            </PressableScale>
+          }
+        />
+      </Entrance>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
+        <Entrance style={{ gap: 16 }} delay={60}>
         {/* Name & description — one row per language (SPEC.md 10.5) */}
         <View style={{ gap: 8 }}>
           <SectionLabel text={L.svc_labels} />
@@ -216,9 +220,9 @@ function ServiceForm({
               />
             </View>
           ))}
-          <Pressable onPress={addRow} style={{ paddingVertical: 4 }}>
+          <PressableScale onPress={addRow} style={{ paddingVertical: 4, alignSelf: 'flex-start' }}>
             <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.sage }}>+ Add language</Text>
-          </Pressable>
+          </PressableScale>
         </View>
 
         {/* Duration / Buffer / Price */}
@@ -257,25 +261,27 @@ function ServiceForm({
 
         {/* Active toggle (edit only — a new service is active by default) */}
         {existing && (
-          <Pressable
+          <PressableScale
             onPress={() => setActive((v) => !v)}
+            activeScale={0.99}
             style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
           >
             <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.svc_active_toggle}</Text>
             <Toggle on={active} />
-          </Pressable>
+          </PressableScale>
         )}
 
         {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not save this service. Try again.</Text>}
 
-        <Pressable
+        <PressableScale
           testID="save-service"
           onPress={() => void handleSave()}
           disabled={!canSave}
           style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
         >
           <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
-        </Pressable>
+        </PressableScale>
+        </Entrance>
       </ScrollView>
     </View>
   );
@@ -286,12 +292,20 @@ function SectionLabel({ text }: { text: string }) {
 }
 
 // The design's pill toggle: sage track + white knob when on, s3 + left knob
-// when off. Used across the settings screens.
+// when off. Used across the settings screens. The knob slides and the track
+// colour cross-fades on change (see AnimatedToggle).
 export function Toggle({ on }: { on: boolean }) {
   return (
-    <View style={{ width: 46, height: 27, borderRadius: radius.xl, backgroundColor: on ? colors.sage : colors.s3, padding: 2.5, flexDirection: 'row', justifyContent: on ? 'flex-end' : 'flex-start' }}>
-      <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: colors.white }} />
-    </View>
+    <AnimatedToggle
+      on={on}
+      width={46}
+      height={27}
+      knobSize={22}
+      padding={2.5}
+      trackOn={colors.sage}
+      trackOff={colors.s3}
+      knobColor={colors.white}
+    />
   );
 }
 

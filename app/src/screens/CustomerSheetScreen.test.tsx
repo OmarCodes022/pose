@@ -69,6 +69,16 @@ describe('CustomerSheetScreen', () => {
     expect(screen.getByTestId('notes-input').props.value).toBe('Prefers evenings');
   });
 
+  it('mounts the staggered scrIn entrance wrapper around the header', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
+
+    await renderCustomerSheet();
+
+    // The header is wrapped in the ScrIn entrance animation; assert the
+    // animated wrapper mounts (frame-by-frame motion is not asserted).
+    await waitFor(() => expect(screen.getByTestId('customer-header')).toBeTruthy());
+  });
+
   it('shows an error state when the request fails', async () => {
     (fetchCustomerDetail as jest.Mock).mockRejectedValue(new Error('network error'));
 

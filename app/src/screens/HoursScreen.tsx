@@ -2,7 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   createException,
@@ -14,6 +14,7 @@ import {
   type WeeklyRule,
 } from '../api/availability';
 import { useApiClient } from '../api/useApiClient';
+import { Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
@@ -77,37 +78,48 @@ export function HoursScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <Header title={L.set_hours} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      <Entrance>
+        <Header title={L.set_hours} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      </Entrance>
       {isLoading ? (
-        <View style={{ paddingVertical: 48, alignItems: 'center' }}>
+        <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>
           <ActivityIndicator color={colors.sage} />
-        </View>
+        </Entrance>
       ) : isError || !data ? (
-        <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+        <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
           <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load hours.</Text>
-        </View>
+        </Entrance>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
-          <SectionLabel text={L.hours_weekly} style={{ paddingTop: 16 }} />
+          <Entrance>
+            <SectionLabel text={L.hours_weekly} style={{ paddingTop: 16 }} />
+          </Entrance>
           <View style={{ paddingHorizontal: 18 }}>
             {WEEKDAY_LABELS.map((label, weekday) => (
-              <WeekdaySection
-                key={weekday}
-                label={label}
-                weekday={weekday}
-                rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)}
-                client={client}
-                onChanged={invalidate}
-              />
+              <Entrance key={weekday} delay={40 + weekday * 35}>
+                <WeekdaySection
+                  label={label}
+                  weekday={weekday}
+                  rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)}
+                  client={client}
+                  onChanged={invalidate}
+                />
+              </Entrance>
             ))}
           </View>
 
-          <SectionLabel text={L.hours_exceptions} style={{ paddingTop: 20 }} />
+          <Entrance delay={40 + WEEKDAY_LABELS.length * 35}>
+            <SectionLabel text={L.hours_exceptions} style={{ paddingTop: 20 }} />
+          </Entrance>
           <View style={{ paddingHorizontal: 18, gap: 9 }}>
-            {data.exceptions.map((exception) => (
-              <ExceptionRow key={exception.exception_id} exception={exception} client={client} onChanged={invalidate} />
+            {data.exceptions.map((exception, index) => (
+              <Entrance key={exception.exception_id} delay={40 + (WEEKDAY_LABELS.length + index) * 35}>
+                <ExceptionRow exception={exception} client={client} onChanged={invalidate} />
+              </Entrance>
             ))}
-            <AddExceptionForm client={client} onChanged={invalidate} />
+            <Entrance delay={40 + (WEEKDAY_LABELS.length + data.exceptions.length) * 35}>
+              <AddExceptionForm client={client} onChanged={invalidate} />
+            </Entrance>
           </View>
         </ScrollView>
       )}
@@ -166,9 +178,9 @@ function WeekdaySection({
                 <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.tx }}>
                   {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)}
                 </Text>
-                <Pressable onPress={() => void handleRemove(rule.rule_id)} hitSlop={6}>
+                <PressableScale onPress={() => void handleRemove(rule.rule_id)} hitSlop={6}>
                   <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.t3 }}>Remove</Text>
-                </Pressable>
+                </PressableScale>
               </View>
             ))
           )}
@@ -176,9 +188,9 @@ function WeekdaySection({
         <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
           <TextInput style={timeInputStyle} placeholder="09:00" placeholderTextColor={colors.t3} value={startTime} onChangeText={setStartTime} />
           <TextInput style={timeInputStyle} placeholder="18:00" placeholderTextColor={colors.t3} value={endTime} onChangeText={setEndTime} />
-          <Pressable onPress={() => void handleAdd()} disabled={isSubmitting} hitSlop={6} style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.line2 }}>
+          <PressableScale onPress={() => void handleAdd()} disabled={isSubmitting} hitSlop={6} style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.line2 }}>
             <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.sage }}>Add</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       </View>
     </View>
@@ -227,9 +239,9 @@ function ExceptionRow({
         >
           {closed ? L.closed_day : 'Modified'}
         </Text>
-        <Pressable onPress={() => void handleRemove()} hitSlop={6}>
+        <PressableScale onPress={() => void handleRemove()} hitSlop={6}>
           <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.t3 }}>Remove</Text>
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );
@@ -269,22 +281,22 @@ function AddExceptionForm({ client, onChanged }: { client: ReturnType<typeof use
         <KindChip label="Modified" active={kind === 'modified'} onPress={() => setKind('modified')} />
       </View>
       {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this exception. Try again.</Text>}
-      <Pressable
+      <PressableScale
         onPress={() => void handleAdd()}
         disabled={isSubmitting}
         style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
       >
         <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add exception</Text>
-      </Pressable>
+      </PressableScale>
     </View>
   );
 }
 
 function KindChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.s1, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 }}>
+    <PressableScale onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.s1, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 }}>
       <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

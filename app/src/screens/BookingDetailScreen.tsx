@@ -2,18 +2,22 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
+import { PressableScale, SheetUp } from '../components/anim';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
-// Booking detail, ported from the posé booking sheet (bkOpen): a status
-// pill, serif customer name, service, sage "when", then Confirm / Open
-// chat / View contact / Reschedule / Cancel actions. SPEC.md 10.4 - the
-// provider is never blocked by the AI flow.
+// Booking detail, ported from the posé booking sheet (bkOpen): the design
+// presents it as a bottom sheet that slides up over a scrim, not a full
+// page. So we render a dim scrim (tap to dismiss) with a grabber-topped
+// card anchored to the bottom, animated in with `sheetUp .22s ease`.
+// Inside: a status pill, serif customer name, service, sage "when", then
+// Confirm / Open chat / View contact / Reschedule / Cancel actions.
+// SPEC.md 10.4 - the provider is never blocked by the AI flow.
 const L = {
   title: 'Booking',
   confirm: 'Confirm booking',
@@ -47,34 +51,25 @@ export function BookingDetailScreen() {
   const queryKey = ['booking', bookingId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
 
-  const header = (
-    <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.s0 }}>
-      <Pressable onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
-      </Pressable>
-      <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.title}</Text>
-    </View>
-  );
+  const closeSheet = () => navigation.goBack();
 
   if (isLoading) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-        {header}
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
+        <View style={styles.centerPad}>
           <ActivityIndicator color={colors.sage} />
         </View>
-      </View>
+      </Sheet>
     );
   }
 
   if (isError || !data) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-        {header}
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load this booking.</Text>
+      <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
+        <View style={styles.centerPad}>
+          <Text style={styles.errorText}>Could not load this booking.</Text>
         </View>
-      </View>
+      </Sheet>
     );
   }
 
@@ -84,24 +79,22 @@ export function BookingDetailScreen() {
   const onChanged = () => void queryClient.invalidateQueries({ queryKey });
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      {header}
-      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 32, gap: 18 }} showsVerticalScrollIndicator={false}>
-        <View style={{ gap: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3 }}>{L.title}</Text>
-            <View style={{ backgroundColor: status.bg, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8 }}>
-              <Text testID="booking-status" accessibilityLabel={data.state} style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.4, textTransform: 'uppercase', color: status.color }}>{status.label}</Text>
-            </View>
+    <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
+        <View style={styles.eyebrowRow}>
+          <Text style={styles.eyebrow}>{L.title}</Text>
+          <View style={[styles.pill, { backgroundColor: status.bg }]}>
+            <Text testID="booking-status" accessibilityLabel={data.state} style={[styles.pillText, { color: status.color }]}>
+              {status.label}
+            </Text>
           </View>
-          <Pressable onPress={() => navigation.navigate('CustomerSheet', { customerId: data.customer_id, customerName: data.customer_name ?? 'Unknown' })}>
-            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color: colors.tx }}>{data.customer_name ?? 'Unknown'}</Text>
-          </Pressable>
-          <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{data.service_name ?? 'Unknown service'}</Text>
-          <Text style={{ fontSize: 13.5, color: colors.sage, fontFamily: fonts.bodySemibold }}>
-            {whenFormatter.format(new Date(data.starts_at))}
-          </Text>
         </View>
+
+        <Pressable onPress={() => navigation.navigate('CustomerSheet', { customerId: data.customer_id, customerName: data.customer_name ?? 'Unknown' })}>
+          <Text style={styles.name}>{data.customer_name ?? 'Unknown'}</Text>
+        </Pressable>
+        <Text style={styles.service}>{data.service_name ?? 'Unknown service'}</Text>
+        <Text style={styles.when}>{whenFormatter.format(new Date(data.starts_at))}</Text>
 
         <BookingActions
           bookingId={bookingId}
@@ -114,15 +107,30 @@ export function BookingDetailScreen() {
           onChanged={onChanged}
         />
 
-        <View style={{ gap: 6 }}>
-          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3 }}>History</Text>
+        <View style={styles.historyBlock}>
+          <Text style={styles.historyTitle}>History</Text>
           {data.state_history.map((entry, index) => (
-            <Text key={`${entry.state}-${index}`} style={{ fontSize: 12.5, color: colors.t3, fontFamily: fonts.body }}>
+            <Text key={`${entry.state}-${index}`} style={styles.historyRow}>
               {entry.state} · {entry.actor} · {dateTimeFormatter.format(new Date(entry.at))}
             </Text>
           ))}
         </View>
       </ScrollView>
+    </Sheet>
+  );
+}
+
+// Scrim + bottom-anchored card with the design's grabber handle and
+// `sheetUp` entrance. The scrim behind is tappable to dismiss (mirrors
+// the prototype's full-bleed close button under the sheet).
+function Sheet({ children, onClose, insetBottom }: { children: ReactNode; onClose: () => void; insetBottom: number }) {
+  return (
+    <View style={styles.scrim}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close booking" />
+      <SheetUp style={[styles.sheet, { paddingBottom: 18 + insetBottom }]}>
+        <View style={styles.grabber} />
+        {children}
+      </SheetUp>
     </View>
   );
 }
@@ -167,11 +175,11 @@ function BookingActions({
   }
 
   return (
-    <View style={{ gap: 9 }}>
+    <View style={styles.actions}>
       {canConfirm && (
         <PrimaryButton label={L.confirm} disabled={isSubmitting} onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'confirmed' }))} />
       )}
-      <View style={{ flexDirection: 'row', gap: 9 }}>
+      <View style={styles.actionRow}>
         {conversationId && (
           <SecondaryButton
             label={L.chat}
@@ -182,9 +190,9 @@ function BookingActions({
       </View>
       <OutlineButton label={L.reschedule} disabled={isSubmitting || isCancelled} onPress={() => setShowReschedule(true)} />
       {showReschedule && (
-        <View style={{ gap: 8 }}>
+        <View style={styles.rescheduleBox}>
           <TextInput
-            style={{ backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, padding: 12, fontSize: 14, color: colors.tx, fontFamily: fonts.body }}
+            style={styles.rescheduleInput}
             placeholder="2026-03-06T10:00:00+00:00"
             placeholderTextColor={colors.t3}
             value={newStartsAt}
@@ -194,35 +202,206 @@ function BookingActions({
         </View>
       )}
       {!isCancelled && (
-        <Pressable onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'cancelled_manual' }))} disabled={isSubmitting} style={{ paddingVertical: 12, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.cancel}</Text>
-        </Pressable>
+        <PressableScale onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'cancelled_manual' }))} disabled={isSubmitting} style={styles.cancelBtn}>
+          <Text style={styles.cancelText}>{L.cancel}</Text>
+        </PressableScale>
       )}
-      {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not complete this action. Try again.</Text>}
+      {hasError && <Text style={styles.actionError}>Could not complete this action. Try again.</Text>}
     </View>
   );
 }
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: colors.sage, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
-      <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{label}</Text>
-    </Pressable>
+    <PressableScale onPress={onPress} disabled={disabled} restOpacity={disabled ? 0.5 : 1} style={styles.primaryBtn}>
+      <Text style={styles.primaryText}>{label}</Text>
+    </PressableScale>
   );
 }
 
 function SecondaryButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={{ flex: 1, paddingVertical: 12, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
-      <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{label}</Text>
-    </Pressable>
+    <PressableScale onPress={onPress} style={styles.secondaryBtn}>
+      <Text style={styles.secondaryText}>{label}</Text>
+    </PressableScale>
   );
 }
 
 function OutlineButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', opacity: disabled ? 0.5 : 1 }}>
-      <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{label}</Text>
-    </Pressable>
+    <PressableScale onPress={onPress} disabled={disabled} restOpacity={disabled ? 0.5 : 1} style={styles.outlineBtn}>
+      <Text style={styles.outlineText}>{label}</Text>
+    </PressableScale>
   );
 }
+
+const styles = StyleSheet.create({
+  scrim: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(5,5,5,0.55)',
+  },
+  sheet: {
+    maxHeight: '92%',
+    backgroundColor: colors.s2,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderTopColor: colors.line2,
+    paddingTop: 8,
+    paddingHorizontal: 16,
+  },
+  grabber: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.line2,
+    alignSelf: 'center',
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  scroll: {
+    flexShrink: 1,
+  },
+  scrollBody: {
+    paddingBottom: 4,
+  },
+  centerPad: {
+    paddingVertical: 40,
+    alignItems: 'center',
+  },
+  errorText: {
+    color: colors.t2,
+    fontFamily: fonts.body,
+  },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  eyebrow: {
+    fontSize: 12.5,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    color: colors.t3,
+  },
+  pill: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  pillText: {
+    fontSize: 11,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.33,
+    textTransform: 'uppercase',
+  },
+  name: {
+    fontFamily: fonts.serifMedium,
+    fontSize: 22,
+    color: colors.tx,
+  },
+  service: {
+    fontSize: 13.5,
+    color: colors.t2,
+    fontFamily: fonts.body,
+    marginTop: 3,
+  },
+  when: {
+    fontSize: 13.5,
+    color: colors.sage,
+    fontFamily: fonts.bodySemibold,
+    marginTop: 6,
+  },
+  actions: {
+    marginTop: 16,
+    gap: 9,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 9,
+  },
+  rescheduleBox: {
+    gap: 8,
+  },
+  rescheduleInput: {
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 14,
+    color: colors.tx,
+    fontFamily: fonts.body,
+  },
+  primaryBtn: {
+    paddingVertical: 13,
+    borderRadius: 13,
+    backgroundColor: colors.sage,
+    alignItems: 'center',
+  },
+  primaryText: {
+    fontSize: 14.5,
+    fontFamily: fonts.bodyBold,
+    color: colors.bg,
+  },
+  secondaryBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 13,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    alignItems: 'center',
+  },
+  secondaryText: {
+    fontSize: 13.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.tx,
+  },
+  outlineBtn: {
+    paddingVertical: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    alignItems: 'center',
+  },
+  outlineText: {
+    fontSize: 13.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.t2,
+  },
+  cancelBtn: {
+    paddingVertical: 12,
+    borderRadius: 13,
+    alignItems: 'center',
+  },
+  cancelText: {
+    fontSize: 13.5,
+    fontFamily: fonts.bodySemibold,
+    color: colors.danger,
+  },
+  actionError: {
+    fontSize: 13.5,
+    color: colors.danger,
+    fontFamily: fonts.body,
+  },
+  historyBlock: {
+    marginTop: 18,
+    gap: 6,
+  },
+  historyTitle: {
+    fontSize: 11,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    color: colors.t3,
+  },
+  historyRow: {
+    fontSize: 12.5,
+    color: colors.t3,
+    fontFamily: fonts.body,
+  },
+});

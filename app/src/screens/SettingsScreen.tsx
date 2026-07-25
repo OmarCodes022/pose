@@ -2,14 +2,19 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus, type WaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
+import { AnimatedToggle, FadeSlideIn, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
+
+// Per-group entrance delays (ms) that reproduce the design's staggered
+// scrIn as the settings list mounts, top to bottom.
+const STAGGER = 55;
 
 // Settings home, ported 1:1 from the posé prototype (isSettings screen):
 // eyebrow + serif title, a profile card, the app-language row, the AI
@@ -88,15 +93,16 @@ export function SettingsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 6, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         {/* Header */}
-        <View style={{ paddingHorizontal: 18, paddingBottom: 14 }}>
+        <FadeSlideIn delay={0} style={{ paddingHorizontal: 18, paddingBottom: 14 }}>
           <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.76, textTransform: 'uppercase', color: colors.t3 }}>
             {businessName}
           </Text>
           <Text style={{ fontFamily: fonts.serifMedium, fontSize: 31, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.settings}</Text>
-        </View>
+        </FadeSlideIn>
 
         {/* Profile card */}
-        <View
+        <FadeSlideIn
+          delay={STAGGER}
           style={{ marginHorizontal: 18, marginBottom: 18, padding: 15, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 13 }}
         >
           <View style={{ width: 50, height: 50, borderRadius: radius.round, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
@@ -106,63 +112,73 @@ export function SettingsScreen() {
             <Text numberOfLines={1} style={{ fontSize: 16.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{businessName}</Text>
             <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{tenant?.owner_name ?? L.profile_role}</Text>
           </View>
-        </View>
+        </FadeSlideIn>
 
         {/* App language */}
-        <Card style={{ marginBottom: 20 }}>
-          <Row
-            onPress={() => navigation.navigate('AppLanguage')}
-            icon={<GlobeIcon />}
-            title={L.app_language}
-            trailing={<Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.bodySemibold }}>{appLang}</Text>}
-          />
-        </Card>
+        <FadeSlideIn delay={STAGGER * 2}>
+          <Card style={{ marginBottom: 20 }}>
+            <Row
+              onPress={() => navigation.navigate('AppLanguage')}
+              icon={<GlobeIcon />}
+              title={L.app_language}
+              trailing={<Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.bodySemibold }}>{appLang}</Text>}
+            />
+          </Card>
+        </FadeSlideIn>
 
         {/* AI kill switch */}
-        {tenant && <KillSwitchCard client={client} tenant={tenant} />}
+        {tenant && (
+          <FadeSlideIn delay={STAGGER * 3}>
+            <KillSwitchCard client={client} tenant={tenant} />
+          </FadeSlideIn>
+        )}
 
         {/* Your studio */}
-        <SectionLabel>{L.set_business}</SectionLabel>
-        <Card style={{ marginBottom: 18 }}>
-          <Row onPress={() => navigation.navigate('Services')} icon={<CircleIcon dim={colors.sageDim} hue={colors.sage} />} title={L.set_services} sub={L.set_services_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('Hours')} icon={<ClockIcon />} title={L.set_hours} sub={L.set_hours_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('FlowEditor')} icon={<FlowIcon />} title={L.set_flow} sub={L.set_flow_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('TenantSettings')} icon={<BubbleIcon />} title={L.set_ai} sub={L.set_ai_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('Address')} icon={<PinIcon />} title={L.set_addr} sub={L.set_addr_sub} />
-        </Card>
+        <FadeSlideIn delay={STAGGER * 4}>
+          <SectionLabel>{L.set_business}</SectionLabel>
+          <Card style={{ marginBottom: 18 }}>
+            <Row onPress={() => navigation.navigate('Services')} icon={<CircleIcon dim={colors.sageDim} hue={colors.sage} />} title={L.set_services} sub={L.set_services_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('Hours')} icon={<ClockIcon />} title={L.set_hours} sub={L.set_hours_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('FlowEditor')} icon={<FlowIcon />} title={L.set_flow} sub={L.set_flow_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('TenantSettings')} icon={<BubbleIcon />} title={L.set_ai} sub={L.set_ai_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('Address')} icon={<PinIcon />} title={L.set_addr} sub={L.set_addr_sub} />
+          </Card>
+        </FadeSlideIn>
 
         {/* Connection & data */}
-        <SectionLabel>{L.set_connection}</SectionLabel>
-        <Card style={{ marginBottom: 22 }}>
-          <Row
-            onPress={() => navigation.navigate('WhatsAppStatus')}
-            icon={<WhatsAppIcon />}
-            title={L.set_wa}
-            trailing={
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: ws.color }} />
-                <Text style={{ fontSize: 12, color: ws.color, fontFamily: fonts.bodySemibold }}>{ws.label}</Text>
-              </View>
-            }
-          />
-          <Divider />
-          <Row onPress={() => navigation.navigate('SmsSettings')} icon={<SmsIcon />} title={L.set_sms} sub={L.set_sms_sub} />
-          <Divider />
-          <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={L.set_privacy} sub={L.set_privacy_sub} />
-        </Card>
+        <FadeSlideIn delay={STAGGER * 5}>
+          <SectionLabel>{L.set_connection}</SectionLabel>
+          <Card style={{ marginBottom: 22 }}>
+            <Row
+              onPress={() => navigation.navigate('WhatsAppStatus')}
+              icon={<WhatsAppIcon />}
+              title={L.set_wa}
+              trailing={
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: ws.color }} />
+                  <Text style={{ fontSize: 12, color: ws.color, fontFamily: fonts.bodySemibold }}>{ws.label}</Text>
+                </View>
+              }
+            />
+            <Divider />
+            <Row onPress={() => navigation.navigate('SmsSettings')} icon={<SmsIcon />} title={L.set_sms} sub={L.set_sms_sub} />
+            <Divider />
+            <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={L.set_privacy} sub={L.set_privacy_sub} />
+          </Card>
+        </FadeSlideIn>
 
         {/* Sign out */}
-        <View style={{ alignItems: 'center' }}>
-          <Pressable onPress={() => void signOut()} style={{ paddingVertical: 8, paddingHorizontal: 16 }}>
+        <FadeSlideIn delay={STAGGER * 6} style={{ alignItems: 'center' }}>
+          <PressableScale onPress={() => void signOut()} style={{ paddingVertical: 8, paddingHorizontal: 16 }}>
             <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.sign_out}</Text>
-          </Pressable>
-        </View>
+          </PressableScale>
+        </FadeSlideIn>
       </ScrollView>
     </View>
   );
@@ -195,14 +211,7 @@ function KillSwitchCard({ client, tenant }: { client: ReturnType<typeof useApiCl
         <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.kill_switch}</Text>
         <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, fontFamily: fonts.body }}>{L.kill_switch_sub}</Text>
       </View>
-      <Pressable
-        testID="ai-kill-switch"
-        onPress={() => void toggle()}
-        disabled={submitting}
-        style={{ width: 46, height: 27, borderRadius: radius.xl, backgroundColor: on ? colors.sage : colors.s3, padding: 2.5, flexDirection: 'row', justifyContent: on ? 'flex-end' : 'flex-start' }}
-      >
-        <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: colors.white }} />
-      </Pressable>
+      <AnimatedToggle testID="ai-kill-switch" value={on} onPress={() => void toggle()} disabled={submitting} />
     </View>
   );
 }
@@ -229,7 +238,7 @@ function Divider() {
 
 function Row({ onPress, icon, title, sub, trailing }: { onPress: () => void; icon: ReactNode; title: string; sub?: string; trailing?: ReactNode }) {
   return (
-    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, paddingHorizontal: 15 }}>
+    <PressableScale onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, paddingHorizontal: 15 }}>
       {icon}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{title}</Text>
@@ -237,7 +246,7 @@ function Row({ onPress, icon, title, sub, trailing }: { onPress: () => void; ico
       </View>
       {trailing}
       <Text style={{ color: colors.t3, fontSize: 19, marginLeft: 7 }}>›</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

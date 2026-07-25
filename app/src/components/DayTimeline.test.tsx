@@ -74,4 +74,15 @@ describe('DayTimeline', () => {
 
     expect(screen.getByLabelText('tentative')).toBeTruthy();
   });
+
+  it('renders an awaiting booking with its pulsing status dot', async () => {
+    await render(
+      <DayTimeline
+        bookings={[booking({ booking_id: 'b1', starts_at: '2026-03-05T09:00:00', ends_at: '2026-03-05T09:30:00', state: 'awaiting' })]}
+        onPressBooking={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText('awaiting')).toBeTruthy();
+  });
 });

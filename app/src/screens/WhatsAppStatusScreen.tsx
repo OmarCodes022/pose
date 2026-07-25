@@ -2,13 +2,14 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { ApiError } from '../api/client';
 import type { SettingsStackParamList } from '../navigation/types';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
+import { PressableScale, Ring, ScreenIn } from '../components/anim';
 import { colors, fonts, radius } from '../theme';
 
 // WhatsApp link/status, ported from the posé prototype (isWhatsApp
@@ -85,9 +86,9 @@ function Header({ insets }: { insets: EdgeInsets }) {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'WhatsAppStatus'>>();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <Pressable onPress={() => navigation.goBack()} hitSlop={8} style={styles.backButton}>
+      <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={styles.backButton}>
         <Text style={styles.backIcon}>‹</Text>
-      </Pressable>
+      </PressableScale>
       <Text style={styles.headerTitle}>WhatsApp</Text>
     </View>
   );
@@ -98,13 +99,13 @@ function Header({ insets }: { insets: EdgeInsets }) {
 function ActionButton({ title, onPress, disabled, variant = 'solid' }: { title: string; onPress: () => void; disabled?: boolean; variant?: 'solid' | 'outline' }) {
   const solid = variant === 'solid';
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       disabled={disabled}
       style={[solid ? styles.btnSolid : styles.btnOutline, disabled && styles.btnDisabled]}
     >
       <Text style={solid ? styles.btnSolidText : styles.btnOutlineText}>{title}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -151,12 +152,14 @@ function PairingCodeView({
 
   const expired = secondsLeft <= 0;
 
+  // Keyed on the code by the parent, so a genuinely new code remounts
+  // this view and replays the scrIn entrance on the code card.
   return (
-    <View style={styles.hero}>
+    <ScreenIn style={styles.hero}>
       <Text style={styles.heroTitle}>Enter this code in WhatsApp</Text>
       <Text style={styles.heroSub}>WhatsApp - Linked devices - Link with phone number</Text>
       {phoneNumber ? <Text style={styles.pairingForNumber}>Linking {phoneNumber}</Text> : null}
-      <View style={styles.codeCard}>
+      <ScreenIn style={styles.codeCard} delay={90} distance={10}>
         <Text style={[styles.pairingCode, expired && styles.pairingCodeExpired]}>{code}</Text>
         {!expired ? (
           <Text style={styles.countdown}>Expires in {secondsLeft}s</Text>
@@ -166,8 +169,8 @@ function PairingCodeView({
             <Text style={styles.heroSub}>Code expired - getting a new one...</Text>
           </View>
         )}
-      </View>
-    </View>
+      </ScreenIn>
+    </ScreenIn>
   );
 }
 
@@ -224,9 +227,11 @@ function StatusIcon({ status }: { status: string | null }) {
     );
   }
   if (status === 'linked') {
+    // The design draws an expanding, fading sage ring behind the linked
+    // check (animation:ring 2.6s) instead of a static border.
     return (
       <View style={[styles.iconRing, { backgroundColor: colors.sageDim }]}>
-        <View style={styles.iconRingBorder} />
+        <Ring color={colors.sage} borderWidth={2} duration={2600} />
         <Text style={styles.checkMark}>✓</Text>
       </View>
     );
@@ -283,11 +288,14 @@ export function WhatsAppStatusScreen() {
     }
   }, [client, queryClient, phoneNumber]);
 
+  // The design wraps the whole WhatsApp screen in a scrIn entrance; the
+  // ScreenIn sits at a stable position in the tree so it plays once on
+  // mount and not on every 3s status poll.
   const frame = (children: ReactNode) => (
     <View style={styles.screen}>
       <Header insets={insets} />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        {children}
+        <ScreenIn>{children}</ScreenIn>
       </ScrollView>
     </View>
   );
@@ -496,16 +504,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.round,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  iconRingBorder: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderRadius: radius.round,
-    borderWidth: 2,
-    borderColor: colors.sage,
   },
   checkMark: {
     color: colors.sage,

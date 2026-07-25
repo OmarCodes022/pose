@@ -102,6 +102,15 @@ describe('BookingDetailScreen', () => {
     await waitFor(() => expect(screen.getByText('Could not load this booking.')).toBeTruthy());
   });
 
+  it('presents the booking as a dismissable bottom sheet', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
+
+    await renderBookingDetail();
+
+    // The sheet chrome (scrim close target) is present once loaded.
+    await waitFor(() => expect(screen.getByLabelText('Close booking')).toBeTruthy());
+  });
+
   it('tapping the customer button navigates to the customer sheet', async () => {
     (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
 

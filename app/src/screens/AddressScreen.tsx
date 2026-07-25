@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { AnimatedToggle, FadeSlideIn } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { colors, fonts, radius } from '../theme';
 
@@ -43,27 +44,21 @@ export function AddressScreen() {
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <ScreenHeader title={L.title} />
       <ScrollView contentContainerStyle={{ padding: 18, gap: 16, paddingBottom: 32 }}>
-        <View>
-          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.studio}</Text>
+        <FadeSlideIn delay={0}>
+          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.studio}</Text>
           <TextInput style={fieldStyle} value={address} onChangeText={setAddress} onEndEditing={() => { if (address !== (data?.business_address ?? '')) void save({ business_address: address.trim() || null }); }} placeholder="12 rue des Lilas, 75011 Paris" placeholderTextColor={colors.t3} />
-        </View>
-        <View>
-          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.access}</Text>
+        </FadeSlideIn>
+        <FadeSlideIn delay={60}>
+          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.access}</Text>
           <TextInput style={[fieldStyle, { minHeight: 76, textAlignVertical: 'top' }]} value={access} onChangeText={setAccess} onEndEditing={() => { if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null }); }} multiline placeholder="Digicode, floor, which door…" placeholderTextColor={colors.t3} />
-        </View>
-        <View style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 15 }}>
+        </FadeSlideIn>
+        <FadeSlideIn delay={120} style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 15 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <Text style={{ flex: 1, fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.share}</Text>
-            <Pressable
-              testID="share-address-toggle"
-              onPress={() => void save({ share_address_on_confirm: !share })}
-              style={{ width: 46, height: 27, borderRadius: radius.xl, backgroundColor: share ? colors.sage : colors.s3, padding: 2.5, flexDirection: 'row', justifyContent: share ? 'flex-end' : 'flex-start' }}
-            >
-              <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: colors.white }} />
-            </Pressable>
+            <AnimatedToggle testID="share-address-toggle" value={share} onPress={() => void save({ share_address_on_confirm: !share })} />
           </View>
           <Text style={{ fontSize: 12.5, color: colors.t3, lineHeight: 19, marginTop: 8, fontFamily: fonts.body }}>{L.share_help}</Text>
-        </View>
+        </FadeSlideIn>
       </ScrollView>
     </View>
   );

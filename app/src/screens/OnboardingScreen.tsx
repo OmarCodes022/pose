@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createTenant } from '../api/onboarding';
 import { useApiClient } from '../api/useApiClient';
+import { PressableScale, PulseGlow, Ring, ScreenIn } from '../components/anim';
 import { colors, fonts, radius } from '../theme';
 
 // Onboarding, ported 1:1 from the posé prototype (isOnboarding, step 0):
@@ -75,7 +76,7 @@ const fieldInput = {
 // selected one also carries the "Default" tag.
 function LanguageChip({ label, selected, isDefault, onToggle }: { label: string; selected: boolean; isDefault: boolean; onToggle: () => void }) {
   return (
-    <Pressable
+    <PressableScale
       onPress={onToggle}
       style={{
         flexDirection: 'row',
@@ -95,7 +96,7 @@ function LanguageChip({ label, selected, isDefault, onToggle }: { label: string;
           {L.default_tag}
         </Text>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -158,7 +159,14 @@ export function OnboardingScreen() {
         {/* Brand + step progress */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ width: 8, height: 8, borderRadius: radius.round, backgroundColor: colors.sage, shadowColor: colors.sage, shadowOpacity: 0.9, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }} />
+            {/* Brand dot: expanding ring glow + a slow pulseGlow over the
+                design's static sage box-shadow. */}
+            <View style={{ width: 8, height: 8, alignItems: 'center', justifyContent: 'center' }}>
+              <Ring color={colors.sage} borderWidth={1.5} duration={2600} />
+              <PulseGlow duration={2000} min={0.55}>
+                <View style={{ width: 8, height: 8, borderRadius: radius.round, backgroundColor: colors.sage, shadowColor: colors.sage, shadowOpacity: 0.9, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }} />
+              </PulseGlow>
+            </View>
             <Text style={{ fontFamily: fonts.serifMedium, fontSize: 18, color: colors.tx }}>{L.brand}</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -167,8 +175,8 @@ export function OnboardingScreen() {
           </View>
         </View>
 
-        {/* Step body */}
-        <View style={{ flex: 1, paddingTop: 22 }}>
+        {/* Step body: scrIn entrance. */}
+        <ScreenIn style={{ flex: 1, paddingTop: 22 }}>
           <Text style={{ fontFamily: fonts.bodyBold, fontSize: 11, letterSpacing: 1.54, textTransform: 'uppercase', color: colors.sage }}>{L.kicker}</Text>
           <Text style={{ fontFamily: fonts.serifMedium, fontSize: 28, lineHeight: 28 * 1.12, marginTop: 10, color: colors.tx }}>{L.title}</Text>
           <Text style={{ fontFamily: fonts.body, fontSize: 13.5, lineHeight: 13.5 * 1.5, marginTop: 9, color: colors.t3 }}>{L.sub}</Text>
@@ -196,20 +204,22 @@ export function OnboardingScreen() {
           </View>
 
           {error && <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.danger, marginTop: 14 }}>{error}</Text>}
-        </View>
+        </ScreenIn>
 
-        {/* Continue */}
-        <Pressable
-          onPress={() => void handleCreate()}
-          disabled={isSubmitting}
-          style={{ width: '100%', marginTop: 20, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: colors.sage, opacity: isSubmitting ? 0.6 : 1, alignItems: 'center', justifyContent: 'center' }}
-        >
-          {isSubmitting ? (
-            <ActivityIndicator color={colors.bg} />
-          ) : (
-            <Text style={{ fontFamily: fonts.bodyBold, fontSize: 15, color: colors.bg }}>{L.continue}</Text>
-          )}
-        </Pressable>
+        {/* Continue: scrIn entrance + press feedback. */}
+        <ScreenIn delay={120}>
+          <PressableScale
+            onPress={() => void handleCreate()}
+            disabled={isSubmitting}
+            style={{ width: '100%', marginTop: 20, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: colors.sage, opacity: isSubmitting ? 0.6 : 1, alignItems: 'center', justifyContent: 'center' }}
+          >
+            {isSubmitting ? (
+              <ActivityIndicator color={colors.bg} />
+            ) : (
+              <Text style={{ fontFamily: fonts.bodyBold, fontSize: 15, color: colors.bg }}>{L.continue}</Text>
+            )}
+          </PressableScale>
+        </ScreenIn>
       </ScrollView>
     </View>
   );
