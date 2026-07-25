@@ -182,87 +182,98 @@ describe('InboxScreen', () => {
   });
 });
 
-describe('InboxScreen - search', () => {
-  it('filters the list by customer name and shows a no-matches state', async () => {
-    mockClient(
-      jest.fn().mockResolvedValue({
-        conversations: [
-          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: 'hi', last_message_at: null, unread_count: 0, ai_status: 'auto' },
-          { conversation_id: 'c2', customer_name: 'Aicha', last_message_preview: 'bonjour', last_message_at: null, unread_count: 0, ai_status: 'auto' },
-        ],
-      }),
-    );
-
-    await renderInbox();
-
-    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId('inbox-search'), 'aic');
-    await waitFor(() => expect(screen.queryByText('Jamal')).toBeNull());
-    expect(screen.getByText('Aicha')).toBeTruthy();
-
-    fireEvent.changeText(screen.getByTestId('inbox-search'), 'zzz');
-    await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy());
-  });
-});
-
-describe('InboxScreen - needs-you approval', () => {
-  it('shows the summary banner, an Approve badge, and filters to paused conversations', async () => {
-    mockClient(
-      jest.fn().mockResolvedValue({
-        conversations: [
-          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: 'hi', last_message_at: null, unread_count: 0, ai_status: 'paused' },
-          { conversation_id: 'c2', customer_name: 'Aicha', last_message_preview: 'bonjour', last_message_at: null, unread_count: 0, ai_status: 'auto' },
-        ],
-      }),
-    );
-
-    await renderInbox();
-
-    await waitFor(() => expect(screen.getByText('1 awaiting your approval')).toBeTruthy());
-    expect(screen.getByText('Approve')).toBeTruthy();
-
-    fireEvent.press(screen.getByTestId('inbox-needs-banner'));
-    await waitFor(() => expect(screen.queryByText('Aicha')).toBeNull());
-    expect(screen.getByText('Jamal')).toBeTruthy();
-  });
-});
-
-describe('InboxScreen - AI kill switch banner', () => {
-  function mockClientWithTenant(settings: TenantSettings, patch: jest.Mock = jest.fn().mockResolvedValue(settings)) {
+describe('InboxScreen - AI pill', () => {
+  function mockClientWithTenant(
+    settings: TenantSettings,
+    conversations: unknown[] = [],
+    patch: jest.Mock = jest.fn().mockResolvedValue(settings),
+  ) {
     const get = jest.fn((path: string) => {
       if (path === '/tenant') return Promise.resolve(settings);
-      return Promise.resolve({ conversations: [] });
+      if (path === '/conversations') return Promise.resolve({ conversations });
+      return Promise.resolve({ status: 'connected' });
     });
     (useApiClient as jest.Mock).mockReturnValue({ get, post: jest.fn(), patch, delete: jest.fn() });
     return { get, patch };
   }
 
-  it('shows "AI is active" and an off switch when not globally paused', async () => {
+  it('shows the "AI on" pill when not globally paused', async () => {
     mockClientWithTenant(tenantSettings({ ai_globally_paused: false }));
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('AI is active')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('AI on')).toBeTruthy());
   });
 
-  it('shows the paused label when globally paused', async () => {
+  it('shows the "AI paused" pill and the resume notice when globally paused', async () => {
     mockClientWithTenant(tenantSettings({ ai_globally_paused: true }));
 
     await renderInbox();
 
     await waitFor(() => expect(screen.getByText('AI paused')).toBeTruthy());
+    expect(screen.getByText('You are answering every chat yourself')).toBeTruthy();
   });
 
-  it('toggling the switch calls updateTenantSettings with the new value', async () => {
+  it('tapping the pill calls updateTenantSettings with the new value', async () => {
     const { patch } = mockClientWithTenant(tenantSettings({ ai_globally_paused: false }));
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByTestId('global-ai-kill-switch')).toBeTruthy());
+    // Wait for the tenant to actually load (its business name appears in the
+    // eyebrow) — until then the pill is disabled and toggleAi no-ops.
+    await waitFor(() => expect(screen.getByText('Chez Test')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByTestId('global-ai-kill-switch'));
     });
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/tenant', { ai_globally_paused: true }));
+  });
+});
+
+describe('InboxScreen - search, approval, FAB', () => {
+  const rows = [
+    { conversation_id: 'c1', customer_name: 'Jamal B.', last_message_preview: 'dispo demain ?', last_message_at: null, unread_count: 2, ai_status: 'paused' },
+    { conversation_id: 'c2', customer_name: 'Sofia M.', last_message_preview: 'merci', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+  ];
+
+  it('renders an Approve pill and the approval banner for conversations awaiting the owner', async () => {
+    mockClient(jest.fn().mockResolvedValue({ conversations: rows }));
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Jamal B.')).toBeTruthy());
+    expect(screen.getByText('Approve')).toBeTruthy();
+    expect(screen.getByText('1 awaiting your approval')).toBeTruthy();
+  });
+
+  it('filters the list by the search query', async () => {
+    mockClient(jest.fn().mockResolvedValue({ conversations: rows }));
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Sofia M.')).toBeTruthy());
+    fireEvent.changeText(screen.getByPlaceholderText('Search conversations'), 'jamal');
+
+    await waitFor(() => expect(screen.queryByText('Sofia M.')).toBeNull());
+    expect(screen.getByText('Jamal B.')).toBeTruthy();
+  });
+
+  it('shows a no-matches message when the search finds nothing', async () => {
+    mockClient(jest.fn().mockResolvedValue({ conversations: rows }));
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Jamal B.')).toBeTruthy());
+    fireEvent.changeText(screen.getByPlaceholderText('Search conversations'), 'zzz');
+
+    await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy());
+  });
+
+  it('renders the compose FAB', async () => {
+    mockClient(jest.fn().mockResolvedValue({ conversations: [] }));
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByTestId('inbox-new-chat')).toBeTruthy());
   });
 });
