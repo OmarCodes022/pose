@@ -3,7 +3,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
@@ -25,10 +25,23 @@ const L = {
   customer: 'View contact',
   reschedule: 'Reschedule',
   cancel: 'Cancel booking',
+  today: 'Today',
 } as const;
 
-const dateTimeFormatter = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const whenFormatter = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+// "when" line, ported from the design's `bkWhen = today + ' · ' + time`:
+// a relative day ("Today · 15:00") when the slot is today, else a short
+// weekday/date label ("Tue, Jul 22 · 15:00"). Time is the slot's local time.
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+
+function whenLabel(startsAt: string): string {
+  const start = new Date(startsAt);
+  const now = new Date();
+  const isToday =
+    start.getFullYear() === now.getFullYear() && start.getMonth() === now.getMonth() && start.getDate() === now.getDate();
+  const dayPart = isToday ? L.today : dayFmt.format(start);
+  return `${dayPart} · ${timeFmt.format(start)}`;
+}
 
 // Booking state -> pill label + accent. Awaiting covers every
 // pre-confirmation state the flow can produce.
@@ -94,10 +107,11 @@ export function BookingDetailScreen() {
           <Text style={styles.name}>{data.customer_name ?? 'Unknown'}</Text>
         </Pressable>
         <Text style={styles.service}>{data.service_name ?? 'Unknown service'}</Text>
-        <Text style={styles.when}>{whenFormatter.format(new Date(data.starts_at))}</Text>
+        <Text style={styles.when}>{whenLabel(data.starts_at)}</Text>
 
         <BookingActions
           bookingId={bookingId}
+          startsAt={data.starts_at}
           conversationId={data.conversation_id}
           customerId={data.customer_id}
           customerName={data.customer_name}
@@ -106,15 +120,6 @@ export function BookingDetailScreen() {
           client={client}
           onChanged={onChanged}
         />
-
-        <View style={styles.historyBlock}>
-          <Text style={styles.historyTitle}>History</Text>
-          {data.state_history.map((entry, index) => (
-            <Text key={`${entry.state}-${index}`} style={styles.historyRow}>
-              {entry.state} · {entry.actor} · {dateTimeFormatter.format(new Date(entry.at))}
-            </Text>
-          ))}
-        </View>
       </ScrollView>
     </Sheet>
   );
@@ -137,6 +142,7 @@ function Sheet({ children, onClose, insetBottom }: { children: ReactNode; onClos
 
 function BookingActions({
   bookingId,
+  startsAt,
   conversationId,
   customerId,
   customerName,
@@ -146,6 +152,7 @@ function BookingActions({
   onChanged,
 }: {
   bookingId: string;
+  startsAt: string;
   conversationId: string | null;
   customerId: string;
   customerName: string | null;
@@ -156,8 +163,6 @@ function BookingActions({
 }) {
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'BookingDetail'>>();
   const tabNav = navigation.getParent<BottomTabNavigationProp<RootTabParamList>>();
-  const [showReschedule, setShowReschedule] = useState(false);
-  const [newStartsAt, setNewStartsAt] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -188,19 +193,13 @@ function BookingActions({
         )}
         <SecondaryButton label={L.customer} onPress={() => navigation.navigate('CustomerSheet', { customerId, customerName: customerName ?? 'Unknown' })} />
       </View>
-      <OutlineButton label={L.reschedule} disabled={isSubmitting || isCancelled} onPress={() => setShowReschedule(true)} />
-      {showReschedule && (
-        <View style={styles.rescheduleBox}>
-          <TextInput
-            style={styles.rescheduleInput}
-            placeholder="2026-03-06T10:00:00+00:00"
-            placeholderTextColor={colors.t3}
-            value={newStartsAt}
-            onChangeText={setNewStartsAt}
-          />
-          <PrimaryButton label="Save new time" disabled={isSubmitting} onPress={() => void runAction(() => updateBooking(client, bookingId, { starts_at: newStartsAt }))} />
-        </View>
-      )}
+      {/* Design's bkReschedule routes to the New booking flow, seeded with
+          the slot's date (there is no in-place reschedule surface). */}
+      <OutlineButton
+        label={L.reschedule}
+        disabled={isCancelled}
+        onPress={() => navigation.navigate('NewBooking', { initialDate: startsAt.slice(0, 10) })}
+      />
       {!isCancelled && (
         <PressableScale onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'cancelled_manual' }))} disabled={isSubmitting} style={styles.cancelBtn}>
           <Text style={styles.cancelText}>{L.cancel}</Text>
@@ -323,19 +322,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 9,
   },
-  rescheduleBox: {
-    gap: 8,
-  },
-  rescheduleInput: {
-    backgroundColor: colors.field,
-    borderWidth: 1,
-    borderColor: colors.line2,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 14,
-    color: colors.tx,
-    fontFamily: fonts.body,
-  },
   primaryBtn: {
     paddingVertical: 13,
     borderRadius: 13,
@@ -386,22 +372,6 @@ const styles = StyleSheet.create({
   actionError: {
     fontSize: 13.5,
     color: colors.danger,
-    fontFamily: fonts.body,
-  },
-  historyBlock: {
-    marginTop: 18,
-    gap: 6,
-  },
-  historyTitle: {
-    fontSize: 11,
-    fontFamily: fonts.bodyBold,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-    color: colors.t3,
-  },
-  historyRow: {
-    fontSize: 12.5,
-    color: colors.t3,
     fontFamily: fonts.body,
   },
 });

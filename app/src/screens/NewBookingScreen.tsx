@@ -60,6 +60,7 @@ export function NewBookingScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSearchResult | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
+  const [servicePickerOpen, setServicePickerOpen] = useState(false);
   const [startsAt] = useState(`${initialDate}T09:00:00+00:00`);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -75,14 +76,19 @@ export function NewBookingScreen() {
     queryFn: () => fetchServices(client),
   });
 
+  // Design shows a service pre-filled ("Massage suédois · 60 min"); fall
+  // back to the first service until the user picks another, so the default
+  // screen matches without storing derived state.
+  const activeService = selectedService ?? services?.[0] ?? null;
+
   async function handleCreate() {
-    if (!selectedCustomer || !selectedService) return;
+    if (!selectedCustomer || !activeService) return;
     setIsSubmitting(true);
     setHasError(false);
     try {
       await createBooking(client, {
         customer_id: selectedCustomer.customer_id,
-        service_id: selectedService.service_id,
+        service_id: activeService.service_id,
         starts_at: startsAt,
       });
       void queryClient.invalidateQueries({ queryKey: ['bookings'] });
@@ -94,7 +100,7 @@ export function NewBookingScreen() {
     }
   }
 
-  const canCreate = selectedCustomer !== null && selectedService !== null && !isSubmitting;
+  const canCreate = selectedCustomer !== null && activeService !== null && !isSubmitting;
 
   return (
     <ScrIn style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -107,22 +113,33 @@ export function NewBookingScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {/* Service */}
+        {/* Service - a single picker field (design) that expands to the
+            list of services on tap. */}
         <View>
           <Text style={styles.fieldLabel}>{L.nb_service}</Text>
-          {selectedService ? (
-            <PressableScale onPress={() => setSelectedService(null)} scaleTo={0.99} style={styles.field}>
-              <Text style={styles.fieldValue}>{serviceLabelOf(selectedService)}</Text>
-              <Text style={styles.changeText}>Change</Text>
-            </PressableScale>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {services?.map((service) => (
-                <PressableScale key={service.service_id} onPress={() => setSelectedService(service)} scaleTo={0.99} style={styles.field}>
-                  <Text style={styles.fieldValue}>{serviceLabelOf(service)}</Text>
-                  <Text style={styles.chevron}>›</Text>
-                </PressableScale>
-              ))}
+          <PressableScale onPress={() => setServicePickerOpen((open) => !open)} scaleTo={0.99} style={styles.field}>
+            <Text style={styles.fieldValue}>{activeService ? serviceLabelOf(activeService) : 'Select a service'}</Text>
+            <Text style={styles.chevron}>{servicePickerOpen ? '⌄' : '›'}</Text>
+          </PressableScale>
+          {servicePickerOpen && (
+            <View style={styles.pickerList}>
+              {services?.map((service) => {
+                const isActive = service.service_id === activeService?.service_id;
+                return (
+                  <PressableScale
+                    key={service.service_id}
+                    onPress={() => {
+                      setSelectedService(service);
+                      setServicePickerOpen(false);
+                    }}
+                    scaleTo={0.99}
+                    style={styles.pickerRow}
+                  >
+                    <Text style={styles.fieldValue}>{serviceLabelOf(service)}</Text>
+                    {isActive && <Text style={styles.pickerCheck}>✓</Text>}
+                  </PressableScale>
+                );
+              })}
             </View>
           )}
         </View>
@@ -247,6 +264,25 @@ const styles = StyleSheet.create({
   chevron: {
     fontSize: 18,
     color: colors.t3,
+  },
+  pickerList: {
+    marginTop: 8,
+    gap: 8,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line2,
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+  },
+  pickerCheck: {
+    fontSize: 14,
+    color: colors.sage,
   },
   changeText: {
     fontSize: 13.5,
