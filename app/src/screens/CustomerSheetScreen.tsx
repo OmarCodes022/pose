@@ -2,7 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchCustomerDetail, updateCustomer } from '../api/customer';
@@ -13,8 +13,9 @@ import { colors, fonts, radius } from '../theme';
 
 // Customer sheet, ported 1:1 from the posé prototype (isCustomer screen):
 // centred avatar/name/phone header, Call / Open chat / Block actions, the
-// four booking stats, tag chips, private notes, and past-visit history.
-// Copy is the design's English L strings; data is the real /customers API.
+// four booking stats, editable tag chips, an editable private-notes field,
+// and past-visit history. Copy is the design's English L strings; data is
+// the real /customers API.
 const L = {
   customer: 'Contact',
   call: 'Call',
@@ -23,7 +24,9 @@ const L = {
   unblock: 'Unblock',
   blocked_note: 'While blocked, the AI won’t reply and new messages stay hidden.',
   tags: 'Tags',
+  add_tag: 'Add tag',
   notes: 'Private notes',
+  notes_ph: 'Add a private note…',
   stat_total: 'Total',
   stat_done: 'Done',
   stat_no: 'No-shows',
@@ -84,6 +87,7 @@ export function CustomerSheetScreen() {
   }
 
   const name = data.display_name ?? customerName;
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey });
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -95,11 +99,11 @@ export function CustomerSheetScreen() {
         <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.customer}</Text>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 28 }} showsVerticalScrollIndicator={false}>
-        <ProfileHeader name={name} phone={data.phone_number} />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 28 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ProfileHeader name={name} phone={data.phone_number} role={data.vip_note} />
 
         {data.blocked && (
-          <View style={{ margin: 18, marginBottom: 0, flexDirection: 'row', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.xl, backgroundColor: 'rgba(229,143,130,0.12)', borderWidth: 1, borderColor: 'rgba(229,143,130,0.3)' }}>
+          <View style={{ margin: 18, marginTop: 14, marginBottom: 0, flexDirection: 'row', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 13, backgroundColor: 'rgba(229,143,130,0.12)', borderWidth: 1, borderColor: 'rgba(229,143,130,0.3)' }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger, marginTop: 4 }} />
             <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18, fontFamily: fonts.body }}>{L.blocked_note}</Text>
           </View>
@@ -111,7 +115,7 @@ export function CustomerSheetScreen() {
           onChat={() => navigation.goBack()}
           client={client}
           customerId={customerId}
-          onChanged={() => void queryClient.invalidateQueries({ queryKey })}
+          onChanged={invalidate}
         />
 
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingTop: 14 }}>
@@ -121,27 +125,15 @@ export function CustomerSheetScreen() {
           <StatBlock label={L.stat_cancel} value={data.expired_count} color={colors.t2} />
         </View>
 
-        {data.tags.length > 0 && (
-          <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-            <SectionLabel>{L.tags}</SectionLabel>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
-              {data.tags.map((tag) => (
-                <View key={tag} style={{ backgroundColor: colors.clayDim, borderWidth: 1, borderColor: 'rgba(221,165,136,0.25)', paddingVertical: 6, paddingHorizontal: 11, borderRadius: radius.lg }}>
-                  <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.clay }}>{tag}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
+        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+          <SectionLabel>{L.tags}</SectionLabel>
+          <TagsEditor tags={data.tags} client={client} customerId={customerId} onChanged={invalidate} />
+        </View>
 
-        {!!data.notes && (
-          <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-            <SectionLabel>{L.notes}</SectionLabel>
-            <View style={{ backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.xl, paddingVertical: 12, paddingHorizontal: 14 }}>
-              <Text style={{ fontSize: 13.5, color: colors.t2, lineHeight: 20, fontFamily: fonts.body }}>{data.notes}</Text>
-            </View>
-          </View>
-        )}
+        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+          <SectionLabel>{L.notes}</SectionLabel>
+          <NotesEditor notes={data.notes} client={client} customerId={customerId} onChanged={invalidate} />
+        </View>
 
         <View style={{ paddingHorizontal: 18, paddingTop: 18 }}>
           <SectionLabel>{L.history}</SectionLabel>
@@ -152,7 +144,7 @@ export function CustomerSheetScreen() {
   );
 }
 
-function ProfileHeader({ name, phone }: { name: string; phone: string }) {
+function ProfileHeader({ name, phone, role }: { name: string; phone: string; role: string | null }) {
   const tint = tintFor(name);
   return (
     <View style={{ paddingTop: 22, paddingHorizontal: 18, paddingBottom: 4, alignItems: 'center' }}>
@@ -160,6 +152,11 @@ function ProfileHeader({ name, phone }: { name: string; phone: string }) {
         <Text style={{ fontFamily: fonts.serif, fontSize: 32, color: tint.hue }}>{initialsFor(name)}</Text>
       </View>
       <Text style={{ fontFamily: fonts.serifMedium, fontSize: 25, color: colors.tx, marginTop: 12 }}>{name}</Text>
+      {/* Design shows a "role" line here (e.g. "Regular · Paris 11e"); the API
+          has no role field, so we surface the VIP note in that slot when set. */}
+      {!!role && (
+        <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 2, fontFamily: fonts.body, textAlign: 'center' }}>{role}</Text>
+      )}
       <Text style={{ fontFamily: fonts.mono, fontSize: 13.5, color: colors.t2, marginTop: 8, letterSpacing: 0.3 }}>{phone}</Text>
     </View>
   );
@@ -195,7 +192,7 @@ function ActionRow({
   const blockColor = blocked ? colors.danger : colors.t2;
 
   return (
-    <View style={{ flexDirection: 'row', gap: 9, paddingHorizontal: 18, paddingTop: 18 }}>
+    <View style={{ flexDirection: 'row', gap: 9, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 4 }}>
       <ActionButton onPress={() => void Linking.openURL(`tel:${phone}`)} label={L.call} labelColor={colors.t2}>
         <View style={{ width: 18, height: 18, borderRadius: 6, borderBottomLeftRadius: 2, borderWidth: 2, borderColor: colors.sage }} />
       </ActionButton>
@@ -241,10 +238,113 @@ function ActionButton({
 
 function StatBlock({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+    <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
       <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color }}>{value}</Text>
       <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.3, textTransform: 'uppercase', color: colors.t3, marginTop: 2 }}>{label}</Text>
     </View>
+  );
+}
+
+// Editable tag chips: clay pills with an inline ✕, plus a dashed "add" field.
+// Local state mirrors the design's optimistic edits; each change is persisted
+// through updateCustomer and then invalidated so the query re-syncs.
+function TagsEditor({
+  tags,
+  client,
+  customerId,
+  onChanged,
+}: {
+  tags: string[];
+  client: ApiClient;
+  customerId: string;
+  onChanged: () => void;
+}) {
+  // Seeded from the fetched tags; edits are optimistic and then persisted,
+  // so local state stays the source of truth for the field.
+  const [list, setList] = useState<string[]>(tags);
+  const [draft, setDraft] = useState('');
+
+  function commit(next: string[]) {
+    setList(next);
+    void updateCustomer(client, customerId, { tags: next }).then(onChanged);
+  }
+
+  function addTag() {
+    const value = draft.trim();
+    if (!value || list.includes(value)) {
+      setDraft('');
+      return;
+    }
+    commit([...list, value]);
+    setDraft('');
+  }
+
+  function removeTag(index: number) {
+    commit(list.filter((_, i) => i !== index));
+  }
+
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+      {list.map((tag, index) => (
+        <View
+          key={tag}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.clayDim, borderWidth: 1, borderColor: 'rgba(221,165,136,0.25)', paddingVertical: 6, paddingLeft: 11, paddingRight: 8, borderRadius: 9 }}
+        >
+          <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.clay }}>{tag}</Text>
+          <Pressable onPress={() => removeTag(index)} testID={`tag-remove-${tag}`} hitSlop={6}>
+            <Text style={{ fontSize: 12, color: colors.clay, opacity: 0.7 }}>✕</Text>
+          </Pressable>
+        </View>
+      ))}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.field, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line2, borderRadius: 9, paddingVertical: 5, paddingLeft: 11, paddingRight: 6 }}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={addTag}
+          placeholder={L.add_tag}
+          placeholderTextColor={colors.t3}
+          returnKeyType="done"
+          testID="tag-input"
+          style={{ width: 88, padding: 0, fontSize: 12.5, color: colors.tx, fontFamily: fonts.body }}
+        />
+        <Pressable onPress={addTag} testID="tag-add" style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 16, lineHeight: 18, color: colors.clay }}>+</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+// Editable private notes: a multiline field persisted on blur.
+function NotesEditor({
+  notes,
+  client,
+  customerId,
+  onChanged,
+}: {
+  notes: string | null;
+  client: ApiClient;
+  customerId: string;
+  onChanged: () => void;
+}) {
+  const [value, setValue] = useState(notes ?? '');
+
+  function commit() {
+    if (value === (notes ?? '')) return;
+    void updateCustomer(client, customerId, { notes: value }).then(onChanged);
+  }
+
+  return (
+    <TextInput
+      value={value}
+      onChangeText={setValue}
+      onBlur={commit}
+      placeholder={L.notes_ph}
+      placeholderTextColor={colors.t3}
+      multiline
+      testID="notes-input"
+      style={{ minHeight: 74, textAlignVertical: 'top', backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingVertical: 12, paddingHorizontal: 14, fontSize: 13.5, color: colors.t2, lineHeight: 20, fontFamily: fonts.body }}
+    />
   );
 }
 
