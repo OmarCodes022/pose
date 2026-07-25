@@ -71,13 +71,57 @@ describe('TenantSettingsScreen', () => {
     expect(screen.getByText('Default')).toBeTruthy();
   });
 
-  it('renders the personality tone and message length values', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+  it('renders the tone and message-length segmented pickers with a length hint', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
 
     await renderTenantSettings();
 
-    await waitFor(() => expect(screen.getByText('friendly')).toBeTruthy());
-    expect(screen.getByText('short')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Warm')).toBeTruthy());
+    expect(screen.getByText('Neutral')).toBeTruthy();
+    expect(screen.getByText('Direct')).toBeTruthy();
+    expect(screen.getByText('Short')).toBeTruthy();
+    expect(screen.getByText('Medium')).toBeTruthy();
+    expect(screen.getByText('Detailed')).toBeTruthy();
+    expect(screen.getByText('One or two lines. Best for quick booking replies.')).toBeTruthy();
+  });
+
+  it('picking a tone saves ai_personality with the new tone', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('tone-direct')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tone-direct'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ ai_personality: expect.objectContaining({ tone: 'direct' }) }),
+      ),
+    );
+  });
+
+  it('picking a message length saves ai_personality and updates the hint', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('length-detailed')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('length-detailed'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ ai_personality: expect.objectContaining({ length: 'detailed' }) }),
+      ),
+    );
+    expect(screen.getByText('Fuller answers for prices, prep and policies.')).toBeTruthy();
   });
 
   it('handles null ai_personality without crashing', async () => {
