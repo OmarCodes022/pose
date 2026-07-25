@@ -3,7 +3,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversations, type AiStatus, type ConversationSummary } from '../api/conversations';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
@@ -31,6 +31,11 @@ const L = {
   paused_sub: 'You are answering every chat yourself',
   f_all: 'All',
   f_unread: 'Unread',
+  f_needs: 'Needs you',
+  search_ph: 'Search conversations',
+  search_none: 'No matches',
+  needs_summary: '{n} awaiting your approval',
+  needs_approval: 'Approve',
 } as const;
 
 // Per-conversation avatar tint. The design assigns one of four hues per
@@ -63,13 +68,14 @@ function initialsFor(name: string): string {
 }
 
 type InboxNav = NativeStackNavigationProp<InboxStackParamList, 'InboxList'>;
-type Filter = 'all' | 'unread';
+type Filter = 'all' | 'unread' | 'needs';
 
 export function InboxScreen() {
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<InboxNav>();
   const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
 
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['conversations'],
@@ -80,7 +86,24 @@ export function InboxScreen() {
 
   const waOffline = wa?.status === 'disconnected' || wa?.status === 'banned';
   const conversations = data ?? [];
-  const visible = filter === 'unread' ? conversations.filter((c) => c.unread_count > 0) : conversations;
+  // A "paused" conversation is one the AI has handed back for the owner
+  // to approve/answer - the design's "needs you" state.
+  const needsCount = conversations.filter((c) => c.ai_status === 'paused').length;
+  const searching = query.trim().length > 0;
+  const q = query.trim().toLowerCase();
+  const byFilter =
+    filter === 'unread'
+      ? conversations.filter((c) => c.unread_count > 0)
+      : filter === 'needs'
+        ? conversations.filter((c) => c.ai_status === 'paused')
+        : conversations;
+  const visible = searching
+    ? byFilter.filter(
+        (c) =>
+          (c.customer_name ?? '').toLowerCase().includes(q) ||
+          (c.last_message_preview ?? '').toLowerCase().includes(q),
+      )
+    : byFilter;
 
   const tabNav = navigation.getParent<BottomTabNavigationProp<RootTabParamList>>();
   const goSettings = () => tabNav?.navigate('Settings');
@@ -116,6 +139,26 @@ export function InboxScreen() {
           </Pressable>
         </View>
 
+        {/* Search */}
+        <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 13, paddingVertical: 10 }}>
+            <View style={{ width: 12, height: 12, borderRadius: radius.round, borderWidth: 2, borderColor: colors.t3 }} />
+            <TextInput
+              testID="inbox-search"
+              value={query}
+              onChangeText={setQuery}
+              placeholder={L.search_ph}
+              placeholderTextColor={colors.t3}
+              style={{ flex: 1, minWidth: 0, fontSize: 14, color: colors.tx, fontFamily: fonts.body, padding: 0 }}
+            />
+            {searching && (
+              <Pressable testID="inbox-search-clear" onPress={() => setQuery('')} hitSlop={8}>
+                <Text style={{ color: colors.t3, fontSize: 15 }}>✕</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
         {/* WhatsApp offline banner */}
         {waOffline && (
           <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
@@ -132,10 +175,30 @@ export function InboxScreen() {
 
         {tenant && <KillSwitchCard client={client} tenant={tenant} autoCount={conversations.filter((c) => c.ai_status === 'auto').length} />}
 
+        {/* Needs-you summary banner */}
+        {!searching && needsCount > 0 && filter !== 'needs' && (
+          <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+            <Pressable
+              testID="inbox-needs-banner"
+              onPress={() => setFilter('needs')}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.xl, backgroundColor: colors.amberDim, borderWidth: 1, borderColor: 'rgba(226,192,138,0.32)' }}
+            >
+              <View style={{ width: 34, height: 34, borderRadius: radius.md, backgroundColor: 'rgba(226,192,138,0.14)', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ fontFamily: fonts.serifSemibold, fontSize: 16, color: colors.amber }}>{needsCount}</Text>
+              </View>
+              <Text style={{ flex: 1, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.amber }}>
+                {L.needs_summary.replace('{n}', String(needsCount))}
+              </Text>
+              <Text style={{ fontSize: 17, color: colors.amber }}>›</Text>
+            </Pressable>
+          </View>
+        )}
+
         {/* Filter chips */}
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>
           <FilterChip label={L.f_all} active={filter === 'all'} onPress={() => setFilter('all')} />
           <FilterChip label={L.f_unread} active={filter === 'unread'} onPress={() => setFilter('unread')} />
+          {needsCount > 0 && <FilterChip label={L.f_needs} active={filter === 'needs'} onPress={() => setFilter('needs')} />}
         </View>
 
         {/* Conversation list */}
@@ -149,7 +212,9 @@ export function InboxScreen() {
           </Pressable>
         ) : visible.length === 0 ? (
           <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t3, fontFamily: fonts.body }}>{isRefetching ? 'Refreshing…' : 'No conversations yet.'}</Text>
+            <Text style={{ color: colors.t3, fontFamily: fonts.body }}>
+              {searching ? L.search_none : isRefetching ? 'Refreshing…' : 'No conversations yet.'}
+            </Text>
           </View>
         ) : (
           visible.map((item) => (
@@ -249,6 +314,11 @@ function ConversationRow({ item, onPress }: { item: ConversationSummary; onPress
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
           <Text numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{item.last_message_preview ?? ''}</Text>
+          {item.ai_status === 'paused' && (
+            <View style={{ backgroundColor: colors.amberDim, paddingVertical: 3, paddingHorizontal: 7, borderRadius: radius.sm }}>
+              <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.4, textTransform: 'uppercase', color: colors.amber }}>{L.needs_approval}</Text>
+            </View>
+          )}
           {unread && (
             <View style={{ minWidth: 20, height: 20, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.sage, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ color: colors.bg, fontSize: 11.5, fontFamily: fonts.bodyBold }}>{item.unread_count}</Text>

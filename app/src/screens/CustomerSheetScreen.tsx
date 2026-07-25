@@ -2,7 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchCustomerDetail, updateCustomer } from '../api/customer';
@@ -23,7 +23,9 @@ const L = {
   unblock: 'Unblock',
   blocked_note: 'While blocked, the AI won’t reply and new messages stay hidden.',
   tags: 'Tags',
+  add_tag: 'Add tag',
   notes: 'Private notes',
+  notes_ph: 'Add a private note…',
   stat_total: 'Total',
   stat_done: 'Done',
   stat_no: 'No-shows',
@@ -121,27 +123,25 @@ export function CustomerSheetScreen() {
           <StatBlock label={L.stat_cancel} value={data.expired_count} color={colors.t2} />
         </View>
 
-        {data.tags.length > 0 && (
-          <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-            <SectionLabel>{L.tags}</SectionLabel>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
-              {data.tags.map((tag) => (
-                <View key={tag} style={{ backgroundColor: colors.clayDim, borderWidth: 1, borderColor: 'rgba(221,165,136,0.25)', paddingVertical: 6, paddingHorizontal: 11, borderRadius: radius.lg }}>
-                  <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.clay }}>{tag}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
+        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+          <SectionLabel>{L.tags}</SectionLabel>
+          <TagEditor
+            tags={data.tags}
+            client={client}
+            customerId={customerId}
+            onChanged={() => void queryClient.invalidateQueries({ queryKey })}
+          />
+        </View>
 
-        {!!data.notes && (
-          <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-            <SectionLabel>{L.notes}</SectionLabel>
-            <View style={{ backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.xl, paddingVertical: 12, paddingHorizontal: 14 }}>
-              <Text style={{ fontSize: 13.5, color: colors.t2, lineHeight: 20, fontFamily: fonts.body }}>{data.notes}</Text>
-            </View>
-          </View>
-        )}
+        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+          <SectionLabel>{L.notes}</SectionLabel>
+          <NotesEditor
+            notes={data.notes ?? ''}
+            client={client}
+            customerId={customerId}
+            onChanged={() => void queryClient.invalidateQueries({ queryKey })}
+          />
+        </View>
 
         <View style={{ paddingHorizontal: 18, paddingTop: 18 }}>
           <SectionLabel>{L.history}</SectionLabel>
@@ -245,6 +245,88 @@ function StatBlock({ label, value, color }: { label: string; value: number; colo
       <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color }}>{value}</Text>
       <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, letterSpacing: 0.3, textTransform: 'uppercase', color: colors.t3, marginTop: 2 }}>{label}</Text>
     </View>
+  );
+}
+
+function TagEditor({ tags, client, customerId, onChanged }: { tags: string[]; client: ApiClient; customerId: string; onChanged: () => void }) {
+  const [draft, setDraft] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function save(next: string[]) {
+    setSubmitting(true);
+    try {
+      await updateCustomer(client, customerId, { tags: next });
+      onChanged();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function addTag(raw: string) {
+    const value = raw.trim();
+    if (!value || tags.includes(value)) {
+      setDraft('');
+      return;
+    }
+    setDraft('');
+    void save([...tags, value]);
+  }
+
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+      {tags.map((tag) => (
+        <View key={tag} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.clayDim, borderWidth: 1, borderColor: 'rgba(221,165,136,0.25)', paddingVertical: 6, paddingLeft: 11, paddingRight: 8, borderRadius: radius.lg }}>
+          <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.clay }}>{tag}</Text>
+          <Pressable testID={`tag-remove-${tag}`} disabled={submitting} onPress={() => void save(tags.filter((t) => t !== tag))} hitSlop={6}>
+            <Text style={{ color: colors.clay, fontSize: 12, opacity: 0.7 }}>✕</Text>
+          </Pressable>
+        </View>
+      ))}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.field, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line2, borderRadius: radius.lg, paddingVertical: 5, paddingLeft: 11, paddingRight: 6 }}>
+        <TextInput
+          testID="tag-input"
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={(e) => addTag(e.nativeEvent.text)}
+          placeholder={L.add_tag}
+          placeholderTextColor={colors.t3}
+          style={{ width: 88, fontSize: 12.5, color: colors.tx, fontFamily: fonts.body, padding: 0 }}
+        />
+        <Pressable testID="tag-add" disabled={submitting} onPress={() => addTag(draft)} hitSlop={6} style={{ width: 22, height: 22, borderRadius: radius.sm, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: colors.clay, fontSize: 16, marginTop: -2 }}>+</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function NotesEditor({ notes, client, customerId, onChanged }: { notes: string; client: ApiClient; customerId: string; onChanged: () => void }) {
+  const [value, setValue] = useState(notes);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function save(next: string) {
+    if (next === notes) return;
+    setSubmitting(true);
+    try {
+      await updateCustomer(client, customerId, { notes: next });
+      onChanged();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <TextInput
+      testID="notes-input"
+      value={value}
+      onChangeText={setValue}
+      onEndEditing={(e) => void save(e.nativeEvent.text)}
+      editable={!submitting}
+      placeholder={L.notes_ph}
+      placeholderTextColor={colors.t3}
+      multiline
+      style={{ minHeight: 74, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.xl, paddingVertical: 12, paddingHorizontal: 14, fontSize: 13.5, color: colors.t2, lineHeight: 20, fontFamily: fonts.body, textAlignVertical: 'top' }}
+    />
   );
 }
 

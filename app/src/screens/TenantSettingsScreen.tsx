@@ -10,7 +10,8 @@ import { colors, fonts, radius } from '../theme';
 // AI & languages, ported 1:1 from the posé prototype (isBehavior screen):
 // a back header, the read-only list of languages the AI speaks (with a
 // "Default" badge), and the personality group (tone + message length
-// values, plus tutoiement and emoji toggles that save on tap). Booking
+// segmented pickers with a length hint, plus tutoiement and emoji
+// toggles - all saving on tap via the tenant API). Booking
 // rules (confirmation window, timeouts, overbooking) and quiet hours are
 // a separate design screen that does not exist yet - see BACKEND GAPS.
 // All copy is the design's English strings; data is the real tenant API.
@@ -26,6 +27,24 @@ const L = {
   tutoiement: 'Use "tu" (informal)',
   use_emoji: 'Occasional emoji',
 } as const;
+
+const TONE_OPTS = [
+  { value: 'warm', label: 'Warm' },
+  { value: 'neutral', label: 'Neutral' },
+  { value: 'direct', label: 'Direct' },
+] as const;
+
+const LENGTH_OPTS = [
+  { value: 'short', label: 'Short' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'detailed', label: 'Detailed' },
+] as const;
+
+const LENGTH_HINTS: Record<string, string> = {
+  short: 'One or two lines. Best for quick booking replies.',
+  medium: 'A short paragraph when context helps.',
+  detailed: 'Fuller answers for prices, prep and policies.',
+};
 
 const LANG_LABELS: Record<string, string> = {
   en: 'English',
@@ -141,8 +160,21 @@ function BehaviorForm({
       {/* Personality */}
       <Text style={{ paddingHorizontal: 18, paddingBottom: 8, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>{L.personality}</Text>
       <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-        <ValueRow label={L.tone} value={tone} />
-        <ValueRow label={L.msg_length} value={length} />
+        <SegmentRow
+          label={L.tone}
+          options={TONE_OPTS}
+          selected={tone}
+          onPick={(v) => void persist({ tone: v })}
+          testIDPrefix="tone"
+        />
+        <SegmentRow
+          label={L.msg_length}
+          options={LENGTH_OPTS}
+          selected={length}
+          onPick={(v) => void persist({ length: v })}
+          hint={length ? LENGTH_HINTS[length] : undefined}
+          testIDPrefix="length"
+        />
         <ToggleRow testID="tutoiement-toggle" label={L.tutoiement} value={tutoiement} onPress={toggleTutoiement} />
         <ToggleRow testID="emoji-toggle" label={L.use_emoji} value={emoji} onPress={toggleEmoji} last />
       </View>
@@ -150,11 +182,40 @@ function BehaviorForm({
   );
 }
 
-function ValueRow({ label, value }: { label: string; value?: string }) {
+function SegmentRow({
+  label,
+  options,
+  selected,
+  onPick,
+  hint,
+  testIDPrefix,
+}: {
+  label: string;
+  options: readonly { value: string; label: string }[];
+  selected?: string;
+  onPick: (value: string) => void;
+  hint?: string;
+  testIDPrefix: string;
+}) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx }}>{label}</Text>
-      <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{value ?? '—'}</Text>
+    <View style={{ paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+      <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx, marginBottom: 10 }}>{label}</Text>
+      <View style={{ flexDirection: 'row', gap: 7 }}>
+        {options.map((opt) => {
+          const active = selected === opt.value;
+          return (
+            <Pressable
+              key={opt.value}
+              testID={`${testIDPrefix}-${opt.value}`}
+              onPress={() => onPick(opt.value)}
+              style={{ flex: 1, paddingVertical: 9, borderRadius: radius.md, alignItems: 'center', backgroundColor: active ? colors.sageDim : colors.s2, borderWidth: 1, borderColor: active ? 'rgba(168,198,160,0.32)' : colors.line2 }}
+            >
+              <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: active ? colors.sage : colors.t2 }}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {hint ? <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 17, marginTop: 9, fontFamily: fonts.body }}>{hint}</Text> : null}
     </View>
   );
 }
