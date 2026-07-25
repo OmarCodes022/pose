@@ -37,7 +37,7 @@ export function AddressScreen() {
   }
 
   const share = data?.share_address_on_confirm ?? false;
-  const fieldStyle = { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 13, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body } as const;
+  const fieldStyle = { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 13, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body } as const;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -51,7 +51,7 @@ export function AddressScreen() {
           <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.access}</Text>
           <TextInput style={[fieldStyle, { minHeight: 76, textAlignVertical: 'top' }]} value={access} onChangeText={setAccess} onEndEditing={() => { if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null }); }} multiline placeholder="Digicode, floor, which door…" placeholderTextColor={colors.t3} />
         </View>
-        <View style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, padding: 15 }}>
+        <View style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 15 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <Text style={{ flex: 1, fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.share}</Text>
             <Pressable
