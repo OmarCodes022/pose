@@ -227,6 +227,13 @@ def _sqs_outbound_sender() -> OutboundSender:
                     "tenant_id": tenant_id,
                     "conversation_id": conversation_id,
                     "message_id": message_id,
+                    # The worker's SendOutboundEnvelope requires kind, and
+                    # BaileysTransport.sendMessage throws on a missing kind
+                    # BEFORE calling socket.sendMessage - so without this every
+                    # AI reply was dropped (never delivered). AI replies are
+                    # always text (see the messages INSERT above). The manual
+                    # send path (conversation_actions.py) already sends kind.
+                    "kind": "text",
                     "text": text,
                 }
             ),
