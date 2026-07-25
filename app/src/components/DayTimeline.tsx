@@ -9,7 +9,10 @@ import { layoutDayTimeline, timelineHourRange } from '../utils/timelineLayout';
 // their own columns, an optional now-line when the day on screen is
 // today. The layout math lives in utils/timelineLayout.ts so it stays
 // unit-testable without rendering; this file is pure presentation.
-const PX_PER_MINUTE = 0.95;
+// Design hour grid is 58px per row (screens/today.html: hour lines at
+// top:i*58), so a minute is 58/60px — keeps our real-duration blocks on
+// the exact grid the prototype draws.
+const PX_PER_MINUTE = 58 / 60;
 const HOUR_LABEL_WIDTH = 44;
 const MIN_BLOCK_HEIGHT = 34;
 
