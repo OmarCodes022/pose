@@ -38,6 +38,7 @@ from .confirmation import handle_confirmation_trigger
 from .context import load_conversation_context
 from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
+from .inbound import resolve_conversation
 from .outbound_gate import validate_outbound, write_language_gate_draft
 
 logger = logging.getLogger(__name__)
@@ -103,22 +104,32 @@ def process_send_result(conn: psycopg.Connection, message: dict[str, Any]) -> di
 def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
     conn = deps.conn
     tenant_id = message["tenant_id"]
-    conversation_id = message["conversation_id"]
+    from_phone_number = message["from_phone_number"]
     content = message["content"]
     kind = message.get("kind", "text")
     media_s3_key = message.get("media_s3_key")
     sent_at = datetime.fromisoformat(message["sent_at"])
 
     with tenant_scope(conn, tenant_id):
+        # Baileys only sends a phone number; map it to a conversation,
+        # creating the customer + conversation on first contact.
+        conversation_id = resolve_conversation(conn, tenant_id, from_phone_number)
         inserted = conn.execute(
             "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
             "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, sent_at),
         )
         # ON CONFLICT DO NOTHING means a duplicate queue delivery of the
-        # same wa_message_id inserts nothing - only notify live viewers
-        # once, on the delivery that actually created the row.
+        # same wa_message_id inserts nothing - only bump recency/unread and
+        # notify live viewers once, on the delivery that created the row.
         if inserted.rowcount > 0:
+            conn.execute(
+                # GREATEST ignores NULL and never moves recency backwards on an
+                # out-of-order (older) delivery.
+                "UPDATE conversations SET last_message_at = GREATEST(last_message_at, %s), "
+                "unread_count = unread_count + 1 WHERE tenant_id = %s AND id = %s",
+                (sent_at, tenant_id, conversation_id),
+            )
             deps.notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
 
         if not is_latest_unprocessed_message(conn, tenant_id, conversation_id, sent_at):
