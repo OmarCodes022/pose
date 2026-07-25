@@ -236,6 +236,17 @@ describe('BaileysTransport connection events', () => {
     await flushMicrotasks();
     expect(events[0]?.state).toBe(expected);
   });
+
+  it('threads the disconnect statusCode through so index can spot restartRequired (515)', async () => {
+    const { socket, transport } = setup();
+    const events: ConnectionEvent[] = [];
+    transport.onConnectionEvent(async (e) => {
+      events.push(e);
+    });
+    socket.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 515 } } } });
+    await flushMicrotasks();
+    expect(events[0]).toMatchObject({ state: 'disconnected', statusCode: 515 });
+  });
 });
 
 describe('BaileysTransport QR codes', () => {
@@ -268,7 +279,16 @@ describe('BaileysTransport.requestPairingCode', () => {
     socket.pairingCodeResponse = 'WXYZ9876';
     const code = await transport.requestPairingCode('+33600000001');
     expect(code).toBe('WXYZ9876');
-    expect(socket.pairingCodeRequests).toEqual(['+33600000001']);
+    // Must be bare E.164 digits: Baileys puts this straight into a JID, and
+    // a '+' (or spaces) yields "+33...@s.whatsapp.net", which WhatsApp
+    // rejects on the phone with "Couldn't link device".
+    expect(socket.pairingCodeRequests).toEqual(['33600000001']);
+  });
+
+  it('strips a leading + and spaces before handing the number to Baileys', async () => {
+    const { socket, transport } = setup();
+    await transport.requestPairingCode('+33 6 00 00 00 01');
+    expect(socket.pairingCodeRequests).toEqual(['33600000001']);
   });
 });
 

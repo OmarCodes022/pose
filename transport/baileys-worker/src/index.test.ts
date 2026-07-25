@@ -8,6 +8,7 @@ import {
   makePairingCodeHandler,
   makeQrCodeHandler,
   MAX_RECONNECT_ATTEMPTS,
+  reportedConnectionState,
   shouldReconnect,
 } from './index.js';
 import type { InboundEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
@@ -183,6 +184,35 @@ describe('classifyDisconnect', () => {
 
   it('reconnects FRESH for a pre-link disconnect (code expired, never linked)', () => {
     expect(classifyDisconnect('disconnected', false)).toBe('reconnect-fresh');
+  });
+
+  it('RESUMES on a post-pairing restartRequired (515) even when wasLinked still reads false', () => {
+    // The pairing-success bug: Baileys closes with 515 the instant a link
+    // succeeds, before any 'open' event and before its buffered creds.update
+    // flips creds.registered - so wasLinked is false here. Without the
+    // restartRequired override this fell through to 'reconnect-fresh', which
+    // wiped the just-paired creds and left WhatsApp showing "couldn't link
+    // device". It must resume, not start fresh.
+    expect(classifyDisconnect('disconnected', false, true)).toBe('reconnect-resume');
+  });
+});
+
+describe('reportedConnectionState', () => {
+  it('downgrades a pre-link 401 (banned, never linked) to disconnected', () => {
+    // The false-ban bug: a number only ever mid-linking hits a pre-link
+    // 401 that Baileys reports as 'banned'. It must be reported to the app
+    // as 'disconnected', not "Banned / WhatsApp unlinked this device".
+    expect(reportedConnectionState('banned', false)).toBe('disconnected');
+  });
+
+  it('keeps a genuine post-link 401 (banned after the device linked) as banned', () => {
+    expect(reportedConnectionState('banned', true)).toBe('banned');
+  });
+
+  it('passes ordinary states through unchanged regardless of wasLinked', () => {
+    expect(reportedConnectionState('disconnected', false)).toBe('disconnected');
+    expect(reportedConnectionState('linked', false)).toBe('linked');
+    expect(reportedConnectionState('connecting', true)).toBe('connecting');
   });
 });
 

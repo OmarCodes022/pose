@@ -18,7 +18,8 @@
  * an instance of Buffer" - the reloaded "key" was that plain object,
  * not a Buffer real crypto code could use.
  */
-import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-kms';
+import { DecryptCommand, GenerateDataKeyCommand, type KMSClient } from '@aws-sdk/client-kms';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { BufferJSON } from '@whiskeysockets/baileys';
 
 export interface KmsClient {
@@ -26,22 +27,59 @@ export interface KmsClient {
   decrypt(ciphertext: Buffer): Promise<Buffer>;
 }
 
+// Envelope encryption. A direct KMS Encrypt caps plaintext at 4096 bytes,
+// but a fully-LINKED Baileys auth state (signal sessions + app-state-sync
+// keys + identity keys) is many KB - so direct Encrypt threw
+// ValidationException ("plaintext ... length less than or equal to 4096")
+// on every creds.update after a real link, and the linked session was
+// never persisted (fine pre-link, where the state is tiny, which is why it
+// passed every test and only broke against a real linked account). Instead
+// we ask KMS for a data key, encrypt the blob locally with AES-256-GCM, and
+// store the KMS-wrapped data key next to the ciphertext; only the 32-byte
+// data key ever transits KMS, so the size cap no longer applies.
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+
 export class AwsKmsClient implements KmsClient {
   constructor(
     private readonly client: KMSClient,
     private readonly keyId: string,
   ) {}
 
+  // Layout: [4B wrapped-key length][wrapped data key][12B iv][16B auth tag][ciphertext]
   async encrypt(plaintext: Buffer): Promise<Buffer> {
-    const result = await this.client.send(new EncryptCommand({ KeyId: this.keyId, Plaintext: plaintext }));
-    if (!result.CiphertextBlob) throw new Error('kms encrypt returned no ciphertext');
-    return Buffer.from(result.CiphertextBlob);
+    const dk = await this.client.send(new GenerateDataKeyCommand({ KeyId: this.keyId, KeySpec: 'AES_256' }));
+    if (!dk.Plaintext || !dk.CiphertextBlob) throw new Error('kms GenerateDataKey returned no key');
+    const dataKey = Buffer.from(dk.Plaintext);
+    const wrappedKey = Buffer.from(dk.CiphertextBlob);
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', dataKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    dataKey.fill(0); // do not leave the plaintext data key lying in memory
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(wrappedKey.length, 0);
+    return Buffer.concat([len, wrappedKey, iv, authTag, ciphertext]);
   }
 
   async decrypt(ciphertext: Buffer): Promise<Buffer> {
-    const result = await this.client.send(new DecryptCommand({ CiphertextBlob: ciphertext }));
-    if (!result.Plaintext) throw new Error('kms decrypt returned no plaintext');
-    return Buffer.from(result.Plaintext);
+    const wrappedKeyLen = ciphertext.readUInt32BE(0);
+    let offset = 4;
+    const wrappedKey = ciphertext.subarray(offset, offset + wrappedKeyLen);
+    offset += wrappedKeyLen;
+    const iv = ciphertext.subarray(offset, offset + IV_BYTES);
+    offset += IV_BYTES;
+    const authTag = ciphertext.subarray(offset, offset + TAG_BYTES);
+    offset += TAG_BYTES;
+    const payload = ciphertext.subarray(offset);
+    const dk = await this.client.send(new DecryptCommand({ CiphertextBlob: wrappedKey }));
+    if (!dk.Plaintext) throw new Error('kms decrypt returned no plaintext');
+    const dataKey = Buffer.from(dk.Plaintext);
+    const decipher = createDecipheriv('aes-256-gcm', dataKey, iv);
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(payload), decipher.final()]);
+    dataKey.fill(0);
+    return plaintext;
   }
 }
 

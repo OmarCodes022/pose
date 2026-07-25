@@ -1,7 +1,48 @@
 import { randomUUID } from 'node:crypto';
+import type { KMSClient } from '@aws-sdk/client-kms';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
-import { EncryptedPgSessionRepository, type KmsClient, type PgLike } from './session-store.js';
+import { AwsKmsClient, EncryptedPgSessionRepository, type KmsClient, type PgLike } from './session-store.js';
+
+// Stands in for a real KMS client. GenerateDataKey returns a fixed 32-byte
+// key and a "wrapped" form (a prefix), and Decrypt unwraps it - enough to
+// exercise the AES-256-GCM envelope round-trip without AWS.
+const WRAP = Buffer.from('WRAP:');
+class FakeKMSClient {
+  async send(command: { input?: Record<string, unknown> }): Promise<unknown> {
+    const input = command.input ?? {};
+    if ('KeySpec' in input) {
+      const key = Buffer.alloc(32, 7);
+      return { Plaintext: new Uint8Array(key), CiphertextBlob: new Uint8Array(Buffer.concat([WRAP, key])) };
+    }
+    if ('CiphertextBlob' in input) {
+      const blob = Buffer.from(input.CiphertextBlob as Uint8Array);
+      return { Plaintext: new Uint8Array(blob.subarray(WRAP.length)) };
+    }
+    throw new Error('unexpected KMS command');
+  }
+}
+
+describe('AwsKmsClient envelope encryption', () => {
+  const make = () => new AwsKmsClient(new FakeKMSClient() as unknown as KMSClient, 'key-arn');
+
+  it('round-trips a plaintext far larger than the 4096-byte direct-KMS-Encrypt limit', async () => {
+    // The exact case that broke a real linked session: a fully-linked auth
+    // state is many KB. Direct KMS Encrypt caps at 4096; envelope must not.
+    const kms = make();
+    const big = Buffer.from('x'.repeat(20_000));
+    expect((await kms.decrypt(await kms.encrypt(big))).equals(big)).toBe(true);
+  });
+
+  it('uses a random iv so identical plaintext yields different ciphertext', async () => {
+    const kms = make();
+    const p = Buffer.from('creds');
+    const a = await kms.encrypt(p);
+    const b = await kms.encrypt(p);
+    expect(a.equals(b)).toBe(false);
+    expect((await kms.decrypt(a)).equals(p)).toBe(true);
+  });
+});
 
 class FakeKmsClient implements KmsClient {
   async encrypt(plaintext: Buffer): Promise<Buffer> {
