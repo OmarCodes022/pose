@@ -3,13 +3,14 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversations, type AiStatus, type ConversationSummary } from '../api/conversations';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { AiPill } from '../components/AiPill';
+import { Entrance, PulseDot, usePressScale } from '../components/anim';
 import { ApprovalBanner } from '../components/ApprovalBanner';
 import { Avatar } from '../components/Avatar';
 import { Badge } from '../components/Badge';
@@ -124,7 +125,7 @@ export function InboxScreen() {
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor={colors.sage} />}
       >
         {/* Header */}
-        <View style={{ paddingHorizontal: 22, paddingBottom: 12, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+        <Entrance delay={0} style={{ paddingHorizontal: 22, paddingBottom: 12, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.76, textTransform: 'uppercase', color: colors.t3 }}>
               {tenant?.business_name ?? ' '}
@@ -149,10 +150,10 @@ export function InboxScreen() {
               </Text>
             </Pressable>
           </View>
-        </View>
+        </Entrance>
 
         {/* Search field */}
-        <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+        <Entrance delay={35} style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingVertical: 10, paddingHorizontal: 13 }}>
             <SearchGlyph />
             <TextInput
@@ -168,25 +169,25 @@ export function InboxScreen() {
               </Pressable>
             )}
           </View>
-        </View>
+        </Entrance>
 
         {/* WhatsApp offline banner */}
         {waOffline && (
-          <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+          <Entrance delay={60} style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
             <Pressable
               onPress={goWhatsApp}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.xl, backgroundColor: 'rgba(229,143,130,0.12)', borderWidth: 1, borderColor: 'rgba(229,143,130,0.32)' }}
             >
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger }} />
+              <PulseDot size={8} color={colors.danger} duration={1600} />
               <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.inbox_offline}</Text>
               <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.wa_reconnect} ›</Text>
             </Pressable>
-          </View>
+          </Entrance>
         )}
 
         {/* AI-paused notice (replaces the old full-width kill-switch card) */}
         {!searching && !aiOn && (
-          <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+          <Entrance delay={60} style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
             <Pressable
               testID="ai-paused-notice"
               onPress={() => void toggleAi()}
@@ -197,12 +198,12 @@ export function InboxScreen() {
               <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.amber }}>{L.paused_sub}</Text>
               <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.amber }}>{L.ai_resume} ›</Text>
             </Pressable>
-          </View>
+          </Entrance>
         )}
 
         {/* Awaiting-your-approval banner */}
         {!searching && needsCount > 0 && (
-          <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+          <Entrance delay={75} style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
             <ApprovalBanner
               testID="approval-banner"
               count={needsCount}
@@ -210,15 +211,15 @@ export function InboxScreen() {
               active={filter === 'needs'}
               onPress={() => setFilter((f) => (f === 'needs' ? 'all' : 'needs'))}
             />
-          </View>
+          </Entrance>
         )}
 
         {/* Filter chips */}
         {!searching && (
-          <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>
+          <Entrance delay={90} style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>
             <FilterChip label={L.f_all} active={filter === 'all'} onPress={() => setFilter('all')} />
             <FilterChip label={L.f_unread} active={filter === 'unread'} onPress={() => setFilter('unread')} />
-          </View>
+          </Entrance>
         )}
 
         {/* Conversation list */}
@@ -237,12 +238,13 @@ export function InboxScreen() {
             </Text>
           </View>
         ) : (
-          visible.map((item) => (
-            <ConversationRow
-              key={item.conversation_id}
-              item={item}
-              onPress={() => navigation.navigate('Conversation', { conversationId: item.conversation_id, customerName: item.customer_name ?? 'Unknown' })}
-            />
+          visible.map((item, index) => (
+            <Entrance key={item.conversation_id} delay={110 + Math.min(index, 10) * 40} distance={10}>
+              <ConversationRow
+                item={item}
+                onPress={() => navigation.navigate('Conversation', { conversationId: item.conversation_id, customerName: item.customer_name ?? 'Unknown' })}
+              />
+            </Entrance>
           ))
         )}
       </ScrollView>
@@ -260,12 +262,17 @@ export function InboxScreen() {
 }
 
 function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const press = usePressScale({ scale: 0.95 });
   return (
-    <Pressable
-      onPress={onPress}
-      style={{ paddingVertical: 8, paddingHorizontal: 15, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.s1, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 }}
-    >
-      <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{label}</Text>
+    <Pressable onPress={onPress} onPressIn={press.onPressIn} onPressOut={press.onPressOut}>
+      <Animated.View
+        style={[
+          { paddingVertical: 8, paddingHorizontal: 15, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.s1, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 },
+          press.style,
+        ]}
+      >
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{label}</Text>
+      </Animated.View>
     </Pressable>
   );
 }
@@ -274,16 +281,19 @@ function ConversationRow({ item, onPress }: { item: ConversationSummary; onPress
   const name = item.customer_name ?? 'Unknown';
   const unread = item.unread_count > 0;
   const needs = needsYou(item);
+  const press = usePressScale({ scale: 1, opacity: 0.55 });
   return (
-    <Pressable
-      onPress={onPress}
-      testID={`conversation-${item.conversation_id}`}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingRight: 20, paddingLeft: 18, borderLeftWidth: 3, borderLeftColor: needs ? colors.amber : 'transparent' }}
-    >
+    <Pressable onPress={onPress} onPressIn={press.onPressIn} onPressOut={press.onPressOut} testID={`conversation-${item.conversation_id}`}>
+      <Animated.View
+        style={[
+          { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13, paddingRight: 20, paddingLeft: 18, borderLeftWidth: 3, borderLeftColor: needs ? colors.amber : 'transparent' },
+          press.style,
+        ]}
+      >
       <Avatar name={name} statusColor={AI_STATUS_COLOR[item.ai_status]} testID={`ai-status-${item.ai_status}`} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 15.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{name}</Text>
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 15.5, fontFamily: fonts.bodySemibold, letterSpacing: 0.15, color: colors.tx }}>{name}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             {/* All conversations are WhatsApp today. */}
             <WhatsAppGlyph />
@@ -302,6 +312,7 @@ function ConversationRow({ item, onPress }: { item: ConversationSummary; onPress
           {unread && <Badge label={item.unread_count} />}
         </View>
       </View>
+      </Animated.View>
     </Pressable>
   );
 }
