@@ -23,7 +23,7 @@ describe('BookingHistoryList', () => {
   it('renders the empty-state message when bookings is empty', async () => {
     await render(<BookingHistoryList bookings={[]} />);
 
-    expect(screen.getByText('No bookings yet.')).toBeTruthy();
+    expect(screen.getByText('No past visits yet')).toBeTruthy();
   });
 
   it('renders a service name and falls back for a null service_name without crashing', async () => {

@@ -65,56 +65,8 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
     expect(screen.getByText('+15551234567')).toBeTruthy();
     expect(screen.getByText('vip')).toBeTruthy();
-    // Notes render in an editable field, so assert on its value.
-    expect(screen.getByDisplayValue('Prefers evenings')).toBeTruthy();
-  });
-
-  it('adding a tag calls updateCustomer with the appended list', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'regular'] }));
-
-    await renderCustomerSheet();
-
-    await waitFor(() => expect(screen.getByTestId('tag-input')).toBeTruthy());
-    await act(async () => {
-      fireEvent(screen.getByTestId('tag-input'), 'submitEditing', { nativeEvent: { text: 'regular' } });
-    });
-
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['vip', 'regular'] }),
-    );
-  });
-
-  it('removing a tag calls updateCustomer without it', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'regular'] }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['regular'] }));
-
-    await renderCustomerSheet();
-
-    await waitFor(() => expect(screen.getByTestId('tag-remove-vip')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('tag-remove-vip'));
-    });
-
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['regular'] }),
-    );
-  });
-
-  it('editing notes saves on blur', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'old' }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'new note' }));
-
-    await renderCustomerSheet();
-
-    await waitFor(() => expect(screen.getByTestId('notes-input')).toBeTruthy());
-    await act(async () => {
-      fireEvent(screen.getByTestId('notes-input'), 'endEditing', { nativeEvent: { text: 'new note' } });
-    });
-
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { notes: 'new note' }),
-    );
+    // Notes are an editable field now, so assert the seeded value, not text.
+    expect(screen.getByTestId('notes-input').props.value).toBe('Prefers evenings');
   });
 
   it('shows an error state when the request fails', async () => {
@@ -142,7 +94,67 @@ describe('CustomerSheetScreen', () => {
 
     await renderCustomerSheet();
 
-    await waitFor(() => expect(screen.getByText('No bookings yet.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('No past visits yet')).toBeTruthy());
+  });
+
+  it('adds a tag through the editor and persists it via updateCustomer', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'evenings'] }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('tag-input'), 'evenings');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tag-add'));
+    });
+
+    await waitFor(() =>
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['vip', 'evenings'] }),
+    );
+  });
+
+  it('removes a tag through the ✕ button and persists the shorter list', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: [] }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-remove-vip')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tag-remove-vip'));
+    });
+
+    await waitFor(() => expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: [] }));
+  });
+
+  it('persists edited notes on blur', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'Prefers evenings' }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'Allergic to lavender' }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('notes-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('notes-input'), 'Allergic to lavender');
+    });
+    await act(async () => {
+      fireEvent(screen.getByTestId('notes-input'), 'blur');
+    });
+
+    await waitFor(() =>
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { notes: 'Allergic to lavender' }),
+    );
+  });
+
+  it('surfaces the vip note in the role slot under the name', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ vip_note: 'Regular · Paris 11e' }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('Regular · Paris 11e')).toBeTruthy());
   });
 
   it('tapping Block calls updateCustomer with blocked true', async () => {
