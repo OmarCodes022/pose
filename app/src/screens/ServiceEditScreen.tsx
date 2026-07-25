@@ -208,7 +208,7 @@ function ServiceForm({
                 onChangeText={(value) => updateRow(row.key, 'name', value)}
               />
               <TextInput
-                style={{ ...fieldStyle, fontSize: 13.5, color: colors.t2 }}
+                style={{ ...fieldStyle, fontSize: 13.5, lineHeight: 19, color: colors.t2 }}
                 placeholder="Description"
                 placeholderTextColor={colors.t3}
                 value={row.desc}
@@ -247,7 +247,7 @@ function ServiceForm({
         <View style={{ gap: 6 }}>
           <SectionLabel text={L.svc_ainotes} />
           <TextInput
-            style={{ ...fieldStyle, minHeight: 52, fontSize: 13.5, color: colors.t2, textAlignVertical: 'top' }}
+            style={{ ...fieldStyle, minHeight: 52, fontSize: 13.5, lineHeight: 19, color: colors.t2, textAlignVertical: 'top' }}
             multiline
             placeholderTextColor={colors.t3}
             value={aiNotes}
@@ -259,7 +259,7 @@ function ServiceForm({
         {existing && (
           <Pressable
             onPress={() => setActive((v) => !v)}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
           >
             <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.svc_active_toggle}</Text>
             <Toggle on={active} />
@@ -272,7 +272,7 @@ function ServiceForm({
           testID="save-service"
           onPress={() => void handleSave()}
           disabled={!canSave}
-          style={{ paddingVertical: 13, borderRadius: radius.xl, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
+          style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
         >
           <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
         </Pressable>
