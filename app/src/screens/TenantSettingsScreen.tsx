@@ -1,10 +1,11 @@
 import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type AiPersonality, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { AnimatedToggle, FadeSlideIn, PressableScale } from '../components/anim';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { colors, fonts, radius } from '../theme';
 
@@ -68,9 +69,9 @@ export function TenantSettingsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       {/* Back header */}
       <View style={{ paddingTop: insets.top + 8, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <Pressable onPress={() => navigation.goBack()} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>‹</Text>
-        </Pressable>
+        </PressableScale>
         <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.set_ai}</Text>
       </View>
 
@@ -140,6 +141,7 @@ function BehaviorForm({
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
       {/* Languages */}
+      <FadeSlideIn delay={0}>
       <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 4, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>
         {L.ai_langs_title}
       </Text>
@@ -162,8 +164,10 @@ function BehaviorForm({
           </View>
         ))}
       </View>
+      </FadeSlideIn>
 
       {/* Personality */}
+      <FadeSlideIn delay={70}>
       <Text style={{ paddingHorizontal: 18, paddingBottom: 8, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>{L.personality}</Text>
       <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
         <PickerBlock label={L.tone}>
@@ -176,6 +180,7 @@ function BehaviorForm({
         <ToggleRow testID="tutoiement-toggle" label={L.tutoiement} value={tutoiement} onPress={toggleTutoiement} />
         <ToggleRow testID="emoji-toggle" label={L.use_emoji} value={emoji} onPress={toggleEmoji} last />
       </View>
+      </FadeSlideIn>
     </ScrollView>
   );
 }
@@ -193,13 +198,7 @@ function ToggleRow({ label, value, onPress, testID, last }: { label: string; val
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: last ? 0 : 1, borderBottomColor: colors.line }}>
       <Text style={{ fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx }}>{label}</Text>
-      <Pressable
-        testID={testID}
-        onPress={onPress}
-        style={{ width: 46, height: 27, borderRadius: radius.xl, backgroundColor: value ? colors.sage : colors.s3, padding: 2.5, flexDirection: 'row', justifyContent: value ? 'flex-end' : 'flex-start' }}
-      >
-        <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: colors.white }} />
-      </Pressable>
+      <AnimatedToggle testID={testID} value={value} onPress={onPress} />
     </View>
   );
 }

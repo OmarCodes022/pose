@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { PressableScale } from './anim';
 import { colors, fonts, radius } from '../theme';
 
 // The posé segmented picker, in the two shapes the prototype uses:
@@ -31,14 +32,14 @@ export function SegmentedControl<T extends string>({
         {options.map((opt) => {
           const active = opt.value === value;
           return (
-            <Pressable
+            <PressableScale
               key={opt.value}
               testID={testIDPrefix ? `${testIDPrefix}-${opt.value}` : undefined}
               onPress={() => onChange(opt.value)}
               style={{ flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center', backgroundColor: active ? colors.sage : 'transparent' }}
             >
               <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{opt.label}</Text>
-            </Pressable>
+            </PressableScale>
           );
         })}
       </View>
@@ -50,14 +51,14 @@ export function SegmentedControl<T extends string>({
       {options.map((opt) => {
         const active = opt.value === value;
         return (
-          <Pressable
+          <PressableScale
             key={opt.value}
             testID={testIDPrefix ? `${testIDPrefix}-${opt.value}` : undefined}
             onPress={() => onChange(opt.value)}
             style={{ flex: 1, paddingVertical: 9, paddingHorizontal: 4, borderRadius: radius.md, alignItems: 'center', backgroundColor: active ? colors.sageDim : colors.field, borderWidth: 1, borderColor: active ? ACTIVE_CHIP_BORDER : colors.line2 }}
           >
             <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: active ? colors.sage : colors.t2 }}>{opt.label}</Text>
-          </Pressable>
+          </PressableScale>
         );
       })}
     </View>

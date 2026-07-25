@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { FadeSlideIn, PressableScale } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { colors, fonts, radius } from '../theme';
 
@@ -44,23 +45,26 @@ export function AppLanguageScreen() {
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <ScreenHeader title={L.title} />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-        <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18, fontFamily: fonts.body }}>{L.sub}</Text>
+        <FadeSlideIn delay={0}>
+          <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18, fontFamily: fonts.body }}>{L.sub}</Text>
+        </FadeSlideIn>
         <View style={{ marginHorizontal: 18, marginTop: 8, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
           {LANGS.map((lang, i) => {
             const selected = lang.code === current;
             return (
-              <Pressable
-                key={lang.code}
-                testID={`lang-${lang.code}`}
-                onPress={() => void select(lang.code)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: selected ? colors.sageDim : 'transparent', borderBottomWidth: i < LANGS.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{lang.label}</Text>
-                  <Text style={{ fontSize: 11.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{lang.sub}</Text>
-                </View>
-                {selected && <Text style={{ fontSize: 16, fontFamily: fonts.bodyBold, color: colors.sage }}>✓</Text>}
-              </Pressable>
+              <FadeSlideIn key={lang.code} delay={60 + i * 45}>
+                <PressableScale
+                  testID={`lang-${lang.code}`}
+                  onPress={() => void select(lang.code)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: selected ? colors.sageDim : 'transparent', borderBottomWidth: i < LANGS.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{lang.label}</Text>
+                    <Text style={{ fontSize: 11.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{lang.sub}</Text>
+                  </View>
+                  {selected && <Text style={{ fontSize: 16, fontFamily: fonts.bodyBold, color: colors.sage }}>✓</Text>}
+                </PressableScale>
+              </FadeSlideIn>
             );
           })}
         </View>
