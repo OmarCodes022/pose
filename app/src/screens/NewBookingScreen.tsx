@@ -2,12 +2,13 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBooking } from '../api/bookings';
 import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
+import { PressableScale, ScrIn } from '../components/anim';
 import type { CalendarStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -96,12 +97,12 @@ export function NewBookingScreen() {
   const canCreate = selectedCustomer !== null && selectedService !== null && !isSubmitting;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.s0 }}>
+    <ScrIn style={{ flex: 1, backgroundColor: colors.s0 }}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.backBtn}>
+        <PressableScale onPress={() => navigation.goBack()} scaleTo={0.9} style={styles.backBtn}>
           <Text style={styles.backGlyph}>‹</Text>
-        </Pressable>
+        </PressableScale>
         <Text style={styles.headerTitle}>{L.new_booking}</Text>
       </View>
 
@@ -110,17 +111,17 @@ export function NewBookingScreen() {
         <View>
           <Text style={styles.fieldLabel}>{L.nb_service}</Text>
           {selectedService ? (
-            <Pressable onPress={() => setSelectedService(null)} style={styles.field}>
+            <PressableScale onPress={() => setSelectedService(null)} scaleTo={0.99} style={styles.field}>
               <Text style={styles.fieldValue}>{serviceLabelOf(selectedService)}</Text>
               <Text style={styles.changeText}>Change</Text>
-            </Pressable>
+            </PressableScale>
           ) : (
             <View style={{ gap: 8 }}>
               {services?.map((service) => (
-                <Pressable key={service.service_id} onPress={() => setSelectedService(service)} style={styles.field}>
+                <PressableScale key={service.service_id} onPress={() => setSelectedService(service)} scaleTo={0.99} style={styles.field}>
                   <Text style={styles.fieldValue}>{serviceLabelOf(service)}</Text>
                   <Text style={styles.chevron}>›</Text>
-                </Pressable>
+                </PressableScale>
               ))}
             </View>
           )}
@@ -130,10 +131,10 @@ export function NewBookingScreen() {
         <View>
           <Text style={styles.fieldLabel}>{L.nb_customer}</Text>
           {selectedCustomer ? (
-            <Pressable onPress={() => setSelectedCustomer(null)} style={styles.field}>
+            <PressableScale onPress={() => setSelectedCustomer(null)} scaleTo={0.99} style={styles.field}>
               <Text style={styles.fieldValue}>{selectedCustomer.display_name ?? selectedCustomer.phone_number}</Text>
               <Text style={styles.changeText}>Change</Text>
-            </Pressable>
+            </PressableScale>
           ) : (
             <View style={{ gap: 8 }}>
               <TextInput
@@ -145,10 +146,10 @@ export function NewBookingScreen() {
                 onSubmitEditing={() => setSearchQuery(searchText)}
               />
               {searchResults?.map((result) => (
-                <Pressable key={result.customer_id} onPress={() => setSelectedCustomer(result)} style={styles.field}>
+                <PressableScale key={result.customer_id} onPress={() => setSelectedCustomer(result)} scaleTo={0.99} style={styles.field}>
                   <Text style={styles.fieldValue}>{result.display_name ?? result.phone_number}</Text>
                   <Text style={styles.chevron}>›</Text>
-                </Pressable>
+                </PressableScale>
               ))}
             </View>
           )}
@@ -178,11 +179,11 @@ export function NewBookingScreen() {
 
         {hasError && <Text style={styles.error}>Could not create this booking. Try again.</Text>}
 
-        <Pressable onPress={() => void handleCreate()} disabled={!canCreate} style={[styles.createBtn, !canCreate && styles.createBtnDisabled]}>
+        <PressableScale onPress={() => void handleCreate()} disabled={!canCreate} restOpacity={canCreate ? 1 : 0.5} style={styles.createBtn}>
           <Text style={styles.createText}>{L.nb_create}</Text>
-        </Pressable>
+        </PressableScale>
       </ScrollView>
-    </View>
+    </ScrIn>
   );
 }
 
@@ -302,9 +303,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.sage,
     alignItems: 'center',
     marginTop: 2,
-  },
-  createBtnDisabled: {
-    opacity: 0.5,
   },
   createText: {
     fontSize: 14.5,

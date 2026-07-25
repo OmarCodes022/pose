@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native'
 import type { BookingSummary } from '../api/bookings';
 import { colors, fonts, radius } from '../theme';
 import { layoutDayTimeline, timelineHourRange } from '../utils/timelineLayout';
+import { PulseGlow } from './anim';
 
 // posé calendar day agenda (screens/today.html): a real timeline (not a
 // flat list) drawn on the design's hour grid — tentative bookings
@@ -94,7 +95,11 @@ export function DayTimeline({
                 ]}
               >
                 <View style={styles.blockTimeRow}>
-                  {isAwaiting && <View style={styles.pulseDot} />}
+                  {isAwaiting && (
+                    <PulseGlow duration={1600}>
+                      <View style={styles.pulseDot} />
+                    </PulseGlow>
+                  )}
                   <Text style={styles.blockTime}>{timeFormatter.format(new Date(block.booking.starts_at))}</Text>
                 </View>
                 <Text style={styles.blockName} numberOfLines={1}>
