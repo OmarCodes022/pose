@@ -35,26 +35,30 @@ async function renderOnboarding() {
 }
 
 describe('OnboardingScreen', () => {
-  it('creates a tenant with the entered fields and invalidates the tenant query', async () => {
+  it('creates a tenant with the entered name and selected language chips, and invalidates the tenant query', async () => {
     (createTenant as jest.Mock).mockResolvedValue({ business_name: 'Chez Jamal' });
     const { invalidateSpy } = await renderOnboarding();
 
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('Studio Léa'), 'Chez Jamal');
-      fireEvent.changeText(screen.getByPlaceholderText('fr, pt, es'), 'fr, en');
-      fireEvent.changeText(screen.getByPlaceholderText('Europe/Paris'), 'Europe/Paris');
+      // 'fr' is selected by default (and is therefore the default language);
+      // tapping 'English' adds it to the spoken languages.
+      fireEvent.press(screen.getByText('English'));
     });
     await act(async () => {
       fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() =>
-      expect(createTenant).toHaveBeenCalledWith(expect.anything(), {
-        business_name: 'Chez Jamal',
-        languages: ['fr', 'en'],
-        default_language: 'fr',
-        timezone: 'Europe/Paris',
-      }),
+      expect(createTenant).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          business_name: 'Chez Jamal',
+          languages: ['fr', 'en'],
+          default_language: 'fr',
+          timezone: expect.any(String),
+        }),
+      ),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tenant'] });
   });
@@ -70,20 +74,26 @@ describe('OnboardingScreen', () => {
     expect(createTenant).not.toHaveBeenCalled();
   });
 
-  it('rejects a default language not among the entered languages', async () => {
+  it('keeps at least one language selected (the default) even after deselecting', async () => {
+    (createTenant as jest.Mock).mockResolvedValue({ business_name: 'Chez Jamal' });
     await renderOnboarding();
 
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('Studio Léa'), 'Chez Jamal');
-      fireEvent.changeText(screen.getByPlaceholderText('fr, pt, es'), 'fr');
-      fireEvent.changeText(screen.getByPlaceholderText('fr'), 'en');
+      // Try to remove the only selected language ('Français'); the picker
+      // must keep it so a default language always remains.
+      fireEvent.press(screen.getByText('Français'));
     });
     await act(async () => {
       fireEvent.press(screen.getByText('Continue'));
     });
 
-    await waitFor(() => expect(screen.getByText('Default language must be one of the languages above.')).toBeTruthy());
-    expect(createTenant).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(createTenant).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ languages: ['fr'], default_language: 'fr' }),
+      ),
+    );
   });
 
   it('shows an error when creation fails', async () => {
