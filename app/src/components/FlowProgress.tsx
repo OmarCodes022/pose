@@ -1,7 +1,7 @@
 import type { JSX } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import type { FlowStepInfo } from '../api/conversationDetail';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 export interface FlowProgressProps {
   steps: FlowStepInfo[];
@@ -54,7 +54,7 @@ export function FlowProgress({ steps, currentStep, completedSteps }: FlowProgres
               gap: 5,
               paddingVertical: 4,
               paddingHorizontal: 9,
-              borderRadius: radius.lg,
+              borderRadius: 9,
               backgroundColor: isCurrent ? colors.amberDim : 'transparent',
             }}
           >

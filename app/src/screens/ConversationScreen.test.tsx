@@ -226,7 +226,7 @@ describe('ConversationScreen', () => {
       fireEvent.changeText(input, 'On my way');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Send'));
+      fireEvent.press(screen.getByLabelText('Send'));
     });
 
     await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way'));
@@ -252,7 +252,7 @@ describe('ConversationScreen', () => {
       fireEvent.changeText(input, 'On my way');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('Send'));
+      fireEvent.press(screen.getByLabelText('Send'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not send this message. Try again.')).toBeTruthy());
@@ -271,9 +271,9 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Customer')).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText('Customer')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Customer'));
+      fireEvent.press(screen.getByLabelText('Customer'));
     });
 
     await waitFor(() => expect(screen.getByText('customer-sheet:cust1/Jamal')).toBeTruthy());
@@ -299,6 +299,29 @@ describe('ConversationScreen', () => {
     await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
     expect(screen.getAllByText('Edit')).toHaveLength(1);
     expect(screen.getAllByText('Delete')).toHaveLength(1);
+  });
+
+  it('shows delivery ticks on own messages (double once confirmed by WhatsApp) and none on customer messages', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null },
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+        { message_id: 'm3', author: 'provider', kind: 'text', content: 'sending now', sent_at: '2026-01-01T10:02:00Z', wa_message_id: null, deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    // agent message is WhatsApp-confirmed -> double tick; provider still sending -> single tick.
+    expect(screen.getByText('✓✓')).toBeTruthy();
+    expect(screen.getByText('✓')).toBeTruthy();
   });
 
   it('shows Message deleted for a soft-deleted own message instead of its content', async () => {
@@ -488,9 +511,9 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Attach')).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Attach'));
+      fireEvent.press(screen.getByLabelText('Attach'));
     });
 
     await waitFor(() => expect(requestMediaUploadUrl).toHaveBeenCalledWith(expect.anything(), 'c1', 'image/jpeg'));
@@ -513,9 +536,9 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Attach')).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Attach'));
+      fireEvent.press(screen.getByLabelText('Attach'));
     });
 
     expect(requestMediaUploadUrl).not.toHaveBeenCalled();

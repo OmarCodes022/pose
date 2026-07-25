@@ -8,6 +8,8 @@ import { colors, fonts, radius } from '../theme';
 interface ApprovalCardProps {
   conversationId: string;
   draft: PendingDraft;
+  customerMessage?: string;
+  customerName?: string;
   onActionComplete: () => void;
 }
 
@@ -30,7 +32,7 @@ const L = {
 
 const LABEL = { fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase' as const, color: colors.t3 };
 
-export function ApprovalCard({ conversationId, draft, onActionComplete }: ApprovalCardProps) {
+export function ApprovalCard({ conversationId, draft, customerMessage, customerName, onActionComplete }: ApprovalCardProps) {
   const client = useApiClient();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -101,6 +103,11 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
         borderWidth: 1,
         borderColor: 'rgba(226,192,138,0.34)',
         overflow: 'hidden',
+        shadowColor: '#000',
+        shadowOpacity: 0.5,
+        shadowRadius: 22,
+        shadowOffset: { width: 0, height: 14 },
+        elevation: 8,
       }}
     >
       <View
@@ -121,12 +128,20 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
         </Text>
       </View>
 
-      <View style={{ padding: 15, gap: 12 }}>
+      <View style={{ paddingVertical: 14, paddingHorizontal: 15, gap: 12 }}>
+        {customerMessage ? (
+          <View style={{ gap: 5 }}>
+            <Text style={LABEL}>{customerName ? `${customerName} wrote` : 'Customer wrote'}</Text>
+            <View style={{ backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12 }}>
+              <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{customerMessage}</Text>
+            </View>
+          </View>
+        ) : null}
         {isPendingDecision ? (
           <>
             <View style={{ gap: 5 }}>
               <Text style={LABEL}>{L.appr_draft}</Text>
-              <View style={{ backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.3)', borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 13 }}>
+              <View style={{ backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.3)', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 13 }}>
                 <Text style={{ fontSize: 14, lineHeight: 20, color: colors.tx, fontFamily: fonts.body }}>{draft.text}</Text>
               </View>
             </View>
@@ -134,14 +149,14 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
               <Pressable
                 onPress={handleApprove}
                 disabled={isSubmitting}
-                style={{ flex: 1, paddingVertical: 12, borderRadius: radius.md, backgroundColor: colors.sage, alignItems: 'center' }}
+                style={{ flex: 1, paddingVertical: 12, borderRadius: 12, backgroundColor: colors.sage, alignItems: 'center' }}
               >
                 <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.appr_approve}</Text>
               </Pressable>
               <Pressable
                 onPress={handleReject}
                 disabled={isSubmitting}
-                style={{ paddingVertical: 12, paddingHorizontal: 15, borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
+                style={{ paddingVertical: 12, paddingHorizontal: 15, borderRadius: 12, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
               >
                 <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.appr_reject}</Text>
               </Pressable>
@@ -149,7 +164,7 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
             <Pressable
               onPress={() => setShowProposeInput(true)}
               disabled={isSubmitting}
-              style={{ paddingVertical: 11, borderRadius: radius.md, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
+              style={{ paddingVertical: 11, borderRadius: 12, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}
             >
               <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.appr_propose}</Text>
             </Pressable>
@@ -175,7 +190,7 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
         ) : (
           <>
             <TextInput
-              style={{ minHeight: 82, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.md, paddingVertical: 11, paddingHorizontal: 13, fontSize: 14, lineHeight: 20, color: colors.tx, fontFamily: fonts.body, textAlignVertical: 'top' }}
+              style={{ minHeight: 82, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 13, fontSize: 14, lineHeight: 20, color: colors.tx, fontFamily: fonts.body, textAlignVertical: 'top' }}
               multiline
               value={editableText}
               onChangeText={setEditableText}
@@ -199,7 +214,7 @@ export function ApprovalCard({ conversationId, draft, onActionComplete }: Approv
             <Pressable
               onPress={handleSend}
               disabled={isSubmitting}
-              style={{ paddingVertical: 12, borderRadius: radius.md, backgroundColor: colors.sage, alignItems: 'center' }}
+              style={{ paddingVertical: 12, borderRadius: 12, backgroundColor: colors.sage, alignItems: 'center' }}
             >
               <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send}</Text>
             </Pressable>
