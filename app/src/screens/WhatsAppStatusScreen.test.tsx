@@ -142,6 +142,42 @@ describe('WhatsAppStatusScreen', () => {
     expect(screen.queryByText('Waiting for a code...')).toBeNull();
   });
 
+  it('shows the number being linked alongside the pairing code', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
+    expect(screen.getByText('Linking +33600000001')).toBeTruthy();
+  });
+
+  it('lets the provider drop back to the number field from the code screen', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
+    // While a code is up there is no number field...
+    expect(screen.queryByPlaceholderText('+33600000001')).toBeNull();
+    // ...until "Use a different number" reveals it, prefilled and re-linkable.
+    fireEvent.press(screen.getByText('Use a different number'));
+    await waitFor(() => expect(screen.getByPlaceholderText('+33600000001')).toBeTruthy());
+    expect(screen.queryByText('ABCD1234')).toBeNull();
+    expect(screen.getByText('Re-link WhatsApp')).toBeTruthy();
+  });
+
   it('shows an expiry countdown alongside the pairing code', async () => {
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
       phone_number: null,
@@ -171,12 +207,15 @@ describe('WhatsAppStatusScreen', () => {
     await renderWhatsAppStatus();
 
     await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
-    // ~80s left (110 - 30), never the fresh full TTL.
+    // ~TTL-30s left (minted 30s ago), never the fresh full TTL.
     expect(screen.queryByText(`Expires in ${PAIRING_CODE_TTL_SECONDS}s`)).toBeNull();
-    expect(screen.getByText(/Expires in (7[5-9]|8[0-1])s/)).toBeTruthy();
+    const expected = PAIRING_CODE_TTL_SECONDS - 30;
+    expect(
+      screen.getByText(new RegExp(`Expires in (${expected - 2}|${expected - 1}|${expected}|${expected + 1})s`)),
+    ).toBeTruthy();
   });
 
-  it('treats an already-old code as expired and auto-mints a fresh one', async () => {
+  it('shows an expired code as refreshing and does NOT relaunch the worker', async () => {
     const staleCreatedAt = new Date(Date.now() - (PAIRING_CODE_TTL_SECONDS + 60) * 1000).toISOString();
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
       phone_number: '+33600000001',
@@ -191,10 +230,12 @@ describe('WhatsAppStatusScreen', () => {
     await renderWhatsAppStatus();
 
     await waitFor(() => expect(screen.getByText('ABCD1234')).toBeTruthy());
-    // Not shown as fresh, and the stale code triggers an automatic re-mint
-    // (for the remembered number) rather than sitting on a dead code.
+    // Shown as expired (waiting for the worker's own next code)...
     expect(screen.queryByText(`Expires in ${PAIRING_CODE_TTL_SECONDS}s`)).toBeNull();
-    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), '+33600000001'));
+    await waitFor(() => expect(screen.getByText('Code expired - getting a new one...')).toBeTruthy());
+    // ...but it must NOT relaunch the worker - that used to kill the worker
+    // holding the in-flight pairing (the "Couldn't link device" bug).
+    expect(requestWaSessionLink).not.toHaveBeenCalled();
   });
 
   it('prefers the pairing code over the QR code when both happen to be present', async () => {

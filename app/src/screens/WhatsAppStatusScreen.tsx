@@ -17,17 +17,15 @@ import { colors, fonts, radius } from '../theme';
 // scan/pairing-code link flow. All backend behaviour is unchanged from
 // the relink rewrite - only the presentation now matches the design.
 
-// WhatsApp pairing codes are short-lived. We refresh a bit under
-// Baileys' own ~2.5min registration timeout so the app mints a fresh
-// code (relaunching the worker cleanly, since the API stops the old
-// one) before the worker gives up - rather than leaving a dead code on
-// screen, which is exactly what made linking fail ("Couldn't link
-// device") when a provider took too long to type it.
-export const PAIRING_CODE_TTL_SECONDS = 110;
-// Cap unattended auto-refreshes so a provider who walks away from the
-// screen does not spawn a fresh Fargate worker every ~2 min forever;
-// after this they get an explicit "get a new code" tap instead.
-export const MAX_AUTO_REFRESHES = 3;
+// The countdown is purely informational - the app NO LONGER relaunches the
+// worker when a code expires. The worker owns the code lifecycle: it keeps
+// the pairing socket alive for the full window (~9min, its qrTimeout) and
+// mints a fresh code itself if that lapses; the 3s /wa-session poll then
+// surfaces the new one. Relaunching from the app used to KILL the very
+// worker holding the in-flight pairing, which is exactly what made linking
+// fail ("Couldn't link device"). 3 minutes gives a provider an unhurried
+// window to switch to WhatsApp and type the code before it is shown expired.
+export const PAIRING_CODE_TTL_SECONDS = 180;
 
 // How long to wait for a worker to boot and produce a code before
 // assuming it is stuck (crashed / never launched) and offering a way
@@ -110,19 +108,18 @@ function ActionButton({ title, onPress, disabled, variant = 'solid' }: { title: 
   );
 }
 
-// Shows a pairing code with a live expiry countdown. Mounted fresh
-// (via a `key` on the code) per code, so its countdown always starts
-// from the full TTL and needs no reset effect. On expiry it calls
-// onExpire once - the parent decides whether that auto-mints a new code
-// or, once the auto-refresh cap is hit, leaves a manual "Get a new
-// code" button.
+// Shows a pairing code with a live expiry countdown, anchored to the
+// server's mint time (keyed on the code by the parent, so a new code
+// remounts and re-anchors). On expiry it does NOT relaunch anything - the
+// worker mints its own next code and the /wa-session poll swaps it in.
+// Relaunching from here used to kill the worker holding the in-flight
+// pairing, so expiry now just shows a brief "getting a new one" wait; if
+// the worker gives up, the session status leaves 'connecting' and the
+// screen returns to the status/relink view on its own.
 function PairingCodeView({
   code,
   createdAt,
-  autoRefreshExhausted,
-  isLinking,
-  onExpire,
-  onManualRefresh,
+  phoneNumber,
 }: {
   code: string;
   // When the server minted this code. The countdown is derived from this
@@ -130,10 +127,10 @@ function PairingCodeView({
   // remaining time (or expired), instead of a fresh-looking full TTL that
   // reset on every mount - the "same code, timer keeps resetting" bug.
   createdAt: string | null;
-  autoRefreshExhausted: boolean;
-  isLinking: boolean;
-  onExpire: () => void;
-  onManualRefresh: () => void;
+  // The number the worker was launched with - shown on the code so the
+  // provider can confirm they are entering the code into the right
+  // WhatsApp account (the one they typed), not a stale or wrong number.
+  phoneNumber: string | null;
 }) {
   // Fallback anchor for the rare case the server did not send a
   // timestamp; captured once at mount (the view is keyed on the code, so
@@ -154,30 +151,20 @@ function PairingCodeView({
 
   const expired = secondsLeft <= 0;
 
-  // Fire onExpire exactly once, the tick it hits zero - unless the cap is
-  // already reached, in which case we wait for a manual refresh instead.
-  useEffect(() => {
-    if (expired && !autoRefreshExhausted) onExpire();
-  }, [expired, autoRefreshExhausted, onExpire]);
-
   return (
     <View style={styles.hero}>
       <Text style={styles.heroTitle}>Enter this code in WhatsApp</Text>
       <Text style={styles.heroSub}>WhatsApp - Linked devices - Link with phone number</Text>
+      {phoneNumber ? <Text style={styles.pairingForNumber}>Linking {phoneNumber}</Text> : null}
       <View style={styles.codeCard}>
         <Text style={[styles.pairingCode, expired && styles.pairingCodeExpired]}>{code}</Text>
         {!expired ? (
           <Text style={styles.countdown}>Expires in {secondsLeft}s</Text>
-        ) : !autoRefreshExhausted || isLinking ? (
+        ) : (
           <View style={styles.codeRefreshing}>
             <ActivityIndicator color={colors.sage} />
             <Text style={styles.heroSub}>Code expired - getting a new one...</Text>
           </View>
-        ) : (
-          <>
-            <Text style={styles.errorText}>This code expired.</Text>
-            <ActionButton title="Get a new code" onPress={onManualRefresh} disabled={isLinking} />
-          </>
         )}
       </View>
     </View>
@@ -259,6 +246,12 @@ export function WhatsAppStatusScreen() {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // While a code is showing the session status is 'connecting', which
+  // otherwise locks the screen to the code with no field to change the
+  // number. This lets the provider drop back to the input form (prefilled)
+  // to fix a wrong number without leaving the screen - there is no backend
+  // cancel, so re-linking with the corrected number is the way out.
+  const [editingNumber, setEditingNumber] = useState(false);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: WA_SESSION_QUERY_KEY,
@@ -279,6 +272,7 @@ export function WhatsAppStatusScreen() {
   const handleLink = useCallback(async () => {
     setIsLinking(true);
     setLinkError(null);
+    setEditingNumber(false); // relaunching returns to the code view for the new number
     try {
       await requestWaSessionLink(client, phoneNumber.trim() || undefined);
       await queryClient.invalidateQueries({ queryKey: WA_SESSION_QUERY_KEY });
@@ -288,14 +282,6 @@ export function WhatsAppStatusScreen() {
       setIsLinking(false);
     }
   }, [client, queryClient, phoneNumber]);
-
-  // How many times the on-screen code has auto-refreshed itself on expiry,
-  // capped so an abandoned screen does not relaunch a worker forever.
-  const [autoRefreshCount, setAutoRefreshCount] = useState(0);
-  const onCodeExpired = useCallback(() => {
-    setAutoRefreshCount((c) => c + 1);
-    void handleLink();
-  }, [handleLink]);
 
   const frame = (children: ReactNode) => (
     <View style={styles.screen}>
@@ -323,9 +309,16 @@ export function WhatsAppStatusScreen() {
     );
   }
 
-  if (data.status === 'connecting') {
+  if (data.status === 'connecting' && !editingNumber) {
+    // The number this connection is linking, shown across every connecting
+    // sub-state (waiting / QR / code) so the provider always sees which
+    // number they are getting a code for. On the code sub-state
+    // PairingCodeView renders its own copy right above the code, so this
+    // top line is suppressed there to avoid showing it twice.
+    const linkingNumber = data.phone_number ?? (phoneNumber.trim() || null);
     return frame(
       <>
+        {!data.pairing_code && linkingNumber ? <Text style={styles.pairingForNumber}>Linking {linkingNumber}</Text> : null}
         {data.pairing_code ? (
           // Keyed on the code so a genuinely new code remounts the view;
           // its countdown is anchored to the server's mint time so a
@@ -334,10 +327,7 @@ export function WhatsAppStatusScreen() {
             key={data.pairing_code}
             code={data.pairing_code}
             createdAt={data.pairing_code_created_at}
-            autoRefreshExhausted={autoRefreshCount >= MAX_AUTO_REFRESHES}
-            isLinking={isLinking}
-            onExpire={onCodeExpired}
-            onManualRefresh={() => void handleLink()}
+            phoneNumber={data.phone_number ?? (phoneNumber.trim() || null)}
           />
         ) : data.qr_code ? (
           <View style={styles.hero}>
@@ -351,6 +341,9 @@ export function WhatsAppStatusScreen() {
           <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} />
         )}
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
+        <View style={styles.changeNumberWrap}>
+          <ActionButton title="Use a different number" onPress={() => setEditingNumber(true)} disabled={isLinking} variant="outline" />
+        </View>
       </>,
     );
   }
@@ -612,6 +605,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  pairingForNumber: {
+    fontFamily: fonts.mono,
+    fontSize: 14,
+    letterSpacing: 0.3,
+    color: colors.sage,
+    textAlign: 'center',
+    marginTop: 10,
+  },
   pairingCode: {
     fontFamily: fonts.mono,
     fontSize: 32,
@@ -631,6 +632,9 @@ const styles = StyleSheet.create({
   codeRefreshing: {
     alignItems: 'center',
     gap: 8,
+  },
+  changeNumberWrap: {
+    marginTop: 22,
   },
   errorText: {
     fontFamily: fonts.bodyMedium,
