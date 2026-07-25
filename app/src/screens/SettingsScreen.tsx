@@ -47,6 +47,7 @@ const L = {
   set_wa: 'WhatsApp',
   set_sms: 'SMS',
   set_sms_sub: 'Dedicated line & session',
+  sms_not_connected: 'Not connected',
   set_privacy: 'Data & privacy',
   set_privacy_sub: 'Export, deletion, retention',
   sign_out: 'Sign out',
@@ -110,7 +111,7 @@ export function SettingsScreen() {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ fontSize: 16.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{businessName}</Text>
-            <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{tenant?.owner_name ?? L.profile_role}</Text>
+            <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{L.profile_role}</Text>
           </View>
         </FadeSlideIn>
 
@@ -159,15 +160,15 @@ export function SettingsScreen() {
               onPress={() => navigation.navigate('WhatsAppStatus')}
               icon={<WhatsAppIcon />}
               title={L.set_wa}
-              trailing={
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: ws.color }} />
-                  <Text style={{ fontSize: 12, color: ws.color, fontFamily: fonts.bodySemibold }}>{ws.label}</Text>
-                </View>
-              }
+              subNode={<StatusLine color={ws.color} label={ws.label} />}
             />
             <Divider />
-            <Row onPress={() => navigation.navigate('SmsSettings')} icon={<SmsIcon />} title={L.set_sms} sub={L.set_sms_sub} />
+            <Row
+              onPress={() => navigation.navigate('SmsSettings')}
+              icon={<SmsIcon />}
+              title={L.set_sms}
+              subNode={<StatusLine color={colors.t3} label={L.sms_not_connected} />}
+            />
             <Divider />
             <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={L.set_privacy} sub={L.set_privacy_sub} />
           </Card>
@@ -236,17 +237,29 @@ function Divider() {
   return <View style={{ height: 1, backgroundColor: colors.line, marginLeft: 62 }} />;
 }
 
-function Row({ onPress, icon, title, sub, trailing }: { onPress: () => void; icon: ReactNode; title: string; sub?: string; trailing?: ReactNode }) {
+function Row({ onPress, icon, title, sub, subNode, trailing }: { onPress: () => void; icon: ReactNode; title: string; sub?: string; subNode?: ReactNode; trailing?: ReactNode }) {
   return (
     <PressableScale onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, paddingHorizontal: 15 }}>
       {icon}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{title}</Text>
-        {sub ? <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{sub}</Text> : null}
+        {subNode ?? (sub ? <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{sub}</Text> : null)}
       </View>
       {trailing}
       <Text style={{ color: colors.t3, fontSize: 19, marginLeft: 7 }}>›</Text>
     </PressableScale>
+  );
+}
+
+// The status sub-line under a connection row: a small dot plus a coloured
+// label (WhatsApp "Linked", SMS honest "Not connected"), matching the
+// design's dot+label construction beneath the row title.
+function StatusLine({ color, label }: { color: string; label: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+      <Text style={{ fontSize: 12, color, fontFamily: fonts.bodySemibold }}>{label}</Text>
+    </View>
   );
 }
 
