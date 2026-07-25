@@ -31,7 +31,7 @@ describe('makeInboundForwarder', () => {
     };
     await forward(message);
     expect(published).toEqual([
-      { tenantId: 't1', fromPhoneNumber: '+33600000001', waMessageId: 'wa1', kind: 'text', content: 'salut', mediaS3Key: undefined, sentAt: '2026-01-01T00:00:00Z' },
+      { tenant_id: 't1', from_phone_number: '+33600000001', wa_message_id: 'wa1', kind: 'text', content: 'salut', media_s3_key: undefined, sent_at: '2026-01-01T00:00:00Z' },
     ]);
   });
 
@@ -49,7 +49,7 @@ describe('makeInboundForwarder', () => {
       sentAt: '2026-01-01T00:00:00Z',
     });
     expect(published[0]?.content).toBe('');
-    expect(published[0]?.mediaS3Key).toBe('tenants/t1/inbound/wa1');
+    expect(published[0]?.media_s3_key).toBe('tenants/t1/inbound/wa1');
   });
 
   it('does not forward reactions, which are not yet classified as a real kind', async () => {

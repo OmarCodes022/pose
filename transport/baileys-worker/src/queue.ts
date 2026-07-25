@@ -10,10 +10,11 @@
  * agent-runner, since it cannot touch the messages table directly
  * (section 8.2).
  *
- * OutboundEnvelope's fields are snake_case, matching the real JSON the
- * Python producers (agent_runner, api) actually send via json.dumps() -
- * unlike InboundEnvelope, which stays camelCase for now (a separate,
- * already-documented pre-existing mismatch, out of scope here).
+ * Both InboundEnvelope and OutboundEnvelope are snake_case, matching the
+ * real JSON the Python consumer/producers (agent_runner, api) exchange via
+ * json.dumps()/json.loads(). Inbound was camelCase historically, which made
+ * agent_runner crash on KeyError('tenant_id') and dead-letter every inbound
+ * message - fixed here so field names line up across the queue.
  */
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
 import type { MessageKind } from './transport.js';
@@ -26,18 +27,16 @@ export interface SqsLike {
 }
 
 export interface InboundEnvelope {
-  tenantId: string;
-  // Baileys only ever gives us a phone number, never a conversationId -
-  // resolving/creating the conversation for a phone number is
-  // agent-runner's job on the other side of the queue, and is not yet
-  // implemented there this pass (SPEC.md section 15 Phase 1 assumes a
-  // single hardcoded tenant/conversation to prove the loop end to end).
-  fromPhoneNumber: string;
-  waMessageId: string;
+  tenant_id: string;
+  // Baileys only ever gives us a phone number, never a conversation_id -
+  // agent-runner resolves/creates the conversation for a phone number on
+  // the other side of the queue (resolve_conversation in its handler).
+  from_phone_number: string;
+  wa_message_id: string;
   kind: MessageKind;
   content: string;
-  mediaS3Key?: string;
-  sentAt: string;
+  media_s3_key?: string;
+  sent_at: string;
 }
 
 export interface SendOutboundEnvelope {

@@ -24,12 +24,12 @@ describe('SqsQueueClient.publishInbound', () => {
     const fake = new FakeSqs();
     const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
     await client.publishInbound({
-      tenantId: 't1',
-      fromPhoneNumber: '+33600000001',
-      waMessageId: 'wa1',
+      tenant_id: 't1',
+      from_phone_number: '+33600000001',
+      wa_message_id: 'wa1',
       kind: 'text',
       content: 'salut',
-      sentAt: '2026-01-01T00:00:00Z',
+      sent_at: '2026-01-01T00:00:00Z',
     });
 
     expect(fake.sentCommands).toHaveLength(1);
@@ -37,12 +37,12 @@ describe('SqsQueueClient.publishInbound', () => {
     expect(command).toBeInstanceOf(SendMessageCommand);
     expect(command.input.QueueUrl).toBe('inbound-url');
     expect(JSON.parse(command.input.MessageBody as string)).toEqual({
-      tenantId: 't1',
-      fromPhoneNumber: '+33600000001',
-      waMessageId: 'wa1',
+      tenant_id: 't1',
+      from_phone_number: '+33600000001',
+      wa_message_id: 'wa1',
       kind: 'text',
       content: 'salut',
-      sentAt: '2026-01-01T00:00:00Z',
+      sent_at: '2026-01-01T00:00:00Z',
     });
   });
 
@@ -50,19 +50,19 @@ describe('SqsQueueClient.publishInbound', () => {
     const fake = new FakeSqs();
     const client = new SqsQueueClient(fake, 'inbound-url', 'outbound-url', 'send-result-url', 'notif-url');
     await client.publishInbound({
-      tenantId: 't1',
-      fromPhoneNumber: '+33600000001',
-      waMessageId: 'wa1',
+      tenant_id: 't1',
+      from_phone_number: '+33600000001',
+      wa_message_id: 'wa1',
       kind: 'image',
       content: '',
-      mediaS3Key: 'tenants/t1/inbound/wa1',
-      sentAt: '2026-01-01T00:00:00Z',
+      media_s3_key: 'tenants/t1/inbound/wa1',
+      sent_at: '2026-01-01T00:00:00Z',
     });
 
     const command = fake.sentCommands[0] as SendMessageCommand;
     expect(JSON.parse(command.input.MessageBody as string)).toMatchObject({
       kind: 'image',
-      mediaS3Key: 'tenants/t1/inbound/wa1',
+      media_s3_key: 'tenants/t1/inbound/wa1',
     });
   });
 });
