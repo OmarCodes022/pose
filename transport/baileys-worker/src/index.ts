@@ -185,7 +185,37 @@ export type DisconnectAction = 'stop-logged-out' | 'reconnect-resume' | 'reconne
 // - 'reconnect-fresh': never linked (code expired pre-link). Reconnect
 //   but from a clean auth state, so the retry does a fresh registration
 //   and mints a new code instead of a doomed passive login.
-export function classifyDisconnect(outcome: ConnectionState, wasLinked: boolean): DisconnectAction {
+// Baileys' DisconnectReason.restartRequired. Emitted the instant a
+// pair/QR link SUCCEEDS: WhatsApp registers the device, then asks the
+// socket to restart so it can reconnect as the now-linked session.
+export const DISCONNECT_RESTART_REQUIRED = 515;
+
+// The status we PERSIST and BROADCAST to the app for a close, which is
+// not always the raw Baileys state. Baileys reports any 401 close as
+// 'banned', but a 401 is only a genuine ban if the device had actually
+// linked (same wasLinked fact classifyDisconnect uses). A pre-link 401 -
+// Baileys' passive-login retry on the dead half-registered creds of a
+// pairing/QR code that expired unused - is NOT a ban and must report
+// 'disconnected', or the app shows "Banned" (and "WhatsApp unlinked this
+// device") for a number that was never linked. Gating this here, at the
+// point of persistence, also means the wrong value is never written even
+// briefly, so an interrupted/superseded worker cannot leave the row stuck
+// at a false 'banned'.
+export function reportedConnectionState(state: ConnectionState, wasLinked: boolean): ConnectionState {
+  if (state === 'banned' && !wasLinked) return 'disconnected';
+  return state;
+}
+
+export function classifyDisconnect(outcome: ConnectionState, wasLinked: boolean, restartRequired = false): DisconnectAction {
+  // A restartRequired (515) close means pairing/registration just
+  // succeeded - the creds are now valid and the only correct move is to
+  // reconnect and RESUME them. This close arrives before any 'open' event,
+  // and because Baileys' buffered creds.update can flush after it,
+  // `wasLinked` may still read false at this point - so the decision must
+  // ride on the status code, never fall through to 'reconnect-fresh'.
+  // Falling through wipes the credentials the user just paired, and
+  // WhatsApp then reports "couldn't link device" on their phone.
+  if (restartRequired) return 'reconnect-resume';
   if (outcome === 'banned' && wasLinked) return 'stop-logged-out';
   if (wasLinked) return 'reconnect-resume';
   return 'reconnect-fresh';
@@ -304,7 +334,7 @@ async function main(log: Logger): Promise<void> {
     // while a session that never opens (pairing rejected, dead network)
     // lets the counter climb toward MAX_RECONNECT_ATTEMPTS.
     let everOpened = false;
-    const connectionOutcome = await new Promise<ConnectionState>((resolveConnection) => {
+    const connectionOutcome = await new Promise<{ state: ConnectionState; statusCode?: number }>((resolveConnection) => {
       transport = new BaileysTransport(
         tenantId,
         authState,
@@ -337,15 +367,20 @@ async function main(log: Logger): Promise<void> {
         // reconnect would never fire - reviving the silent-death bug
         // (process alive, no reconnect, status frozen at 'linked').
         if (event.state === 'disconnected' || event.state === 'banned') {
-          log.warn('connection ended', { state: event.state });
-          resolveConnection(event.state);
+          log.warn('connection ended', { state: event.state, status_code: event.statusCode });
+          resolveConnection({ state: event.state, statusCode: event.statusCode });
         }
         try {
+          // Downgrade a pre-link 401 ('banned' with nothing ever linked)
+          // to 'disconnected' before it is persisted/broadcast, so the app
+          // never shows a false ban for a number that was only mid-linking.
+          const wasLinkedNow = everOpened || authState.creds.registered;
+          const reportedState = reportedConnectionState(event.state, wasLinkedNow);
           await makeConnectionStatusHandler(
             (t, status) => sessions.updateStatus(t, status),
             (notifEvent) => queue.publishNotifEvent(notifEvent),
             tenantId,
-          )(event);
+          )({ ...event, state: reportedState });
         } catch (error) {
           log.error('failed to persist connection status (reconnect still proceeds)', { error });
         }
@@ -387,8 +422,13 @@ async function main(log: Logger): Promise<void> {
 
     transport = undefined;
 
+    // A restartRequired (515) close is Baileys signalling a SUCCESSFUL
+    // pair/registration, not a failure - it must reconnect-resume the
+    // now-registered creds (see classifyDisconnect) and reset the backoff
+    // counter, exactly like an established session that merely blipped.
+    const restartRequired = connectionOutcome.statusCode === DISCONNECT_RESTART_REQUIRED;
     const wasLinked = everOpened || authState.creds.registered;
-    const action = classifyDisconnect(connectionOutcome, wasLinked);
+    const action = classifyDisconnect(connectionOutcome.state, wasLinked, restartRequired);
 
     if (action === 'stop-logged-out') {
       // A genuine logout of a device that WAS linked. Creds are dead;
@@ -402,9 +442,10 @@ async function main(log: Logger): Promise<void> {
       break;
     }
 
-    // A healthy session that merely blipped resets the backoff; a
-    // never-opening one accumulates toward the cap.
-    if (everOpened) reconnectAttempts = 0;
+    // A healthy session that merely blipped resets the backoff; so does a
+    // successful-pairing restart (515). A never-opening one accumulates
+    // toward the cap.
+    if (everOpened || restartRequired) reconnectAttempts = 0;
     if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
       log.error('giving up after max reconnect attempts; marking session disconnected', { attempts: reconnectAttempts });
       // Actually write the disconnected state (and clear the now-dead

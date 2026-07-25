@@ -31,6 +31,11 @@ export interface ConnectionEvent {
   tenantId: string;
   state: ConnectionState;
   at: string; // ISO 8601
+  // Baileys' DisconnectReason on a 'close' (e.g. 515 restartRequired,
+  // which is emitted the instant a pair/QR link succeeds). Needed by the
+  // reconnect logic to tell a successful-pairing restart apart from an
+  // ordinary disconnect - the two look identical by ConnectionState alone.
+  statusCode?: number;
 }
 
 // SPEC.md section 15 Phase 4 QR onboarding: emitted whenever Baileys

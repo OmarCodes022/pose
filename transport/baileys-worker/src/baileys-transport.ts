@@ -134,7 +134,14 @@ export class BaileysTransport implements Transport {
   }
 
   async requestPairingCode(phoneNumber: string): Promise<string> {
-    return this.socket.requestPairingCode(phoneNumber);
+    // Baileys feeds this straight into jidEncode WITHOUT stripping, so a
+    // leading '+' (or spaces) yields a malformed JID like
+    // "+33600000000@s.whatsapp.net". WhatsApp cannot match that number and
+    // rejects the link on the phone with "Couldn't link device. Check the
+    // phone number is correct" - the persistent, misleading failure. It
+    // wants bare E.164 digits (country code + number, no '+'), the same
+    // normalisation phoneNumberToJid already does for message JIDs.
+    return this.socket.requestPairingCode(phoneNumber.replace(/\D/g, ''));
   }
 
   private async jidFor(tenantId: string, conversationId: string): Promise<string> {
@@ -194,7 +201,10 @@ export class BaileysTransport implements Transport {
       void this.qrHandler?.({ tenantId: this.tenantId, qrCode: arg.qr, at: new Date().toISOString() });
     }
     const state = toConnectionState(arg);
-    if (state) void this.connectionHandler?.({ tenantId: this.tenantId, state, at: new Date().toISOString() });
+    if (state) {
+      const statusCode = arg.lastDisconnect?.error?.output?.statusCode;
+      void this.connectionHandler?.({ tenantId: this.tenantId, state, at: new Date().toISOString(), statusCode });
+    }
   }
 }
 
@@ -276,7 +286,16 @@ export function createBaileysSocketFactory(logger?: Parameters<typeof makeCachea
       creds: authState.creds,
       keys: makeCacheableSignalKeyStore(makeObjectSignalKeyStore(authState.keys), logger),
     };
-    return makeWASocket({ auth }) as unknown as BaileysSocketLike;
+    // qrTimeout is NOT just about QR display: even in phone-pairing-code
+    // mode WhatsApp sends a pair-device stanza, so Baileys always runs its
+    // internal QR-ref timer, and when it expires it ends the WHOLE socket
+    // (DisconnectReason.timedOut, "QR refs attempts ended") - tearing down
+    // the in-flight pairing before pair-success can arrive. The library
+    // default (60s first ref + 20s x5 = ~160s total) killed every pairing
+    // attempt before a human could plausibly finish typing the code into
+    // WhatsApp. Raise it so each of the ~6 refs gets a realistic window
+    // (~9min total), letting the pairing actually complete.
+    return makeWASocket({ auth, qrTimeout: 90_000 }) as unknown as BaileysSocketLike;
   };
 }
 
