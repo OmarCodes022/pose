@@ -236,7 +236,7 @@ function AddStepForm({ client, onChanged }: { client: ReturnType<typeof useApiCl
       <Pressable
         onPress={() => void handleAdd()}
         disabled={isSubmitting}
-        style={{ paddingVertical: 13, borderRadius: radius.xl, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
+        style={{ paddingVertical: 13, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
       >
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.sage }}>+ {L.flow_add}</Text>
       </Pressable>
