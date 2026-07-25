@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import type { SettingsStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 // Services list, ported 1:1 from the posé prototype (isServices screen):
 // a tinted-dot row per service with name + "duration · price" meta and an
@@ -89,7 +89,7 @@ export function ServicesScreen() {
             onPress={() => navigation.navigate('ServiceEdit', undefined)}
             style={{
               paddingVertical: 13,
-              borderRadius: radius.lg,
+              borderRadius: 13,
               borderWidth: 1.5,
               borderColor: colors.line2,
               flexDirection: 'row',
@@ -124,7 +124,7 @@ function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINT
         opacity: item.active ? 1 : 0.55,
       }}
     >
-      <View style={{ width: 44, height: 44, borderRadius: radius.xl, backgroundColor: tint.dim, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: tint.dim, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: tint.hue }} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
