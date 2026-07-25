@@ -178,7 +178,7 @@ function ConversationHeader({
         <Pressable onPress={onBack} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>‹</Text>
         </Pressable>
-        <Avatar name={customerName} size={37} fontSize={14} />
+        <Avatar name={customerName} size={37} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodyBold, letterSpacing: 0.15, color: colors.tx }}>{customerName}</Text>
           <Text style={{ fontSize: 11.5, color: colors.t3, fontFamily: fonts.body }}>{L.channel}</Text>

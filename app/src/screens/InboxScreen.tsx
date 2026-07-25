@@ -42,11 +42,6 @@ const L = {
   search_none: 'No matches',
   f_all: 'All',
   f_unread: 'Unread',
-  f_needs: 'Needs you',
-  search_ph: 'Search conversations',
-  search_none: 'No matches',
-  needs_summary: '{n} awaiting your approval',
-  needs_approval: 'Approve',
 } as const;
 
 const AI_STATUS_COLOR: Record<AiStatus, string> = {
@@ -175,26 +170,6 @@ export function InboxScreen() {
           </View>
         </View>
 
-        {/* Search */}
-        <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 13, paddingVertical: 10 }}>
-            <View style={{ width: 12, height: 12, borderRadius: radius.round, borderWidth: 2, borderColor: colors.t3 }} />
-            <TextInput
-              testID="inbox-search"
-              value={query}
-              onChangeText={setQuery}
-              placeholder={L.search_ph}
-              placeholderTextColor={colors.t3}
-              style={{ flex: 1, minWidth: 0, fontSize: 14, color: colors.tx, fontFamily: fonts.body, padding: 0 }}
-            />
-            {searching && (
-              <Pressable testID="inbox-search-clear" onPress={() => setQuery('')} hitSlop={8}>
-                <Text style={{ color: colors.t3, fontSize: 15 }}>✕</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-
         {/* WhatsApp offline banner */}
         {waOffline && (
           <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
@@ -235,25 +210,6 @@ export function InboxScreen() {
               active={filter === 'needs'}
               onPress={() => setFilter((f) => (f === 'needs' ? 'all' : 'needs'))}
             />
-          </View>
-        )}
-
-        {/* Needs-you summary banner */}
-        {!searching && needsCount > 0 && filter !== 'needs' && (
-          <View style={{ paddingHorizontal: 18, paddingBottom: 12 }}>
-            <Pressable
-              testID="inbox-needs-banner"
-              onPress={() => setFilter('needs')}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.xl, backgroundColor: colors.amberDim, borderWidth: 1, borderColor: 'rgba(226,192,138,0.32)' }}
-            >
-              <View style={{ width: 34, height: 34, borderRadius: radius.md, backgroundColor: 'rgba(226,192,138,0.14)', alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontFamily: fonts.serifSemibold, fontSize: 16, color: colors.amber }}>{needsCount}</Text>
-              </View>
-              <Text style={{ flex: 1, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.amber }}>
-                {L.needs_summary.replace('{n}', String(needsCount))}
-              </Text>
-              <Text style={{ fontSize: 17, color: colors.amber }}>›</Text>
-            </Pressable>
           </View>
         )}
 
