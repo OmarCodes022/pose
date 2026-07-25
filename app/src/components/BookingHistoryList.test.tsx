@@ -26,17 +26,18 @@ describe('BookingHistoryList', () => {
     expect(screen.getByText('No past visits yet')).toBeTruthy();
   });
 
-  it('renders a service name and falls back for a null service_name without crashing', async () => {
+  it('renders the service name with its real duration and falls back for a null name', async () => {
     await render(<BookingHistoryList bookings={BOOKINGS} />);
 
-    expect(screen.getByText('Haircut')).toBeTruthy();
-    expect(screen.getByText('Unknown service')).toBeTruthy();
+    // Duration is derived from the booking window (10:00 -> 10:30 = 30 min).
+    expect(screen.getByText('Haircut · 30 min')).toBeTruthy();
+    expect(screen.getByText('Unknown service · 30 min')).toBeTruthy();
   });
 
   it('renders bookings in the order given, without re-sorting', async () => {
     await render(<BookingHistoryList bookings={BOOKINGS} />);
 
-    const serviceNames = [screen.getByText('Haircut'), screen.getByText('Unknown service')];
+    const serviceNames = [screen.getByText('Haircut · 30 min'), screen.getByText('Unknown service · 30 min')];
     expect(serviceNames[0]).toBeTruthy();
     expect(serviceNames[1]).toBeTruthy();
 

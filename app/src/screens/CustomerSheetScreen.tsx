@@ -2,7 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchCustomerDetail, updateCustomer } from '../api/customer';
@@ -100,7 +100,9 @@ export function CustomerSheetScreen() {
       {/* Sticky header (design: padding 8px 12px 10px, 1px bottom line). */}
       <ScrIn testID="customer-header" style={{ paddingTop: insets.top + 8, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
         <Pressable onPress={() => navigation.goBack()} testID="customer-back" style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', paddingBottom: 3 }}>
-          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 27 }}>‹</Text>
+          {/* Design uses a left arrow on Android (the reference platform) and a
+              chevron on iOS: backIcon = android?'←':'‹'. */}
+          <Text style={{ fontSize: Platform.OS === 'ios' ? 27 : 23, color: colors.sage, lineHeight: 27 }}>{Platform.OS === 'ios' ? '‹' : '←'}</Text>
         </Pressable>
         <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.customer}</Text>
       </ScrIn>

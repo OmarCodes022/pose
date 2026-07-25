@@ -52,18 +52,35 @@ function presentationFor(state: string): { label: string; tone: Tone } {
   return STATE_PRESENTATION[state] ?? { label: titleCase(state), tone: 'cancelled' };
 }
 
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+// Design shows the day, plus the time only for today ("Today · 15:00" vs
+// "2 Jul"). Copy stays English to match this screen's other strings.
+const shortDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
 
 function formatStartsAt(startsAt: string): string {
   const parsed = new Date(startsAt);
   if (Number.isNaN(parsed.getTime())) return startsAt;
-  return dateFormatter.format(parsed);
+  if (sameDay(parsed, new Date())) return `Today · ${timeOnly.format(parsed)}`;
+  return shortDate.format(parsed);
+}
+
+// Real duration from the booking window, rendered in the design's
+// "service · 60 min" title. Null when the window is missing or degenerate.
+function durationMin(startsAt: string, endsAt: string): number | null {
+  const start = new Date(startsAt).getTime();
+  const end = new Date(endsAt).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return null;
+  return Math.round((end - start) / 60000);
+}
+
+function serviceLine(booking: CustomerBooking): string {
+  const name = booking.service_name ?? 'Unknown service';
+  const mins = durationMin(booking.starts_at, booking.ends_at);
+  return mins == null ? name : `${name} · ${mins} min`;
 }
 
 export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.Element {
@@ -99,7 +116,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
           >
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-                {booking.service_name ?? 'Unknown service'}
+                {serviceLine(booking)}
               </Text>
               <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>
                 {formatStartsAt(booking.starts_at)}
