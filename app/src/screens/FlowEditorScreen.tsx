@@ -10,13 +10,13 @@ import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
-import { Toggle } from './ServiceEditScreen';
 
-// Conversation flow editor, ported from the posé prototype (isFlow
-// screen): an ordered list of step cards with a drag handle, a numbered
-// Spectral badge, the step label + Required/Optional tag + goal, and an
-// enable toggle. SPEC.md 4.1/10.5. The prototype is display-only; we keep
-// the real reorder / edit / add controls (styled to the theme).
+// Conversation flow (isFlow), matched 1:1 to the reference: an ordered list
+// of step cards (drag handle · numbered Spectral badge · label +
+// REQUIRED/OPTIONAL tag · goal subtitle · enable toggle) and a single
+// dashed "+ Add a step" affordance. Ordering comes from flow_steps.order;
+// the enable toggle writes flow_steps.enabled. Adding a step is revealed
+// inline on tap so the default state matches the design. SPEC.md 4.1/10.5.
 const L = {
   set_flow: 'Conversation flow',
   flow_add: 'Add a step',
@@ -72,20 +72,13 @@ export function FlowEditorScreen() {
         <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 24 + insets.bottom, gap: 9 }} showsVerticalScrollIndicator={false}>
           {[...data]
             .sort((a, b) => a.order - b.order)
-            .map((step, index, sorted) => (
+            .map((step, index) => (
               <Entrance key={step.step_id} delay={index * 50}>
-                <StepRow
-                  step={step}
-                  num={index + 1}
-                  previousStep={index > 0 ? sorted[index - 1] : undefined}
-                  nextStep={index < sorted.length - 1 ? sorted[index + 1] : undefined}
-                  client={client}
-                  onChanged={invalidate}
-                />
+                <StepRow step={step} num={index + 1} client={client} onChanged={invalidate} />
               </Entrance>
             ))}
           <Entrance delay={data.length * 50 + 30}>
-            <AddStepForm client={client} onChanged={invalidate} />
+            <AddStep client={client} onChanged={invalidate} />
           </Entrance>
         </ScrollView>
       )}
@@ -96,38 +89,15 @@ export function FlowEditorScreen() {
 function StepRow({
   step,
   num,
-  previousStep,
-  nextStep,
   client,
   onChanged,
 }: {
   step: FlowStep;
   num: number;
-  previousStep: FlowStep | undefined;
-  nextStep: FlowStep | undefined;
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [goal, setGoal] = useState(step.goal ?? '');
-  const [instructionLang, setInstructionLang] = useState(Object.keys(step.instructions)[0] ?? 'fr');
-  const [instructionText, setInstructionText] = useState(step.instructions[instructionLang] ?? '');
-  const [required, setRequired] = useState(step.required);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  async function handleMove(target: FlowStep | undefined) {
-    if (!target) return;
-    setIsSubmitting(true);
-    try {
-      await Promise.all([
-        updateFlowStep(client, step.step_id, { order: target.order }),
-        updateFlowStep(client, target.step_id, { order: step.order }),
-      ]);
-      onChanged();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
 
   async function handleToggleEnabled() {
     setIsSubmitting(true);
@@ -139,80 +109,38 @@ function StepRow({
     }
   }
 
-  async function handleSaveEdit() {
-    setIsSubmitting(true);
-    try {
-      await updateFlowStep(client, step.step_id, {
-        goal: goal.trim(),
-        instructions: { ...step.instructions, [instructionLang]: instructionText },
-        required,
-      });
-      onChanged();
-      setIsExpanded(false);
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
   return (
-    <View style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, opacity: step.enabled ? 1 : 0.5 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 14 }}>
-        {/* Drag handle (decorative — reorder is via the controls below) */}
-        <View style={{ gap: 3 }}>
-          <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
-          <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
-          <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
-        </View>
-        <View style={{ width: 25, height: 25, borderRadius: radius.round, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: fonts.serifSemibold, fontSize: 12.5, color: colors.t2 }}>{num}</Text>
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{labelFor(step.key)}</Text>
-            <Text style={{ fontSize: 9.5, fontFamily: fonts.bodyBold, letterSpacing: 0.48, textTransform: 'uppercase', color: step.required ? colors.clay : colors.t3 }}>
-              {step.required ? L.flow_required : L.flow_optional}
-            </Text>
-          </View>
-          {step.goal ? <Text style={{ fontSize: 12, color: colors.t3, marginTop: 2, fontFamily: fonts.body }}>{step.goal}</Text> : null}
-        </View>
-        <PressableScale testID={`step-enabled-${step.step_id}`} onPress={() => void handleToggleEnabled()} disabled={isSubmitting} activeScale={0.9} hitSlop={6}>
-          <FlowToggle on={step.enabled} />
-        </PressableScale>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 14, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, opacity: step.enabled ? 1 : 0.5 }}>
+      {/* Drag handle — decorative; reorder-by-drag needs a gesture list (TODO). */}
+      <View style={{ gap: 3 }}>
+        <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
+        <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
+        <View style={{ width: 13, height: 2, borderRadius: 1, backgroundColor: colors.t3 }} />
       </View>
-
-      {/* Reorder / edit controls (functional additions beyond the prototype) */}
-      <View style={{ flexDirection: 'row', gap: 14, paddingHorizontal: 14, paddingBottom: 12 }}>
-        <ControlButton label="Move up" onPress={() => void handleMove(previousStep)} disabled={isSubmitting || !previousStep} />
-        <ControlButton label="Move down" onPress={() => void handleMove(nextStep)} disabled={isSubmitting || !nextStep} />
-        <ControlButton label={isExpanded ? 'Close' : 'Edit'} onPress={() => setIsExpanded((v) => !v)} />
+      <View style={{ width: 25, height: 25, borderRadius: radius.round, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ fontFamily: fonts.serifSemibold, fontSize: 12.5, color: colors.t2 }}>{num}</Text>
       </View>
-
-      {isExpanded && (
-        <View style={{ gap: 8, paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 }}>
-          <FieldLabel text="Goal" />
-          <TextInput style={fieldStyle} value={goal} placeholderTextColor={colors.t3} onChangeText={setGoal} />
-          <FieldLabel text="Instructions language" />
-          <TextInput style={fieldStyle} value={instructionLang} placeholder="fr" placeholderTextColor={colors.t3} autoCapitalize="none" onChangeText={setInstructionLang} />
-          <FieldLabel text="Instructions" />
-          <TextInput style={{ ...fieldStyle, minHeight: 60, textAlignVertical: 'top' }} multiline value={instructionText} placeholderTextColor={colors.t3} onChangeText={setInstructionText} />
-          <PressableScale onPress={() => setRequired((v) => !v)} activeScale={0.99} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
-            <FieldLabel text="Required" />
-            <Toggle on={required} />
-          </PressableScale>
-          <PressableScale
-            onPress={() => void handleSaveEdit()}
-            disabled={isSubmitting}
-            style={{ paddingVertical: 12, borderRadius: radius.lg, backgroundColor: colors.sage, alignItems: 'center', marginTop: 2 }}
-          >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>Save</Text>
-          </PressableScale>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <Text style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{labelFor(step.key)}</Text>
+          <Text style={{ fontSize: 9.5, fontFamily: fonts.bodyBold, letterSpacing: 0.48, textTransform: 'uppercase', color: step.required ? colors.clay : colors.t3 }}>
+            {step.required ? L.flow_required : L.flow_optional}
+          </Text>
         </View>
-      )}
+        {step.goal ? <Text style={{ fontSize: 12, color: colors.t3, marginTop: 2, fontFamily: fonts.body }}>{step.goal}</Text> : null}
+      </View>
+      <PressableScale testID={`step-enabled-${step.step_id}`} onPress={() => void handleToggleEnabled()} disabled={isSubmitting} activeScale={0.9} hitSlop={6}>
+        <FlowToggle on={step.enabled} />
+      </PressableScale>
     </View>
   );
 }
 
-function AddStepForm({ client, onChanged }: { client: ReturnType<typeof useApiClient>; onChanged: () => void }) {
+// The dashed "+ Add a step" affordance. Tapping it reveals a compact inline
+// form (default state stays collapsed → matches the reference); submitting
+// creates a real flow_step.
+function AddStep({ client, onChanged }: { client: ReturnType<typeof useApiClient>; onChanged: () => void }) {
+  const [isOpen, setIsOpen] = useState(false);
   const [key, setKey] = useState('');
   const [goal, setGoal] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -226,6 +154,7 @@ function AddStepForm({ client, onChanged }: { client: ReturnType<typeof useApiCl
       await createFlowStep(client, { key: key.trim(), goal: goal.trim() || undefined });
       setKey('');
       setGoal('');
+      setIsOpen(false);
       onChanged();
     } catch {
       setHasError(true);
@@ -234,18 +163,30 @@ function AddStepForm({ client, onChanged }: { client: ReturnType<typeof useApiCl
     }
   }
 
-  return (
-    <View style={{ gap: 8, marginTop: 4 }}>
-      <TextInput style={fieldStyle} placeholder="step key" placeholderTextColor={colors.t3} autoCapitalize="none" value={key} onChangeText={setKey} />
-      <TextInput style={fieldStyle} placeholder="Goal" placeholderTextColor={colors.t3} value={goal} onChangeText={setGoal} />
-      {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this step. Try again.</Text>}
+  if (!isOpen) {
+    return (
       <PressableScale
-        onPress={() => void handleAdd()}
-        disabled={isSubmitting}
-        style={{ paddingVertical: 13, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
+        onPress={() => setIsOpen(true)}
+        style={{ paddingVertical: 13, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center', marginTop: 4 }}
       >
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.sage }}>+ {L.flow_add}</Text>
       </PressableScale>
+    );
+  }
+
+  return (
+    <View style={{ gap: 8, marginTop: 4, padding: 14, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.s1 }}>
+      <TextInput style={fieldStyle} placeholder="step key" placeholderTextColor={colors.t3} autoCapitalize="none" value={key} onChangeText={setKey} />
+      <TextInput style={fieldStyle} placeholder="Goal" placeholderTextColor={colors.t3} value={goal} onChangeText={setGoal} />
+      {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this step. Try again.</Text>}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <PressableScale onPress={() => setIsOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+        </PressableScale>
+        <PressableScale onPress={() => void handleAdd()} disabled={isSubmitting} style={{ flex: 1, paddingVertical: 12, borderRadius: radius.lg, backgroundColor: colors.sage, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>Add step</Text>
+        </PressableScale>
+      </View>
     </View>
   );
 }
@@ -265,18 +206,6 @@ function FlowToggle({ on }: { on: boolean }) {
       knobColor={colors.white}
     />
   );
-}
-
-function ControlButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
-  return (
-    <PressableScale onPress={onPress} disabled={disabled} hitSlop={6}>
-      <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: disabled ? colors.t3 : colors.sage }}>{label}</Text>
-    </PressableScale>
-  );
-}
-
-function FieldLabel({ text }: { text: string }) {
-  return <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3 }}>{text}</Text>;
 }
 
 const fieldStyle = {

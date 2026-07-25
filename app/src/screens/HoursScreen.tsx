@@ -6,9 +6,6 @@ import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   createException,
-  createRule,
-  deleteException,
-  deleteRule,
   fetchAvailability,
   type AvailabilityException,
   type WeeklyRule,
@@ -19,11 +16,12 @@ import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
 
-// Business hours, ported from the posé prototype (isHours screen): a
-// weekly-hours block with a labelled row per day showing time chips (or an
-// italic "Closed"), then an exceptions block of closed-date cards. SPEC.md
-// 3.2/10.5. The prototype is read-only; we keep the real add/remove
-// controls (styled to the theme) so the screen stays editable.
+// Availability (isHours), matched 1:1 to the posé reference screenshot: a
+// read-only WEEKLY HOURS block (one row per day → time-range pills, or an
+// italic "Closed"), then an EXCEPTIONS block of closed-date cards and a
+// single dashed "+ Exceptions" affordance. Adding an exception is revealed
+// inline on tap so the default state matches the design exactly, while the
+// create path (real availability_exceptions) stays wired. SPEC.md 3.2/10.5.
 const L = {
   set_hours: 'Availability',
   hours_weekly: 'Weekly hours',
@@ -50,8 +48,8 @@ function exceptionRange(from: string, to: string): string {
 }
 
 // Secondary line: the inclusive span in days, derived purely from the two
-// dates (the API has no name field for an exception, unlike the design's
-// static mock which shows a holiday name).
+// dates (availability_exceptions has no name field, unlike the design's
+// static mock which labels each holiday).
 function exceptionSpan(from: string, to: string): string {
   const a = Date.parse(from);
   const b = Date.parse(to);
@@ -97,13 +95,7 @@ export function HoursScreen() {
           <View style={{ paddingHorizontal: 18 }}>
             {WEEKDAY_LABELS.map((label, weekday) => (
               <Entrance key={weekday} delay={40 + weekday * 35}>
-                <WeekdaySection
-                  label={label}
-                  weekday={weekday}
-                  rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)}
-                  client={client}
-                  onChanged={invalidate}
-                />
+                <WeekdayRow label={label} rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)} />
               </Entrance>
             ))}
           </View>
@@ -114,11 +106,11 @@ export function HoursScreen() {
           <View style={{ paddingHorizontal: 18, gap: 9 }}>
             {data.exceptions.map((exception, index) => (
               <Entrance key={exception.exception_id} delay={40 + (WEEKDAY_LABELS.length + index) * 35}>
-                <ExceptionRow exception={exception} client={client} onChanged={invalidate} />
+                <ExceptionRow exception={exception} />
               </Entrance>
             ))}
             <Entrance delay={40 + (WEEKDAY_LABELS.length + data.exceptions.length) * 35}>
-              <AddExceptionForm client={client} onChanged={invalidate} />
+              <AddException client={client} onChanged={invalidate} />
             </Entrance>
           </View>
         </ScrollView>
@@ -127,90 +119,35 @@ export function HoursScreen() {
   );
 }
 
-function WeekdaySection({
-  label,
-  weekday,
-  rules,
-  client,
-  onChanged,
-}: {
-  label: string;
-  weekday: number;
-  rules: WeeklyRule[];
-  client: ReturnType<typeof useApiClient>;
-  onChanged: () => void;
-}) {
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  async function handleAdd() {
-    if (!startTime || !endTime) return;
-    setIsSubmitting(true);
-    try {
-      await createRule(client, { weekday, start_time: startTime, end_time: endTime });
-      setStartTime('');
-      setEndTime('');
-      onChanged();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  async function handleRemove(ruleId: string) {
-    await deleteRule(client, ruleId);
-    onChanged();
-  }
-
+// One weekday: an 88px label and its interval pills (or an italic "Closed"
+// when no rule covers the day). Read-only, matching the reference.
+function WeekdayRow({ label, rules }: { label: string; rules: WeeklyRule[] }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 4 }}>{label}</Text>
-      <View style={{ flex: 1, gap: 8 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          {rules.length === 0 ? (
-            <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{L.closed_day}</Text>
-          ) : (
-            rules.map((rule) => (
-              <View
-                key={rule.rule_id}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, borderRadius: 9, paddingVertical: 6, paddingHorizontal: 11 }}
-              >
-                <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-                  {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)}
-                </Text>
-                <PressableScale onPress={() => void handleRemove(rule.rule_id)} hitSlop={6}>
-                  <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.t3 }}>Remove</Text>
-                </PressableScale>
-              </View>
-            ))
-          )}
-        </View>
-        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-          <TextInput style={timeInputStyle} placeholder="09:00" placeholderTextColor={colors.t3} value={startTime} onChangeText={setStartTime} />
-          <TextInput style={timeInputStyle} placeholder="18:00" placeholderTextColor={colors.t3} value={endTime} onChangeText={setEndTime} />
-          <PressableScale onPress={() => void handleAdd()} disabled={isSubmitting} hitSlop={6} style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.line2 }}>
-            <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.sage }}>Add</Text>
-          </PressableScale>
-        </View>
+      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        {rules.length === 0 ? (
+          <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{L.closed_day}</Text>
+        ) : (
+          rules.map((rule) => (
+            <View
+              key={rule.rule_id}
+              style={{ backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, borderRadius: 9, paddingVertical: 6, paddingHorizontal: 11 }}
+            >
+              <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.tx }}>
+                {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)}
+              </Text>
+            </View>
+          ))
+        )}
       </View>
     </View>
   );
 }
 
-function ExceptionRow({
-  exception,
-  client,
-  onChanged,
-}: {
-  exception: AvailabilityException;
-  client: ReturnType<typeof useApiClient>;
-  onChanged: () => void;
-}) {
-  async function handleRemove() {
-    await deleteException(client, exception.exception_id);
-    onChanged();
-  }
-
+// A closed-date card: date range as the title (the API has no holiday
+// name), inclusive span beneath, and a CLOSED / Modified badge on the right.
+function ExceptionRow({ exception }: { exception: AvailabilityException }) {
   const closed = exception.kind === 'closed';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
@@ -222,32 +159,31 @@ function ExceptionRow({
           {exceptionSpan(exception.date_from, exception.date_to)}
         </Text>
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Text
-          style={{
-            fontSize: 10.5,
-            fontFamily: fonts.bodyBold,
-            letterSpacing: 0.42,
-            textTransform: 'uppercase',
-            color: closed ? colors.danger : colors.amber,
-            backgroundColor: closed ? 'rgba(229,143,130,0.13)' : colors.amberDim,
-            paddingVertical: 4,
-            paddingHorizontal: 9,
-            borderRadius: 8,
-            overflow: 'hidden',
-          }}
-        >
-          {closed ? L.closed_day : 'Modified'}
-        </Text>
-        <PressableScale onPress={() => void handleRemove()} hitSlop={6}>
-          <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.t3 }}>Remove</Text>
-        </PressableScale>
-      </View>
+      <Text
+        style={{
+          fontSize: 10.5,
+          fontFamily: fonts.bodyBold,
+          letterSpacing: 0.42,
+          textTransform: 'uppercase',
+          color: closed ? colors.danger : colors.amber,
+          backgroundColor: closed ? 'rgba(229,143,130,0.13)' : colors.amberDim,
+          paddingVertical: 4,
+          paddingHorizontal: 9,
+          borderRadius: 8,
+          overflow: 'hidden',
+        }}
+      >
+        {closed ? L.closed_day : 'Modified'}
+      </Text>
     </View>
   );
 }
 
-function AddExceptionForm({ client, onChanged }: { client: ReturnType<typeof useApiClient>; onChanged: () => void }) {
+// The dashed "+ Exceptions" affordance. Tapping it reveals a compact inline
+// form (default state stays collapsed → matches the reference); submitting
+// creates a real availability_exception.
+function AddException({ client, onChanged }: { client: ReturnType<typeof useApiClient>; onChanged: () => void }) {
+  const [isOpen, setIsOpen] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [kind, setKind] = useState<'closed' | 'modified'>('closed');
@@ -262,6 +198,8 @@ function AddExceptionForm({ client, onChanged }: { client: ReturnType<typeof use
       await createException(client, { date_from: dateFrom, date_to: dateTo, kind });
       setDateFrom('');
       setDateTo('');
+      setKind('closed');
+      setIsOpen(false);
       onChanged();
     } catch {
       setHasError(true);
@@ -270,31 +208,43 @@ function AddExceptionForm({ client, onChanged }: { client: ReturnType<typeof use
     }
   }
 
+  if (!isOpen) {
+    return (
+      <PressableScale
+        onPress={() => setIsOpen(true)}
+        style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center', marginTop: 2 }}
+      >
+        <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ {L.hours_exceptions}</Text>
+      </PressableScale>
+    );
+  }
+
   return (
-    <View style={{ gap: 8, marginTop: 2 }}>
+    <View style={{ gap: 8, marginTop: 2, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.s1 }}>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <TextInput style={{ ...fieldStyle, flex: 1 }} placeholder="2026-12-25" placeholderTextColor={colors.t3} value={dateFrom} onChangeText={setDateFrom} />
-        <TextInput style={{ ...fieldStyle, flex: 1 }} placeholder="2026-12-25" placeholderTextColor={colors.t3} value={dateTo} onChangeText={setDateTo} />
+        <TextInput style={{ ...fieldStyle, flex: 1 }} placeholder="2026-12-25" placeholderTextColor={colors.t3} value={dateFrom} onChangeText={setDateFrom} autoCapitalize="none" />
+        <TextInput style={{ ...fieldStyle, flex: 1 }} placeholder="2026-12-25" placeholderTextColor={colors.t3} value={dateTo} onChangeText={setDateTo} autoCapitalize="none" />
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <KindChip label="Closed" active={kind === 'closed'} onPress={() => setKind('closed')} />
         <KindChip label="Modified" active={kind === 'modified'} onPress={() => setKind('modified')} />
       </View>
       {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this exception. Try again.</Text>}
-      <PressableScale
-        onPress={() => void handleAdd()}
-        disabled={isSubmitting}
-        style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
-      >
-        <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add exception</Text>
-      </PressableScale>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <PressableScale onPress={() => setIsOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+        </PressableScale>
+        <PressableScale onPress={() => void handleAdd()} disabled={isSubmitting} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>Add exception</Text>
+        </PressableScale>
+      </View>
     </View>
   );
 }
 
 function KindChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <PressableScale onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.s1, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 }}>
+    <PressableScale onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: radius.lg, backgroundColor: active ? colors.tx : colors.field, borderWidth: 1, borderColor: active ? colors.tx : colors.line2 }}>
       <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{label}</Text>
     </PressableScale>
   );
@@ -316,19 +266,6 @@ const fieldStyle = {
   paddingVertical: 11,
   paddingHorizontal: 13,
   fontSize: 14.5,
-  fontFamily: fonts.body,
-  color: colors.tx,
-} as const;
-
-const timeInputStyle = {
-  width: 66,
-  backgroundColor: colors.field,
-  borderWidth: 1,
-  borderColor: colors.line2,
-  borderRadius: radius.sm,
-  paddingVertical: 6,
-  paddingHorizontal: 8,
-  fontSize: 13,
   fontFamily: fonts.body,
   color: colors.tx,
 } as const;
