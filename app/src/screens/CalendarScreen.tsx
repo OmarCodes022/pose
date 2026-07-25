@@ -217,7 +217,7 @@ const styles = StyleSheet.create({
   toggleBtn: {
     paddingVertical: 6,
     paddingHorizontal: 13,
-    borderRadius: radius.sm,
+    borderRadius: 8,
   },
   toggleBtnActive: {
     backgroundColor: colors.tx,

@@ -9,7 +9,7 @@ import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import type { CalendarStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts } from '../theme';
 
 // posé new-booking screen (screens/newBooking.html), ported 1:1: a back
 // header, Service and Customer fields, a Date/Time row, the "manual
@@ -37,6 +37,14 @@ function dateLabelOf(startsAt: string): string {
 function timeLabelOf(startsAt: string): string {
   // startsAt is `${date}T HH:MM:SS+00:00`; show HH:MM verbatim.
   return startsAt.slice(11, 16);
+}
+
+// Design shows the service as "name · 60 min" (screens/newBooking.html);
+// duration_min is on the Service so we render it, falling back to the
+// name alone when it is missing.
+function serviceLabelOf(service: Service): string {
+  const name = service.name ?? 'Unknown service';
+  return service.duration_min ? `${name} · ${service.duration_min} min` : name;
 }
 
 export function NewBookingScreen() {
@@ -103,14 +111,14 @@ export function NewBookingScreen() {
           <Text style={styles.fieldLabel}>{L.nb_service}</Text>
           {selectedService ? (
             <Pressable onPress={() => setSelectedService(null)} style={styles.field}>
-              <Text style={styles.fieldValue}>{selectedService.name ?? 'Unknown service'}</Text>
+              <Text style={styles.fieldValue}>{serviceLabelOf(selectedService)}</Text>
               <Text style={styles.changeText}>Change</Text>
             </Pressable>
           ) : (
             <View style={{ gap: 8 }}>
               {services?.map((service) => (
                 <Pressable key={service.service_id} onPress={() => setSelectedService(service)} style={styles.field}>
-                  <Text style={styles.fieldValue}>{service.name ?? 'Unknown service'}</Text>
+                  <Text style={styles.fieldValue}>{serviceLabelOf(service)}</Text>
                   <Text style={styles.chevron}>›</Text>
                 </Pressable>
               ))}
@@ -206,7 +214,8 @@ const styles = StyleSheet.create({
     color: colors.tx,
   },
   body: {
-    padding: 18,
+    paddingHorizontal: 18,
+    paddingTop: 16,
     gap: 14,
     paddingBottom: 32,
   },
@@ -225,7 +234,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.field,
     borderWidth: 1,
     borderColor: colors.line2,
-    borderRadius: radius.xl,
+    borderRadius: 12,
     paddingVertical: 13,
     paddingHorizontal: 14,
   },
@@ -247,7 +256,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.field,
     borderWidth: 1,
     borderColor: colors.line2,
-    borderRadius: radius.xl,
+    borderRadius: 12,
     paddingVertical: 13,
     paddingHorizontal: 14,
     fontSize: 14.5,
@@ -263,7 +272,7 @@ const styles = StyleSheet.create({
     gap: 9,
     paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: radius.xl,
+    borderRadius: 12,
     backgroundColor: colors.blueDim,
     borderWidth: 1,
     borderColor: 'rgba(157,180,208,0.22)',

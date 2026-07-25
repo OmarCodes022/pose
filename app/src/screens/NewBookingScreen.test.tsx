@@ -73,9 +73,9 @@ describe('NewBookingScreen', () => {
   it('lists active services and selecting one shows it as chosen', async () => {
     await renderNewBooking();
 
-    await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Haircut'));
+      fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
 
     await waitFor(() => expect(screen.getAllByText('Change').length).toBeGreaterThan(0));
@@ -88,7 +88,7 @@ describe('NewBookingScreen', () => {
 
     await renderNewBooking();
 
-    await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
     expect(screen.getByText('Create booking')).toBeDisabled();
 
     const searchInput = screen.getByPlaceholderText('Search by name or phone');
@@ -106,7 +106,7 @@ describe('NewBookingScreen', () => {
     expect(screen.getByText('Create booking')).toBeDisabled();
 
     await act(async () => {
-      fireEvent.press(screen.getByText('Haircut'));
+      fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
 
     await waitFor(() => expect(screen.getByText('Create booking')).not.toBeDisabled());
@@ -120,9 +120,9 @@ describe('NewBookingScreen', () => {
 
     await renderNewBooking();
 
-    await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Haircut'));
+      fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
 
     const searchInput = screen.getByPlaceholderText('Search by name or phone');
@@ -159,9 +159,9 @@ describe('NewBookingScreen', () => {
 
     await renderNewBooking();
 
-    await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('Haircut'));
+      fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
     const searchInput = screen.getByPlaceholderText('Search by name or phone');
     await act(async () => {
