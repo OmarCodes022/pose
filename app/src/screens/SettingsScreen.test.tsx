@@ -160,6 +160,12 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(screen.getByText('Linked')).toBeTruthy());
   });
 
+  it('shows an honest not-connected status for the SMS row', async () => {
+    mockClient();
+    await renderSettingsHome();
+    await waitFor(() => expect(screen.getByText('Not connected')).toBeTruthy());
+  });
+
   it('toggling the AI kill switch saves ai_globally_paused', async () => {
     const { patch } = mockClient(tenantSettings({ ai_globally_paused: false }));
     await renderSettingsHome();
