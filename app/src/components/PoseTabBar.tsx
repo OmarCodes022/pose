@@ -22,8 +22,8 @@ function CalendarIcon({ color }: { color: string }) {
   return (
     <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: color, overflow: 'visible' }}>
       <View style={{ position: 'absolute', left: -1, right: -1, top: 5, height: 2, backgroundColor: color }} />
-      <View style={{ position: 'absolute', left: 3, top: -6, width: 2, height: 5, backgroundColor: color, borderRadius: 2 }} />
-      <View style={{ position: 'absolute', right: 3, top: -6, width: 2, height: 5, backgroundColor: color, borderRadius: 2 }} />
+      <View style={{ position: 'absolute', left: 3, top: -4, width: 2, height: 5, backgroundColor: color, borderRadius: 2 }} />
+      <View style={{ position: 'absolute', right: 3, top: -4, width: 2, height: 5, backgroundColor: color, borderRadius: 2 }} />
     </View>
   );
 }
