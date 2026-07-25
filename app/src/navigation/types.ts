@@ -2,6 +2,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 
 export type InboxStackParamList = {
   InboxList: undefined;
+  NewChat: undefined;
   Conversation: { conversationId: string; customerName: string };
   CustomerSheet: { customerId: string; customerName: string };
 };
