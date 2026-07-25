@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
@@ -25,12 +25,16 @@ export function AddressScreen() {
 
   const [address, setAddress] = useState('');
   const [access, setAccess] = useState('');
-  useEffect(() => {
-    if (data) {
-      setAddress(data.business_address ?? '');
-      setAccess(data.access_info ?? '');
-    }
-  }, [data]);
+  // Sync the editable fields from freshly-fetched tenant data during render
+  // (the React-recommended pattern) rather than a setState-in-effect: when
+  // the query resolves or is invalidated after a save, `data` changes
+  // identity and we adopt the server values.
+  const [syncedData, setSyncedData] = useState(data);
+  if (data !== syncedData) {
+    setSyncedData(data);
+    setAddress(data?.business_address ?? '');
+    setAccess(data?.access_info ?? '');
+  }
 
   async function save(update: Parameters<typeof updateTenantSettings>[1]) {
     await updateTenantSettings(client, update);
@@ -50,7 +54,7 @@ export function AddressScreen() {
         </FadeSlideIn>
         <FadeSlideIn delay={60}>
           <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 }}>{L.access}</Text>
-          <TextInput style={[fieldStyle, { minHeight: 76, textAlignVertical: 'top' }]} value={access} onChangeText={setAccess} onEndEditing={() => { if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null }); }} multiline placeholder="Digicode, floor, which door…" placeholderTextColor={colors.t3} />
+          <TextInput style={[fieldStyle, { minHeight: 76, fontSize: 14, textAlignVertical: 'top' }]} value={access} onChangeText={setAccess} onEndEditing={() => { if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null }); }} multiline placeholder="Digicode, floor, which door…" placeholderTextColor={colors.t3} />
         </FadeSlideIn>
         <FadeSlideIn delay={120} style={{ borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 15 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
