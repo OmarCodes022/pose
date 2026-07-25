@@ -2,6 +2,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { Linking, Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
@@ -22,6 +23,7 @@ jest.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: jest.fn(),
   launchImageLibraryAsync: jest.fn(),
 }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(() => Promise.resolve()) }));
 
 // Jest hoists jest.mock() above imports, but allows referencing
 // identifiers prefixed with "mock" across that boundary - avoids the
@@ -252,8 +254,8 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByPlaceholderText('Type a message...')).toBeTruthy());
-    const input = screen.getByPlaceholderText('Type a message...');
+    await waitFor(() => expect(screen.getByPlaceholderText('Message… (typing takes over)')).toBeTruthy());
+    const input = screen.getByPlaceholderText('Message… (typing takes over)');
 
     await act(async () => {
       fireEvent.changeText(input, 'On my way');
@@ -280,7 +282,7 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    const input = await screen.findByPlaceholderText('Type a message...');
+    const input = await screen.findByPlaceholderText('Message… (typing takes over)');
     await act(async () => {
       fireEvent.changeText(input, 'On my way');
     });
@@ -312,7 +314,7 @@ describe('ConversationScreen', () => {
     await waitFor(() => expect(screen.getByText('customer-sheet:cust1/Jamal')).toBeTruthy());
   });
 
-  it('shows Edit/Delete on a sent own message but not on a customer message or an in-flight own message', async () => {
+  it('offers Edit/Delete in the actions sheet for a sent own message but not for a customer or in-flight message', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -330,8 +332,36 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
-    expect(screen.getAllByText('Edit')).toHaveLength(1);
-    expect(screen.getAllByText('Delete')).toHaveLength(1);
+    // No inline Edit/Delete on the bubbles - that surface was removed.
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.queryByText('Delete')).toBeNull();
+
+    // Long-pressing an own confirmed message opens the sheet with Edit + Delete.
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    expect(screen.getByText('Edit')).toBeTruthy();
+    expect(screen.getByText('Delete')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Cancel'));
+    });
+
+    // A customer message's sheet has no Edit/Delete.
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m1'), 'longPress');
+    });
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.queryByText('Delete')).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Cancel'));
+    });
+
+    // An in-flight own message (no wa_message_id) also has no Edit/Delete.
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m3'), 'longPress');
+    });
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.queryByText('Delete')).toBeNull();
   });
 
   it('shows delivery ticks on own messages (double once confirmed by WhatsApp) and none on customer messages', async () => {
@@ -392,7 +422,10 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
     await act(async () => {
       fireEvent.press(screen.getByText('Edit'));
     });
@@ -424,12 +457,81 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Delete')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
     await act(async () => {
       fireEvent.press(screen.getByText('Delete'));
     });
 
     await waitFor(() => expect(deleteMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2'));
+  });
+
+  it('copies a message to the clipboard from the actions sheet', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Copy'));
+    });
+
+    await waitFor(() => expect(Clipboard.setStringAsync as jest.Mock).toHaveBeenCalledWith('bonjour !'));
+  });
+
+  it('inserts a date divider before the first message of each calendar day', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'jour un', sent_at: '2020-03-10T09:00:00Z', wa_message_id: 'wa1', deleted_at: null },
+        { message_id: 'm2', author: 'customer', kind: 'text', content: 'jour un bis', sent_at: '2020-03-10T11:00:00Z', wa_message_id: 'wa2', deleted_at: null },
+        { message_id: 'm3', author: 'customer', kind: 'text', content: 'jour deux', sent_at: '2020-03-11T09:00:00Z', wa_message_id: 'wa3', deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    // Old dates fall back to DD-MM labels; one divider per day, not per message.
+    await waitFor(() => expect(screen.getByText('10-03')).toBeTruthy());
+    expect(screen.getByText('11-03')).toBeTruthy();
+  });
+
+  it('shows no Take over / Resume button while paused (the action lives in the approval card)', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'paused',
+      messages: [],
+      pending_draft: { draft_id: 'd1', purpose: 'confirm_approve', path_chosen: null, booking_id: 'b1', text: 'Parfait !' },
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('AI paused · awaiting your approval')).toBeTruthy());
+    expect(screen.queryByText('Take over')).toBeNull();
+    expect(screen.queryByText('Resume AI')).toBeNull();
   });
 
   it('renders an image message with its caption inline', async () => {
