@@ -32,6 +32,33 @@ const L = {
 
 const WEEKDAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// The design shows a friendly date on each exception card ("25 Dec 2026")
+// rather than the raw ISO string. Falls back to the raw value if it does
+// not parse as YYYY-MM-DD.
+function formatDay(iso: string): string {
+  const parts = iso.split('-').map(Number);
+  const [y, m, d] = parts;
+  if (parts.length !== 3 || !y || !m || !d || m < 1 || m > 12) return iso;
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+function exceptionRange(from: string, to: string): string {
+  return from === to ? formatDay(from) : `${formatDay(from)} – ${formatDay(to)}`;
+}
+
+// Secondary line: the inclusive span in days, derived purely from the two
+// dates (the API has no name field for an exception, unlike the design's
+// static mock which shows a holiday name).
+function exceptionSpan(from: string, to: string): string {
+  const a = Date.parse(from);
+  const b = Date.parse(to);
+  if (Number.isNaN(a) || Number.isNaN(b)) return '';
+  const days = Math.round((b - a) / 86_400_000) + 1;
+  return days <= 1 ? '1 day' : `${days} days`;
+}
+
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'Hours'>;
 
 export function HoursScreen() {
@@ -125,7 +152,7 @@ function WeekdaySection({
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 6 }}>{label}</Text>
+      <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 4 }}>{label}</Text>
       <View style={{ flex: 1, gap: 8 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           {rules.length === 0 ? (
@@ -174,10 +201,13 @@ function ExceptionRow({
 
   const closed = exception.kind === 'closed';
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
       <View style={{ flex: 1 }}>
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-          {exception.date_from} – {exception.date_to}
+          {exceptionRange(exception.date_from, exception.date_to)}
+        </Text>
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.body, color: colors.t3, marginTop: 1 }}>
+          {exceptionSpan(exception.date_from, exception.date_to)}
         </Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -242,7 +272,7 @@ function AddExceptionForm({ client, onChanged }: { client: ReturnType<typeof use
       <Pressable
         onPress={() => void handleAdd()}
         disabled={isSubmitting}
-        style={{ paddingVertical: 12, borderRadius: radius.xl, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
+        style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
       >
         <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add exception</Text>
       </Pressable>

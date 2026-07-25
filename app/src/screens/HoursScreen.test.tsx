@@ -66,7 +66,20 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('2026-12-25 – 2026-12-25')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('25 Dec 2026')).toBeTruthy());
+    expect(screen.getByText('1 day')).toBeTruthy();
+  });
+
+  it('formats a multi-day exception range and span', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [],
+      exceptions: [{ exception_id: 'e2', date_from: '2026-08-10', date_to: '2026-08-24', kind: 'closed', intervals: null }],
+    });
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('10 Aug 2026 – 24 Aug 2026')).toBeTruthy());
+    expect(screen.getByText('15 days')).toBeTruthy();
   });
 
   it('removing a rule calls deleteRule', async () => {
@@ -95,7 +108,7 @@ describe('HoursScreen', () => {
 
     await renderHours();
 
-    await waitFor(() => expect(screen.getByText('2026-12-25 – 2026-12-25')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('25 Dec 2026')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText('Remove'));
     });
