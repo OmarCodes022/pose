@@ -92,6 +92,39 @@ describe('ConversationScreen', () => {
     expect(screen.queryByTestId('approval-card')).toBeNull();
   });
 
+  it('shows the "AI is replying" typing indicator when auto and the last message is the customer\'s', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'bonjour ?', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('writing a reply…')).toBeTruthy());
+  });
+
+  it('hides the typing indicator when the AI is not in auto mode', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'bonjour ?', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour ?')).toBeTruthy());
+    expect(screen.queryByText('writing a reply…')).toBeNull();
+  });
+
   it('renders the approval card when there is a pending draft', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',

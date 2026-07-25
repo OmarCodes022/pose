@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import type { FlowStepInfo } from '../api/conversationDetail';
+import { PulseView } from './anim';
 import { colors, fonts } from '../theme';
 
 export interface FlowProgressProps {
@@ -58,7 +59,13 @@ export function FlowProgress({ steps, currentStep, completedSteps }: FlowProgres
               backgroundColor: isCurrent ? colors.amberDim : 'transparent',
             }}
           >
-            <Text style={{ fontSize: 11, color }}>{mark}</Text>
+            {isCurrent ? (
+              <PulseView period={1600}>
+                <Text style={{ fontSize: 11, color }}>{mark}</Text>
+              </PulseView>
+            ) : (
+              <Text style={{ fontSize: 11, color }}>{mark}</Text>
+            )}
             <Text style={{ fontSize: 11.5, fontFamily: fonts.bodySemibold, color }}>{labelFor(step.key)}</Text>
           </View>
         );
