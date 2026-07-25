@@ -35,6 +35,27 @@ describe('ApprovalCard - state A (pending decision)', () => {
     expect(screen.queryByDisplayValue(pendingDecisionDraft().text)).toBeNull();
   });
 
+  it('renders the customer-says block with the name and message when provided', async () => {
+    await render(
+      <ApprovalCard
+        conversationId="c1"
+        draft={pendingDecisionDraft()}
+        customerMessage="I confirm for 3pm"
+        customerName="Jamal B."
+        onActionComplete={onActionComplete}
+      />,
+    );
+
+    expect(screen.getByText('Jamal B. wrote')).toBeTruthy();
+    expect(screen.getByText('I confirm for 3pm')).toBeTruthy();
+  });
+
+  it('omits the customer-says block when no customer message is passed', async () => {
+    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    expect(screen.queryByText(/wrote$/)).toBeNull();
+  });
+
   it('tapping Approve calls approveDraft with the right arguments and then onActionComplete', async () => {
     (approveDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'approve' });
     await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
