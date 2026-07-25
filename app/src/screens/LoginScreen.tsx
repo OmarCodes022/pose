@@ -1,11 +1,12 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '../auth/AuthContext';
 import { cognitoConfig, discovery } from '../auth/cognitoConfig';
+import { PressableScale, PulseGlow, Ring, ScreenIn } from '../components/anim';
 import { colors, fonts, radius } from '../theme';
 
 // Login, ported 1:1 from the posé prototype (isLogin screen): the posé
@@ -94,33 +95,44 @@ export function LoginScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top + 34, paddingBottom: insets.bottom + 26, paddingHorizontal: 26 }}>
-      {/* Brand + welcome, vertically centred */}
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'flex-start' }}>
+      {/* Brand + welcome, vertically centred. scrIn entrance on the hero. */}
+      <ScreenIn style={{ flex: 1, justifyContent: 'center', alignItems: 'flex-start' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <View style={{ width: 13, height: 13, borderRadius: radius.round, backgroundColor: colors.sage, shadowColor: colors.sage, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } }} />
+          {/* Brand dot: expanding ring glow behind it, and a slow pulseGlow
+              on the dot itself over the design's static sage box-shadow. */}
+          <View style={{ width: 13, height: 13, alignItems: 'center', justifyContent: 'center' }}>
+            <Ring color={colors.sage} borderWidth={2} duration={2600} />
+            <PulseGlow duration={2000} min={0.55}>
+              <View style={{ width: 13, height: 13, borderRadius: radius.round, backgroundColor: colors.sage, shadowColor: colors.sage, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } }} />
+            </PulseGlow>
+          </View>
           <Text style={{ fontFamily: fonts.serifMedium, fontSize: 26, letterSpacing: 0.5, color: colors.tx }}>{L.brand}</Text>
         </View>
         <Text style={{ fontFamily: fonts.serifMedium, fontSize: 33, lineHeight: 33 * 1.14, marginTop: 34, color: colors.tx }}>{L.welcome}</Text>
         <Text style={{ fontFamily: fonts.body, fontSize: 14.5, lineHeight: 14.5 * 1.5, marginTop: 12, maxWidth: 300, color: colors.t3 }}>{L.sub}</Text>
-      </View>
+      </ScreenIn>
 
-      {/* Actions */}
+      {/* Actions: staggered scrIn entrance + press feedback. */}
       <View style={{ gap: 11 }}>
-        <Pressable
-          onPress={signIn}
-          disabled={!request}
-          style={{ opacity: request ? 1 : 0.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: colors.white }}
-        >
-          <GoogleMark />
-          <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: '#1f1b16' }}>{L.google}</Text>
-        </Pressable>
-        <Pressable
-          onPress={signIn}
-          disabled={!request}
-          style={{ opacity: request ? 1 : 0.5, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.line2, alignItems: 'center' }}
-        >
-          <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: colors.tx }}>{L.email}</Text>
-        </Pressable>
+        <ScreenIn delay={120}>
+          <PressableScale
+            onPress={signIn}
+            disabled={!request}
+            style={{ opacity: request ? 1 : 0.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: colors.white }}
+          >
+            <GoogleMark />
+            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: '#1f1b16' }}>{L.google}</Text>
+          </PressableScale>
+        </ScreenIn>
+        <ScreenIn delay={200}>
+          <PressableScale
+            onPress={signIn}
+            disabled={!request}
+            style={{ opacity: request ? 1 : 0.5, paddingVertical: 15, borderRadius: radius.xl, backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.line2, alignItems: 'center' }}
+          >
+            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: colors.tx }}>{L.email}</Text>
+          </PressableScale>
+        </ScreenIn>
         <Text style={{ fontFamily: fonts.body, fontSize: 11.5, color: colors.t3, textAlign: 'center', lineHeight: 11.5 * 1.5, marginTop: 8, maxWidth: 290, alignSelf: 'center' }}>{L.terms}</Text>
       </View>
     </View>
