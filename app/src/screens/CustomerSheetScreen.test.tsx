@@ -65,7 +65,56 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
     expect(screen.getByText('+15551234567')).toBeTruthy();
     expect(screen.getByText('vip')).toBeTruthy();
-    expect(screen.getByText('Prefers evenings')).toBeTruthy();
+    // Notes render in an editable field, so assert on its value.
+    expect(screen.getByDisplayValue('Prefers evenings')).toBeTruthy();
+  });
+
+  it('adding a tag calls updateCustomer with the appended list', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'regular'] }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('tag-input'), 'submitEditing', { nativeEvent: { text: 'regular' } });
+    });
+
+    await waitFor(() =>
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['vip', 'regular'] }),
+    );
+  });
+
+  it('removing a tag calls updateCustomer without it', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'regular'] }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['regular'] }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-remove-vip')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tag-remove-vip'));
+    });
+
+    await waitFor(() =>
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['regular'] }),
+    );
+  });
+
+  it('editing notes saves on blur', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'old' }));
+    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'new note' }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('notes-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('notes-input'), 'endEditing', { nativeEvent: { text: 'new note' } });
+    });
+
+    await waitFor(() =>
+      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { notes: 'new note' }),
+    );
   });
 
   it('shows an error state when the request fails', async () => {
