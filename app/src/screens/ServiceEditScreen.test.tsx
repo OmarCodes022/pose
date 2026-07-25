@@ -3,12 +3,14 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createService, fetchServices, updateService, type Service } from '../api/services';
+import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import type { SettingsStackParamList } from '../navigation/types';
 import { ServiceEditScreen } from './ServiceEditScreen';
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/services');
+jest.mock('../api/tenant');
 
 const Stack = createNativeStackNavigator<SettingsStackParamList>();
 
@@ -30,9 +32,32 @@ function existingService(overrides: Partial<Service> = {}): Service {
   };
 }
 
+function tenant(overrides: Partial<TenantSettings> = {}): TenantSettings {
+  return {
+    business_name: 'Salon',
+    owner_name: null,
+    app_locale: 'fr',
+    languages: ['fr', 'en'],
+    default_language: 'fr',
+    timezone: 'Europe/Paris',
+    confirmation_window_min: 60,
+    approval_timeout_min: 30,
+    approval_timeout_behavior: 'hold',
+    overbook_ratio: 1,
+    quiet_hours: null,
+    ai_personality: null,
+    ai_globally_paused: false,
+    business_address: null,
+    access_info: null,
+    share_address_on_confirm: false,
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() });
+  (fetchTenantSettings as jest.Mock).mockResolvedValue(tenant());
 });
 
 afterEach(() => {
@@ -62,7 +87,9 @@ describe('ServiceEditScreen - editing an existing service', () => {
 
     await waitFor(() => expect(screen.getByDisplayValue('Massage')).toBeTruthy());
     expect(screen.getByDisplayValue('60')).toBeTruthy();
-    expect(screen.getByDisplayValue('fr')).toBeTruthy();
+    // The language badge shows the current (default) language.
+    expect(screen.getByTestId('lang-badge')).toBeTruthy();
+    expect(screen.getByText('fr')).toBeTruthy();
   });
 
   it('shows an error when the service cannot be found', async () => {
@@ -71,6 +98,22 @@ describe('ServiceEditScreen - editing an existing service', () => {
     await renderServiceEdit('unknown');
 
     await waitFor(() => expect(screen.getByText('Could not find this service.')).toBeTruthy());
+  });
+
+  it('the language badge switches which language is edited', async () => {
+    (fetchServices as jest.Mock).mockResolvedValue([
+      existingService({ labels: { fr: { name: 'Massage', desc: 'FR desc' }, en: { name: 'Massage EN', desc: 'EN desc' } } }),
+    ]);
+
+    await renderServiceEdit('s1');
+
+    await waitFor(() => expect(screen.getByDisplayValue('Massage')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-badge'));
+    });
+
+    await waitFor(() => expect(screen.getByDisplayValue('Massage EN')).toBeTruthy());
+    expect(screen.getByText('en')).toBeTruthy();
   });
 
   it('tapping Save calls updateService with the edited fields', async () => {
@@ -98,6 +141,9 @@ describe('ServiceEditScreen - editing an existing service', () => {
         }),
       ),
     );
+    // price_max is not surfaced, so it must not be sent (preserving any range).
+    const call = (updateService as jest.Mock).mock.calls[0][2];
+    expect(call).not.toHaveProperty('price_max');
   });
 
   it('shows an error message when saving fails', async () => {
@@ -131,17 +177,13 @@ describe('ServiceEditScreen - creating a new service', () => {
 
     await renderServiceEdit(undefined);
 
-    await waitFor(() => expect(screen.getByPlaceholderText('fr')).toBeTruthy());
-    await act(async () => {
-      fireEvent.changeText(screen.getByPlaceholderText('fr'), 'fr');
-    });
+    await waitFor(() => expect(screen.getByPlaceholderText('Name')).toBeTruthy());
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('Name'), 'Haircut');
     });
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('Description'), '30 min cut');
     });
-
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('60'), '30');
     });
