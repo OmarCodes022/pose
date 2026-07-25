@@ -1,10 +1,11 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
+import { Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 
@@ -57,35 +58,38 @@ export function ServicesScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <Header title={L.set_services} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      <Entrance>
+        <Header title={L.set_services} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      </Entrance>
       <ScrollView contentContainerStyle={{ paddingBottom: 20 + insets.bottom }} showsVerticalScrollIndicator={false}>
         {isLoading ? (
-          <View style={{ paddingVertical: 48, alignItems: 'center' }}>
+          <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>
             <ActivityIndicator color={colors.sage} />
-          </View>
+          </Entrance>
         ) : isError ? (
-          <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+          <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
             <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load services.</Text>
-          </View>
+          </Entrance>
         ) : services.length === 0 ? (
-          <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+          <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
             <Text style={{ color: colors.t3, fontFamily: fonts.body }}>No services yet.</Text>
-          </View>
+          </Entrance>
         ) : (
           <View style={{ paddingVertical: 6 }}>
             {services.map((item, index) => (
-              <ServiceRow
-                key={item.service_id}
-                item={item}
-                tint={TINTS[index % TINTS.length]}
-                onPress={() => navigation.navigate('ServiceEdit', { serviceId: item.service_id })}
-              />
+              <Entrance key={item.service_id} delay={index * 45}>
+                <ServiceRow
+                  item={item}
+                  tint={TINTS[index % TINTS.length]}
+                  onPress={() => navigation.navigate('ServiceEdit', { serviceId: item.service_id })}
+                />
+              </Entrance>
             ))}
           </View>
         )}
 
-        <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-          <Pressable
+        <Entrance delay={services.length * 45 + 30} style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+          <PressableScale
             onPress={() => navigation.navigate('ServiceEdit', undefined)}
             style={{
               paddingVertical: 13,
@@ -100,8 +104,8 @@ export function ServicesScreen() {
           >
             <Text style={{ fontSize: 17, color: colors.sage, fontFamily: fonts.bodyBold, marginTop: -2 }}>+</Text>
             <Text style={{ fontSize: 14, color: colors.sage, fontFamily: fonts.bodySemibold }}>{L.add_service}</Text>
-          </Pressable>
-        </View>
+          </PressableScale>
+        </Entrance>
       </ScrollView>
     </View>
   );
@@ -110,9 +114,10 @@ export function ServicesScreen() {
 function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINTS)[number]; onPress: () => void }) {
   const activeColor = item.active ? colors.sage : colors.t3;
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       testID={`service-${item.service_id}`}
+      baseOpacity={item.active ? 1 : 0.55}
       style={{
         flexDirection: 'row',
         alignItems: 'center',
@@ -121,14 +126,13 @@ function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINT
         paddingHorizontal: 18,
         borderBottomWidth: 1,
         borderBottomColor: colors.line,
-        opacity: item.active ? 1 : 0.55,
       }}
     >
       <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: tint.dim, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: tint.hue }} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodySemibold, letterSpacing: 0.15, color: colors.tx }}>
+        <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodySemibold, letterSpacing: 0.155, color: colors.tx }}>
           {item.name ?? 'Untitled service'}
         </Text>
         <Text style={{ fontSize: 13, color: colors.t2, marginTop: 1, fontFamily: fonts.body }}>{metaLabel(item)}</Text>
@@ -136,7 +140,7 @@ function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINT
       <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.44, textTransform: 'uppercase', color: activeColor }}>
         {item.active ? L.svc_active : L.svc_inactive}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -157,9 +161,9 @@ export function Header({ title, onBack, insetTop, right }: { title: string; onBa
         borderBottomColor: colors.line,
       }}
     >
-      <Pressable onPress={onBack} testID="header-back" style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+      <PressableScale onPress={onBack} testID="header-back" activeScale={0.86} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{'‹'}</Text>
-      </Pressable>
+      </PressableScale>
       <Text style={{ flex: 1, fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{title}</Text>
       {right}
     </View>

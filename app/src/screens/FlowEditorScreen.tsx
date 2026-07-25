@@ -2,10 +2,11 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createFlowStep, fetchFlowSteps, updateFlowStep, type FlowStep } from '../api/flow';
 import { useApiClient } from '../api/useApiClient';
+import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
@@ -56,31 +57,36 @@ export function FlowEditorScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <Header title={L.set_flow} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      <Entrance>
+        <Header title={L.set_flow} onBack={() => navigation.goBack()} insetTop={insets.top} />
+      </Entrance>
       {isLoading ? (
-        <View style={{ paddingVertical: 48, alignItems: 'center' }}>
+        <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>
           <ActivityIndicator color={colors.sage} />
-        </View>
+        </Entrance>
       ) : isError || !data ? (
-        <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+        <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
           <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load the flow.</Text>
-        </View>
+        </Entrance>
       ) : (
         <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 24 + insets.bottom, gap: 9 }} showsVerticalScrollIndicator={false}>
           {[...data]
             .sort((a, b) => a.order - b.order)
             .map((step, index, sorted) => (
-              <StepRow
-                key={step.step_id}
-                step={step}
-                num={index + 1}
-                previousStep={index > 0 ? sorted[index - 1] : undefined}
-                nextStep={index < sorted.length - 1 ? sorted[index + 1] : undefined}
-                client={client}
-                onChanged={invalidate}
-              />
+              <Entrance key={step.step_id} delay={index * 50}>
+                <StepRow
+                  step={step}
+                  num={index + 1}
+                  previousStep={index > 0 ? sorted[index - 1] : undefined}
+                  nextStep={index < sorted.length - 1 ? sorted[index + 1] : undefined}
+                  client={client}
+                  onChanged={invalidate}
+                />
+              </Entrance>
             ))}
-          <AddStepForm client={client} onChanged={invalidate} />
+          <Entrance delay={data.length * 50 + 30}>
+            <AddStepForm client={client} onChanged={invalidate} />
+          </Entrance>
         </ScrollView>
       )}
     </View>
@@ -169,9 +175,9 @@ function StepRow({
           </View>
           {step.goal ? <Text style={{ fontSize: 12, color: colors.t3, marginTop: 2, fontFamily: fonts.body }}>{step.goal}</Text> : null}
         </View>
-        <Pressable testID={`step-enabled-${step.step_id}`} onPress={() => void handleToggleEnabled()} disabled={isSubmitting}>
+        <PressableScale testID={`step-enabled-${step.step_id}`} onPress={() => void handleToggleEnabled()} disabled={isSubmitting} activeScale={0.9} hitSlop={6}>
           <FlowToggle on={step.enabled} />
-        </Pressable>
+        </PressableScale>
       </View>
 
       {/* Reorder / edit controls (functional additions beyond the prototype) */}
@@ -189,17 +195,17 @@ function StepRow({
           <TextInput style={fieldStyle} value={instructionLang} placeholder="fr" placeholderTextColor={colors.t3} autoCapitalize="none" onChangeText={setInstructionLang} />
           <FieldLabel text="Instructions" />
           <TextInput style={{ ...fieldStyle, minHeight: 60, textAlignVertical: 'top' }} multiline value={instructionText} placeholderTextColor={colors.t3} onChangeText={setInstructionText} />
-          <Pressable onPress={() => setRequired((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
+          <PressableScale onPress={() => setRequired((v) => !v)} activeScale={0.99} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
             <FieldLabel text="Required" />
             <Toggle on={required} />
-          </Pressable>
-          <Pressable
+          </PressableScale>
+          <PressableScale
             onPress={() => void handleSaveEdit()}
             disabled={isSubmitting}
             style={{ paddingVertical: 12, borderRadius: radius.lg, backgroundColor: colors.sage, alignItems: 'center', marginTop: 2 }}
           >
             <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.bg }}>Save</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       )}
     </View>
@@ -233,31 +239,39 @@ function AddStepForm({ client, onChanged }: { client: ReturnType<typeof useApiCl
       <TextInput style={fieldStyle} placeholder="step key" placeholderTextColor={colors.t3} autoCapitalize="none" value={key} onChangeText={setKey} />
       <TextInput style={fieldStyle} placeholder="Goal" placeholderTextColor={colors.t3} value={goal} onChangeText={setGoal} />
       {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this step. Try again.</Text>}
-      <Pressable
+      <PressableScale
         onPress={() => void handleAdd()}
         disabled={isSubmitting}
         style={{ paddingVertical: 13, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
       >
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.sage }}>+ {L.flow_add}</Text>
-      </Pressable>
+      </PressableScale>
     </View>
   );
 }
 
-// The design's flow toggle: a slightly smaller pill than the settings one.
+// The design's flow toggle: a slightly smaller pill than the settings one,
+// with the same animated knob slide + track cross-fade.
 function FlowToggle({ on }: { on: boolean }) {
   return (
-    <View style={{ width: 42, height: 25, borderRadius: 13, backgroundColor: on ? colors.sage : colors.s3, padding: 2.5, flexDirection: 'row', justifyContent: on ? 'flex-end' : 'flex-start' }}>
-      <View style={{ width: 20, height: 20, borderRadius: radius.round, backgroundColor: colors.white }} />
-    </View>
+    <AnimatedToggle
+      on={on}
+      width={42}
+      height={25}
+      knobSize={20}
+      padding={2.5}
+      trackOn={colors.sage}
+      trackOff={colors.s3}
+      knobColor={colors.white}
+    />
   );
 }
 
 function ControlButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} hitSlop={6}>
+    <PressableScale onPress={onPress} disabled={disabled} hitSlop={6}>
       <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: disabled ? colors.t3 : colors.sage }}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
