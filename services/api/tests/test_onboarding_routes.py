@@ -40,6 +40,41 @@ def test_create_tenant_creates_a_new_tenant_linked_to_the_caller(db_conn):
     assert row == (cognito_sub,)
 
 
+def test_create_tenant_seeds_default_flow_and_availability(db_conn):
+    cognito_sub = f"sub-{uuid.uuid4()}"
+    body = json.dumps({"business_name": "Chez Seed", "languages": ["fr"], "default_language": "fr", "timezone": "Europe/Paris"})
+
+    result = handle_create_tenant_request(db_conn, _event(cognito_sub, body))
+    assert result["statusCode"] == 201
+
+    tenant_id = db_conn.execute("SELECT id FROM tenants WHERE business_name = 'Chez Seed'").fetchone()[0]
+    with tenant_scope(db_conn, tenant_id):
+        steps = db_conn.execute(
+            'SELECT "order", key, required, enabled FROM flow_steps WHERE tenant_id = %s ORDER BY "order"',
+            (tenant_id,),
+        ).fetchall()
+        rules = db_conn.execute(
+            "SELECT weekday, start_time, end_time FROM availability_rules WHERE tenant_id = %s ORDER BY weekday",
+            (tenant_id,),
+        ).fetchall()
+
+    assert steps == [
+        (1, "greeting", True, True),
+        (2, "propose_services", True, True),
+        (3, "schedule", True, True),
+        (4, "collect_details", False, True),
+        (5, "confirmation_notice", True, True),
+    ]
+    assert [(w, s.strftime("%H:%M"), e.strftime("%H:%M")) for w, s, e in rules] == [
+        (0, "09:00", "18:00"),
+        (1, "09:00", "18:00"),
+        (2, "09:00", "18:00"),
+        (3, "09:00", "18:00"),
+        (4, "09:00", "18:00"),
+        (5, "10:00", "16:00"),
+    ]
+
+
 def test_create_tenant_rejects_a_second_tenant_for_the_same_user(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = f"sub-{uuid.uuid4()}"

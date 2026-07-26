@@ -72,6 +72,32 @@ def test_handle_update_tenant_request_updates_languages_and_default(db_conn):
     assert body["default_language"] == "en"
 
 
+def test_fetch_tenant_settings_exposes_role_and_city_as_null_by_default(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        settings = fetch_tenant_settings(db_conn, str(tenant_id))
+
+    assert settings["role"] is None
+    assert settings["city"] is None
+
+
+def test_handle_update_tenant_request_updates_role_and_city(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn,
+        _event(cognito_sub, method="PATCH", body=json.dumps({"role": "Massage therapist", "city": "Paris"})),
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["role"] == "Massage therapist"
+    assert body["city"] == "Paris"
+
+
 def test_handle_update_tenant_request_updates_quiet_hours_and_ai_personality(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
