@@ -37,12 +37,35 @@ _PHONE_PATTERN = re.compile(r"^\+\d{6,15}$")
 
 def _load_message(
     conn: psycopg.Connection, tenant_id: str, conversation_id: str, message_id: str
-) -> tuple[str | None, Any] | None:
+) -> tuple[str | None, Any, str, str, str | None, str | None] | None:
+    # Returns (wa_message_id, deleted_at, author, kind, content, media_s3_key).
+    # author drives the from_me flags (ours vs the customer's message); the
+    # content columns let forward resend the source message body.
     return conn.execute(
-        "SELECT wa_message_id, deleted_at FROM messages "
+        "SELECT wa_message_id, deleted_at, author, kind, content, media_s3_key FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s AND id = %s",
         (tenant_id, conversation_id, message_id),
     ).fetchone()
+
+
+def _is_from_me(author: str) -> bool:
+    # Anything we sent (AI 'agent' or manual 'provider') is our own message on
+    # WhatsApp; only 'customer' is the other party's.
+    return author != "customer"
+
+
+def _location_coords(content: str | None) -> tuple[float, float] | None:
+    # Location messages carry "lat,lng" in content (kind='location'); parse
+    # defensively so a malformed value just falls back to a text forward.
+    if not content:
+        return None
+    parts = content.split(",")
+    if len(parts) != 2:
+        return None
+    try:
+        return float(parts[0].strip()), float(parts[1].strip())
+    except ValueError:
+        return None
 
 
 def handle_react_message_request(
@@ -76,7 +99,7 @@ def handle_react_message_request(
         row = _load_message(conn, tenant_id, conversation_id, message_id)
         if row is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
-        wa_message_id, deleted_at = row
+        wa_message_id, deleted_at, author, _kind, _content, _media = row
         if deleted_at is not None:
             return {"statusCode": 409, "body": json.dumps({"error": "message already deleted"})}
         if wa_message_id is None:
@@ -103,6 +126,9 @@ def handle_react_message_request(
             "message_id": message_id,
             "wa_message_id": wa_message_id,
             "emoji": emoji,
+            # Tells the worker whose message key to react to: our own message
+            # vs the customer's. Defaults false on the worker; we send it always.
+            "target_from_me": _is_from_me(author),
         }
     )
     notif_sender(tenant_id, "message_updated", {"conversation_id": conversation_id, "message_id": message_id})
@@ -143,22 +169,30 @@ def handle_forward_message_request(
         row = _load_message(conn, tenant_id, conversation_id, message_id)
         if row is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
-        wa_message_id, deleted_at = row
+        wa_message_id, deleted_at, _author, kind, content, media_s3_key = row
         if deleted_at is not None:
             return {"statusCode": 409, "body": json.dumps({"error": "message already deleted"})}
         if wa_message_id is None:
             return {"statusCode": 409, "body": json.dumps({"error": "message not sent yet"})}
         write_audit_log(conn, tenant_id, "provider", "message_forwarded", "message", message_id)
 
-    outbound_sender(
-        {
-            "action": "forward",
-            "tenant_id": tenant_id,
-            "conversation_id": conversation_id,
-            "message_id": message_id,
-            "wa_message_id": wa_message_id,
-            "to_phone_number": to_phone_number,
-        }
-    )
+    # The worker's forward is a content RESEND, so it needs the source body,
+    # not just the destination. Carry kind + text/media, and for a location
+    # split the stored "lat,lng" into coordinates.
+    envelope: dict[str, Any] = {
+        "action": "forward",
+        "tenant_id": tenant_id,
+        "conversation_id": conversation_id,
+        "message_id": message_id,
+        "wa_message_id": wa_message_id,
+        "to_phone_number": to_phone_number,
+        "kind": kind,
+        "text": content or "",
+        "media_s3_key": media_s3_key,
+    }
+    coords = _location_coords(content) if kind == "location" else None
+    if coords is not None:
+        envelope["latitude"], envelope["longitude"] = coords
+    outbound_sender(envelope)
     notif_sender(tenant_id, "message_forwarded", {"conversation_id": conversation_id, "message_id": message_id})
     return {"statusCode": 202, "body": json.dumps({"status": "forwarded", "to_phone_number": to_phone_number})}

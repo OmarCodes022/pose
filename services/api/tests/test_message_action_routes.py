@@ -78,6 +78,7 @@ def test_react_upserts_reaction_and_enqueues(db_conn):
             "message_id": str(message_id),
             "wa_message_id": "wa1",
             "emoji": "❤️",
+            "target_from_me": False,  # seeded message is the customer's
         }
     ]
     with tenant_scope(db_conn, tenant_id):
@@ -86,6 +87,21 @@ def test_react_upserts_reaction_and_enqueues(db_conn):
             (tenant_id, message_id),
         ).fetchone()
     assert row == ("agent", "❤️")
+
+
+def test_react_to_our_own_message_sets_target_from_me(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id)
+    message_id = _seed_message(db_conn, tenant_id, conversation_id, author="agent")
+
+    sent = []
+    handle_react_message_request(
+        db_conn, sent.append, _noop_notif,
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages/{message_id}/react", body='{"emoji": "\U0001f44d"}'),
+    )
+    assert sent[0]["target_from_me"] is True
 
 
 def test_react_replaces_an_existing_reaction(db_conn):
@@ -205,8 +221,34 @@ def test_forward_enqueues_forward_envelope(db_conn):
             "message_id": str(message_id),
             "wa_message_id": "wa1",
             "to_phone_number": "+33611223344",
+            "kind": "text",
+            "text": "coucou",  # source content resent by the worker
+            "media_s3_key": None,
         }
     ]
+
+
+def test_forward_carries_media_and_location_coordinates(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id)
+    loc_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, wa_message_id, sent_at) "
+            "VALUES (%s, %s, %s, 'provider', 'location', '48.8566,2.3522', 'wa-loc', now())",
+            (loc_id, tenant_id, conversation_id),
+        )
+
+    sent = []
+    handle_forward_message_request(
+        db_conn, sent.append, _noop_notif,
+        _event(cognito_sub, f"/conversations/{conversation_id}/messages/{loc_id}/forward", body='{"to_phone_number": "+33611223344"}'),
+    )
+    assert sent[0]["kind"] == "location"
+    assert sent[0]["latitude"] == 48.8566
+    assert sent[0]["longitude"] == 2.3522
 
 
 def test_forward_rejects_a_bad_phone_number(db_conn):
