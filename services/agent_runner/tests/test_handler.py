@@ -299,6 +299,121 @@ def test_process_send_result_records_wa_message_id(db_conn):
     assert wa_message_id == "wa-sent-1"
 
 
+def test_process_message_routes_a_reaction_to_capture_without_calling_the_ai(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    target_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (%s, %s, %s, 'wa-reacted', 'agent', 'text', 'Bonjour', now())",
+            (target_id, tenant_id, conversation_id),
+        )
+
+    fake_client = FakeConverseClient("unused")
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=fake_client,
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: (_ for _ in ()).throw(AssertionError("reaction must not send")),
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    reaction = {
+        "tenant_id": str(tenant_id),
+        "from_phone_number": "+33600000001",
+        "kind": "reaction",
+        "wa_message_id": "wa-reacted",
+        "content": "❤️",
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+    }
+    result = process_message(reaction, deps)
+
+    assert result["status"] == "reaction_recorded"
+    assert fake_client.calls == 0
+    assert [e for _, e, _ in notified] == ["message_updated"]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT actor, emoji FROM message_reactions WHERE tenant_id = %s AND message_id = %s",
+            (tenant_id, target_id),
+        ).fetchone()
+    assert row == ("customer", "❤️")
+
+
+def test_process_message_routes_a_missed_call_to_a_system_row(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    missed = {
+        "tenant_id": str(tenant_id),
+        "from_phone_number": "+33600000001",
+        "kind": "system",
+        "content": "missed_call",
+        "wa_message_id": "wa-missed",
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+    }
+    result = process_message(missed, deps)
+
+    assert result["status"] == "missed_call_recorded"
+    assert [e for _, e, _ in notified] == ["message_created"]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT kind, content FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-missed'", (tenant_id,)
+        ).fetchone()
+    assert row == ("system", "missed_call")
+
+
+def test_process_send_result_records_delivery_status_by_wa_message_id(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'wa-tick', 'agent', 'text', 'Bonjour', now())",
+            (tenant_id, conversation_id),
+        )
+
+    result = process_send_result(
+        db_conn, {"tenant_id": str(tenant_id), "wa_message_id": "wa-tick", "status": "delivered"}
+    )
+    assert result["status"] == "delivery_status_recorded"
+
+    with tenant_scope(db_conn, tenant_id):
+        status = db_conn.execute(
+            "SELECT status FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-tick'", (tenant_id,)
+        ).fetchone()[0]
+    assert status == "delivered"
+
+
+def test_process_send_result_status_envelope_does_not_touch_wa_message_id(db_conn):
+    # A status update has no message_id; the id-assignment branch must not run.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'wa-keep', 'agent', 'text', 'x', now())",
+            (tenant_id, conversation_id),
+        )
+
+    process_send_result(db_conn, {"tenant_id": str(tenant_id), "wa_message_id": "wa-keep", "status": "read"})
+
+    with tenant_scope(db_conn, tenant_id):
+        wa = db_conn.execute(
+            "SELECT wa_message_id, status FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-keep'", (tenant_id,)
+        ).fetchone()
+    assert wa == ("wa-keep", "read")
+
+
 def test_process_record_routes_send_result_records_by_event_source_arn(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)

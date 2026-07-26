@@ -39,6 +39,7 @@ from .context import load_conversation_context
 from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
 from .inbound import resolve_conversation
+from .inbound_events import capture_inbound_reaction, record_missed_call
 from .outbound_gate import validate_outbound, write_language_gate_draft
 
 logger = logging.getLogger(__name__)
@@ -82,17 +83,32 @@ def _process_record(record: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]
 
 
 def process_send_result(conn: psycopg.Connection, message: dict[str, Any]) -> dict[str, Any]:
-    """Records the WhatsApp-assigned id for a message this side already
-    sent, once the Baileys worker confirms it (SPEC.md section 10.2) -
-    needed later to edit or delete that exact message. The messages
-    row itself was already inserted with this id before the original
-    send was enqueued; this just fills in the one field only the
-    worker can know.
+    """Consumes the send-result queue, which now carries two envelope
+    shapes (SPEC.md section 10.2, B1 messaging extras). The worker cannot
+    touch the messages table directly (section 8.2), so both land here:
+
+    - id assignment `{message_id, wa_message_id}`: records the WhatsApp id
+      for a message this side already sent, needed later to edit/delete it.
+    - delivery status `{wa_message_id, status}` (no message_id): the ✓/✓✓
+      tick learned from Baileys `messages.update`, keyed by wa_message_id.
+
+    They are distinguished by the presence of `status`, matching how the
+    worker's SendResultQueueEnvelope union is decoded.
     """
     tenant_id = message["tenant_id"]
+
+    if "status" in message:
+        wa_message_id = message["wa_message_id"]
+        status = message["status"]
+        with tenant_scope(conn, tenant_id):
+            conn.execute(
+                "UPDATE messages SET status = %s WHERE tenant_id = %s AND wa_message_id = %s",
+                (status, tenant_id, wa_message_id),
+            )
+        return {"status": "delivery_status_recorded", "wa_message_id": wa_message_id, "delivery_status": status}
+
     message_id = message["message_id"]
     wa_message_id = message["wa_message_id"]
-
     with tenant_scope(conn, tenant_id):
         conn.execute(
             "UPDATE messages SET wa_message_id = %s WHERE tenant_id = %s AND id = %s",
@@ -104,9 +120,26 @@ def process_send_result(conn: psycopg.Connection, message: dict[str, Any]) -> di
 def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
     conn = deps.conn
     tenant_id = message["tenant_id"]
+    kind = message.get("kind", "text")
+
+    # Non-text inbound events (B1 messaging extras) never run the AI loop:
+    # a reaction just annotates an existing bubble, a missed call is a
+    # system marker row. Both come in on the same inbound queue.
+    if kind == "reaction":
+        with tenant_scope(conn, tenant_id):
+            result = capture_inbound_reaction(conn, tenant_id, message)
+        if result.get("conversation_id"):
+            deps.notif_sender(tenant_id, "message_updated", {"conversation_id": result["conversation_id"]})
+        return result
+    if kind == "system":
+        with tenant_scope(conn, tenant_id):
+            result = record_missed_call(conn, tenant_id, message)
+        if result.get("inserted"):
+            deps.notif_sender(tenant_id, "message_created", {"conversation_id": result["conversation_id"]})
+        return result
+
     from_phone_number = message["from_phone_number"]
     content = message["content"]
-    kind = message.get("kind", "text")
     media_s3_key = message.get("media_s3_key")
     sent_at = datetime.fromisoformat(message["sent_at"])
 
