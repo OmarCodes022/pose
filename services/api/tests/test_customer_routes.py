@@ -86,6 +86,70 @@ def test_fetch_customer_detail_returns_fields_and_booking_history_newest_first(d
     assert detail["bookings"][1]["state"] == "completed"
 
 
+def test_fetch_customer_detail_exposes_created_at_and_active_language(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id, default_language="fr")
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO conversations (id, tenant_id, customer_id, active_language, last_message_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'en', now())",
+            (tenant_id, customer_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_customer_detail(db_conn, str(tenant_id), str(customer_id))
+
+    assert detail["created_at"] is not None
+    # most-recent conversation drives the locale prefix, not the tenant default
+    assert detail["active_language"] == "en"
+
+
+def test_fetch_customer_detail_active_language_falls_back_to_tenant_default(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id, default_language="es")
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "No conv yet")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_customer_detail(db_conn, str(tenant_id), str(customer_id))
+
+    assert detail["active_language"] == "es"
+
+
+def test_fetch_customer_detail_includes_service_price_on_booking_history(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+    service_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO services (id, tenant_id, labels, duration_min, price_min, price_max) "
+            "VALUES (%s, %s, %s, 60, 70, 70)",
+            (service_id, tenant_id, Jsonb({"fr": {"name": "Massage"}})),
+        )
+    _seed_booking(db_conn, tenant_id, customer_id, service_id, datetime.now(timezone.utc), state="completed")
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_customer_detail(db_conn, str(tenant_id), str(customer_id))
+
+    assert detail["bookings"][0]["price_min"] == 70.0
+    assert detail["bookings"][0]["price_max"] == 70.0
+
+
+def test_search_customers_includes_tags(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    _seed_customer(db_conn, tenant_id, uuid.uuid4(), "Jamal Benali", tags=Jsonb(["regular"]))
+
+    with tenant_scope(db_conn, tenant_id):
+        results = search_customers(db_conn, str(tenant_id), "jamal")
+
+    assert results[0]["tags"] == ["regular"]
+
+
 def test_fetch_customer_detail_returns_none_for_unknown_customer(db_conn):
     tenant_id = uuid.uuid4()
     _seed_tenant(db_conn, tenant_id)

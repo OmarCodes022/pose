@@ -112,6 +112,10 @@ def handle_send_manual_message_request(
 
     text = (body.get("text") or "").strip()
     media_s3_key = body.get("media_s3_key")
+    # Reply/quote: the app passes the messages.id it is quoting; we resolve
+    # that to the WhatsApp id the worker needs and remember it on the new row
+    # so the quote preview survives a reload.
+    quoted_message_id = body.get("quoted_message_id")
 
     if kind == "text" and not text:
         return {"statusCode": 400, "body": json.dumps({"error": "text is required"})}
@@ -129,26 +133,44 @@ def handle_send_manual_message_request(
         if conv_row is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
 
+        quoted_wa_message_id = None
+        quoted_from_me = False
+        if quoted_message_id is not None:
+            quoted_row = conn.execute(
+                "SELECT wa_message_id, author FROM messages WHERE tenant_id = %s AND conversation_id = %s AND id = %s",
+                (tenant_id, conversation_id, quoted_message_id),
+            ).fetchone()
+            if quoted_row is None:
+                return {"statusCode": 400, "body": json.dumps({"error": "quoted message not found"})}
+            if quoted_row[0] is None:
+                return {"statusCode": 409, "body": json.dumps({"error": "quoted message not sent yet"})}
+            quoted_wa_message_id = quoted_row[0]
+            # Our own (agent/provider) vs the customer's message: the worker
+            # needs this to build the right quoted message key.
+            quoted_from_me = quoted_row[1] != "customer"
+
         conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at) "
-            "VALUES (%s, %s, %s, 'provider', %s, %s, %s, now())",
-            (message_id, tenant_id, conversation_id, kind, text or None, media_s3_key),
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, "
+            "quoted_wa_message_id, sent_at) VALUES (%s, %s, %s, 'provider', %s, %s, %s, %s, now())",
+            (message_id, tenant_id, conversation_id, kind, text or None, media_s3_key, quoted_wa_message_id),
         )
         conn.execute(
             "UPDATE conversations SET ai_status = 'manual', last_message_at = now() WHERE tenant_id = %s AND id = %s",
             (tenant_id, conversation_id),
         )
 
-    sender(
-        {
-            "action": "send",
-            "tenant_id": tenant_id,
-            "conversation_id": conversation_id,
-            "message_id": message_id,
-            "kind": kind,
-            "text": text,
-            "media_s3_key": media_s3_key,
-        }
-    )
+    envelope: dict[str, Any] = {
+        "action": "send",
+        "tenant_id": tenant_id,
+        "conversation_id": conversation_id,
+        "message_id": message_id,
+        "kind": kind,
+        "text": text,
+        "media_s3_key": media_s3_key,
+    }
+    if quoted_wa_message_id is not None:
+        envelope["quoted_wa_message_id"] = quoted_wa_message_id
+        envelope["quoted_from_me"] = quoted_from_me
+    sender(envelope)
     notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
     return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

@@ -22,7 +22,7 @@ _RULE_DETAIL_PATTERN = re.compile(r"^/availability/rules/(?P<rule_id>[^/]+)$")
 _EXCEPTION_DETAIL_PATTERN = re.compile(r"^/availability/exceptions/(?P<exception_id>[^/]+)$")
 
 _RULE_FIELDS = {"weekday", "start_time", "end_time", "service_id"}
-_EXCEPTION_FIELDS = {"date_from", "date_to", "kind", "intervals"}
+_EXCEPTION_FIELDS = {"name", "date_from", "date_to", "kind", "intervals"}
 
 
 def _serialize_rule(rule_id: Any, weekday: int, start_time: time, end_time: time, service_id: Any) -> dict[str, Any]:
@@ -35,9 +35,12 @@ def _serialize_rule(rule_id: Any, weekday: int, start_time: time, end_time: time
     }
 
 
-def _serialize_exception(exception_id: Any, date_from: date, date_to: date, kind: str, intervals: Any) -> dict[str, Any]:
+def _serialize_exception(
+    exception_id: Any, name: str | None, date_from: date, date_to: date, kind: str, intervals: Any
+) -> dict[str, Any]:
     return {
         "exception_id": str(exception_id),
+        "name": name,
         "date_from": date_from.isoformat(),
         "date_to": date_to.isoformat(),
         "kind": kind,
@@ -52,7 +55,7 @@ def fetch_availability(conn: psycopg.Connection, tenant_id: str) -> dict[str, An
         (tenant_id,),
     ).fetchall()
     exception_rows = conn.execute(
-        "SELECT id, date_from, date_to, kind, intervals FROM availability_exceptions "
+        "SELECT id, name, date_from, date_to, kind, intervals FROM availability_exceptions "
         "WHERE tenant_id = %s ORDER BY date_from",
         (tenant_id,),
     ).fetchall()
@@ -194,10 +197,10 @@ def handle_create_exception_request(conn: psycopg.Connection, event: dict[str, A
 
     with tenant_scope(conn, tenant_id):
         row = conn.execute(
-            "INSERT INTO availability_exceptions (id, tenant_id, date_from, date_to, kind, intervals) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s) "
-            "RETURNING id, date_from, date_to, kind, intervals",
-            (tenant_id, date_from, date_to, body["kind"], Jsonb(body.get("intervals"))),
+            "INSERT INTO availability_exceptions (id, tenant_id, name, date_from, date_to, kind, intervals) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s) "
+            "RETURNING id, name, date_from, date_to, kind, intervals",
+            (tenant_id, body.get("name"), date_from, date_to, body["kind"], Jsonb(body.get("intervals"))),
         ).fetchone()
 
     return {"statusCode": 201, "body": json.dumps(_serialize_exception(*row))}
@@ -239,7 +242,7 @@ def handle_update_exception_request(conn: psycopg.Connection, event: dict[str, A
     with tenant_scope(conn, tenant_id):
         row = conn.execute(
             f"UPDATE availability_exceptions SET {assignments} WHERE tenant_id = %s AND id = %s "
-            "RETURNING id, date_from, date_to, kind, intervals",
+            "RETURNING id, name, date_from, date_to, kind, intervals",
             (*values, tenant_id, exception_id),
         ).fetchone()
         if row is None:

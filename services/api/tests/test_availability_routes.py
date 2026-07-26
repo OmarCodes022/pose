@@ -230,6 +230,27 @@ def test_handle_create_exception_request_creates_a_modified_exception_with_inter
     assert body["intervals"] == [{"start": "10:00", "end": "14:00"}]
 
 
+def test_handle_create_exception_request_persists_name(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_create_exception_request(
+        db_conn,
+        _event(
+            cognito_sub,
+            "/availability/exceptions",
+            method="POST",
+            body=json.dumps(
+                {"name": "Conges d'ete", "date_from": "2026-08-01", "date_to": "2026-08-15", "kind": "closed"}
+            ),
+        ),
+    )
+
+    assert result["statusCode"] == 201
+    body = json.loads(result["body"])
+    assert body["name"] == "Conges d'ete"
+
+
 def test_handle_create_exception_request_rejects_invalid_kind(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)

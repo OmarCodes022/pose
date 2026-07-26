@@ -143,6 +143,70 @@ def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
     assert row == ("provider", "text", "a bientot")
 
 
+def test_send_manual_message_with_a_quoted_reply(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    quoted_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, wa_message_id, sent_at) "
+            "VALUES (%s, %s, %s, 'customer', 'text', 'dispo demain ?', 'wa-quoted', now())",
+            (quoted_id, tenant_id, conversation_id),
+        )
+
+    sent = []
+    result = handle_send_manual_message_request(
+        db_conn,
+        sent.append,
+        _noop_notif,
+        _event(
+            cognito_sub,
+            f"/conversations/{conversation_id}/messages",
+            body=f'{{"text": "oui 15h", "quoted_message_id": "{quoted_id}"}}',
+        ),
+    )
+
+    assert result["statusCode"] == 202
+    assert sent[0]["quoted_wa_message_id"] == "wa-quoted"
+    assert sent[0]["quoted_from_me"] is False  # quoting the customer's message
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT quoted_wa_message_id FROM messages WHERE tenant_id = %s AND author = 'provider'",
+            (tenant_id,),
+        ).fetchone()
+    assert row[0] == "wa-quoted"
+
+
+def test_send_manual_message_quoting_an_unsent_message_is_a_409(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    quoted_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (%s, %s, %s, 'agent', 'text', 'pas encore parti', now())",
+            (quoted_id, tenant_id, conversation_id),
+        )
+
+    result = handle_send_manual_message_request(
+        db_conn,
+        lambda *a: None,
+        _noop_notif,
+        _event(
+            cognito_sub,
+            f"/conversations/{conversation_id}/messages",
+            body=f'{{"text": "oui", "quoted_message_id": "{quoted_id}"}}',
+        ),
+    )
+    assert result["statusCode"] == 409
+
+
 def test_send_manual_message_publishes_message_created(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
