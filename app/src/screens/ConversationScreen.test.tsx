@@ -264,7 +264,7 @@ describe('ConversationScreen', () => {
       fireEvent.press(screen.getByLabelText('Send'));
     });
 
-    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way'));
+    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way', undefined));
     expect(input.props.value).toBe('');
   });
 
