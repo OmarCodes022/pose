@@ -85,10 +85,25 @@ def fetch_conversation_detail(
     ).fetchall()
 
     message_rows = conn.execute(
-        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key FROM messages "
+        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, "
+        "status, quoted_wa_message_id FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
         (tenant_id, conversation_id),
     ).fetchall()
+
+    # Reactions for every message in this thread, grouped by message. The app
+    # renders these as badges on the bubble; ordered by created_at so the
+    # display order is stable.
+    reaction_rows = conn.execute(
+        "SELECT mr.message_id, mr.actor, mr.emoji FROM message_reactions mr "
+        "JOIN messages m ON m.id = mr.message_id AND m.tenant_id = mr.tenant_id "
+        "WHERE mr.tenant_id = %s AND m.conversation_id = %s ORDER BY mr.created_at ASC",
+        (tenant_id, conversation_id),
+    ).fetchall()
+    reactions_by_message: dict[str, list[dict[str, str]]] = {}
+    for reaction_message_id, actor, emoji in reaction_rows:
+        reactions_by_message.setdefault(str(reaction_message_id), []).append({"actor": actor, "emoji": emoji})
+
     messages = [
         {
             "message_id": str(message_id),
@@ -99,8 +114,12 @@ def fetch_conversation_detail(
             "wa_message_id": wa_message_id,
             "deleted_at": deleted_at.isoformat() if deleted_at else None,
             "media_url": presign_get(media_s3_key) if media_s3_key and presign_get else None,
+            # B1 messaging extras: delivery ticks, reply-quote target, reactions.
+            "status": status,
+            "quoted_wa_message_id": quoted_wa_message_id,
+            "reactions": reactions_by_message.get(str(message_id), []),
         }
-        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key in message_rows
+        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, status, quoted_wa_message_id in message_rows
     ]
 
     draft_row = conn.execute(
