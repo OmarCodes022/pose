@@ -23,6 +23,7 @@ describe('createTenant', () => {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn().mockResolvedValue(settings), patch: jest.fn(), delete: jest.fn() };
 
