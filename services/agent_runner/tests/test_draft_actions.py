@@ -172,6 +172,54 @@ def test_send_action_does_not_load_conversation_context(db_conn):
     assert client.calls == 0
 
 
+def test_send_action_emits_address_followup_when_private(db_conn):
+    tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE tenants SET address_visibility = 'private', business_address = %s, access_info = %s WHERE id = %s",
+            ("12 rue de la Paix", "Code 1234", tenant_id),
+        )
+    approve_result = process_draft_action(
+        db_conn, FakeConverseClient("Parfait !"),
+        {"action": "approve", "tenant_id": str(tenant_id), "conversation_id": str(conversation_id), "booking_id": str(booking_id)},
+    )
+
+    sent = []
+    result = process_draft_action(
+        db_conn, FakeConverseClient("unused"),
+        {"action": "send", "tenant_id": str(tenant_id), "draft_id": approve_result["draft_id"], "final_text": "Parfait !"},
+        outbound_sender=lambda t, c, m, text: sent.append(text),
+    )
+
+    assert "address_message_id" in result
+    assert sent == ["12 rue de la Paix\n\nCode 1234"]
+
+
+def test_send_action_does_not_emit_address_when_public(db_conn):
+    tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE tenants SET address_visibility = 'public', business_address = %s WHERE id = %s",
+            ("12 rue de la Paix", tenant_id),
+        )
+    approve_result = process_draft_action(
+        db_conn, FakeConverseClient("Parfait !"),
+        {"action": "approve", "tenant_id": str(tenant_id), "conversation_id": str(conversation_id), "booking_id": str(booking_id)},
+    )
+
+    sent = []
+    result = process_draft_action(
+        db_conn, FakeConverseClient("unused"),
+        {"action": "send", "tenant_id": str(tenant_id), "draft_id": approve_result["draft_id"], "final_text": "Parfait !"},
+        outbound_sender=lambda *a: sent.append(a),
+    )
+
+    assert result == {"status": "sent", "draft_id": approve_result["draft_id"]}
+    assert sent == []
+
+
 def test_unknown_action_raises(db_conn):
     tenant_id, conversation_id, customer_id, booking_id, service_id = (uuid.uuid4() for _ in range(5))
     _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
