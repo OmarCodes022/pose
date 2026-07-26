@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fetchAvailability } from '../api/availability';
 import type { BookingSummary } from '../api/bookings';
 import { fetchBookings } from '../api/bookings';
 import { fetchTenantSettings } from '../api/tenant';
@@ -13,7 +14,7 @@ import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
 import type { CalendarStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
-import { localDateKeyOf } from '../utils/timelineLayout';
+import { dayAvailabilityHours, localDateKeyOf } from '../utils/timelineLayout';
 import { addDays, datesInWeek, mondayOfWeek, toDateKey } from '../utils/week';
 
 // posé calendar (screens/calendar.html + today.html), ported 1:1: serif
@@ -40,6 +41,14 @@ const L = {
 const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
 const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dayNumFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', timeZone: 'UTC' });
+
+// Weekday index for a date key, 0=Mon..6=Sun to match availability
+// rules' `weekday`. Derived in UTC so it agrees with the UTC date-key
+// arithmetic the day-nav helpers use.
+function mondayWeekdayOf(dateKey: string): number {
+  const utcDay = new Date(`${dateKey}T00:00:00Z`).getUTCDay(); // 0=Sun..6=Sat
+  return (utcDay + 6) % 7;
+}
 
 function dayLabel(dateKey: string): string {
   const d = new Date(`${dateKey}T00:00:00Z`);
@@ -73,6 +82,13 @@ export function CalendarScreen() {
     queryFn: () => fetchBookings(client, rangeFrom, rangeTo),
   });
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
+  const { data: availability } = useQuery({ queryKey: ['availability'], queryFn: () => fetchAvailability(client) });
+
+  // Open/close hours for the selected day's weekday, feeding the day
+  // timeline's visible range (open .. close + 3h). Null when that weekday
+  // has no rules (closed) so the timeline falls back to a default window.
+  const dayRules = (availability?.weekly_rules ?? []).filter((rule) => rule.weekday === mondayWeekdayOf(selectedDate));
+  const availabilityHours = dayAvailabilityHours(dayRules);
 
   function goToBooking(bookingId: string) {
     navigation.navigate('BookingDetail', { bookingId });
@@ -134,7 +150,7 @@ export function CalendarScreen() {
               <Text style={styles.errorText}>Could not load bookings.</Text>
             </View>
           ) : viewMode === 'day' ? (
-            <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} />
+            <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} availabilityHours={availabilityHours} />
           ) : (
             <WeekTimeline
               weekDates={datesInWeek(weekStart)}
