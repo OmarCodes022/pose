@@ -31,6 +31,7 @@ function baseSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
     business_address: '12 rue des Lilas',
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     ...overrides,
   };
 }
@@ -85,5 +86,42 @@ describe('AddressScreen', () => {
     });
 
     await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { share_address_on_confirm: true }));
+  });
+
+  it('defaults to Private mode: shows the share toggle and the private explainer', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'private' }));
+
+    await renderAddress();
+
+    await waitFor(() => expect(screen.getByTestId('address-visibility-private')).toBeTruthy());
+    expect(screen.getByTestId('share-address-toggle')).toBeTruthy();
+    expect(screen.getByText(/Your address stays hidden until a client confirms/)).toBeTruthy();
+    expect(screen.queryByText(/can share your address anytime/)).toBeNull();
+  });
+
+  it('Public mode hides the share toggle and shows the public explainer', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'public' }));
+
+    await renderAddress();
+
+    await waitFor(() => expect(screen.getByText(/can share your address anytime/)).toBeTruthy());
+    expect(screen.queryByTestId('share-address-toggle')).toBeNull();
+    expect(screen.queryByText(/Your address stays hidden until a client confirms/)).toBeNull();
+  });
+
+  it('selecting Public saves address_visibility, and the studio address stays editable in both modes', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'private' }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'public' }));
+
+    await renderAddress();
+
+    // Studio address is editable in Private mode.
+    await waitFor(() => expect(screen.getByDisplayValue('12 rue des Lilas')).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('address-visibility-public'));
+    });
+
+    await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { address_visibility: 'public' }));
   });
 });
