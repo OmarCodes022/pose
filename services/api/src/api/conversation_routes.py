@@ -25,6 +25,7 @@ PresignGet = Callable[[str], str]
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, "
+        "c.phone_number, c.tags, "
         "lm.content AS last_message_preview, conv.last_message_at, conv.unread_count, conv.ai_status "
         "FROM conversations conv "
         "JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
@@ -40,12 +41,16 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
         {
             "conversation_id": str(conversation_id),
             "customer_name": customer_name,
+            # phone_number seeds the new-chat default contact; tags drive the
+            # REGULAR badge + row tags on the Inbox.
+            "phone_number": phone_number,
+            "tags": list(tags or []),
             "last_message_preview": last_message_preview,
             "last_message_at": last_message_at.isoformat() if last_message_at else None,
             "unread_count": unread_count,
             "ai_status": ai_status,
         }
-        for conversation_id, customer_name, last_message_preview, last_message_at, unread_count, ai_status in rows
+        for conversation_id, customer_name, phone_number, tags, last_message_preview, last_message_at, unread_count, ai_status in rows
     ]
 
 

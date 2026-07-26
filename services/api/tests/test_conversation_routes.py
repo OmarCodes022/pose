@@ -93,6 +93,30 @@ def test_list_conversations_returns_customer_name_and_last_message(db_conn):
     assert result[0]["ai_status"] == "auto"
 
 
+def test_list_conversations_includes_phone_number_and_tags(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    customer_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO customers (id, tenant_id, phone_number, display_name, tags) "
+            "VALUES (%s, %s, '+33612345678', 'Jamal', %s)",
+            (customer_id, tenant_id, Jsonb(["regular"])),
+        )
+        db_conn.execute(
+            "INSERT INTO conversations (id, tenant_id, customer_id, active_language, last_message_at) "
+            "VALUES (%s, %s, %s, 'fr', now())",
+            (conversation_id, tenant_id, customer_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["phone_number"] == "+33612345678"
+    assert result[0]["tags"] == ["regular"]
+
+
 def test_list_conversations_orders_most_recent_first(db_conn):
     tenant_id = uuid.uuid4()
     _seed_tenant(db_conn, tenant_id)
