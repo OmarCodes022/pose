@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
 import { colors, fonts, radius } from '../theme';
-import { layoutDayTimeline, timelineHourRange } from '../utils/timelineLayout';
+import { layoutDayTimeline, timelineHourRange, type DayAvailabilityHours } from '../utils/timelineLayout';
 import { PulseGlow } from './anim';
 
 // posé calendar day agenda (screens/today.html): a real timeline (not a
@@ -43,12 +43,14 @@ export function DayTimeline({
   bookings,
   onPressBooking,
   isToday = false,
+  availabilityHours = null,
 }: {
   bookings: BookingSummary[];
   onPressBooking: (bookingId: string) => void;
   isToday?: boolean;
+  availabilityHours?: DayAvailabilityHours | null;
 }) {
-  const { startHour, endHour } = timelineHourRange(bookings);
+  const { startHour, endHour } = timelineHourRange(bookings, availabilityHours);
   const blocks = layoutDayTimeline(bookings);
   const totalMinutes = (endHour - startHour) * 60;
   const gridHeight = totalMinutes * PX_PER_MINUTE;
