@@ -75,6 +75,12 @@ export interface InboundMessage {
   kind: MessageKind | 'reaction';
   text?: string;
   mediaS3Key?: string;
+  // B1 reply/quote (inbound): when the customer's message quotes another
+  // message, WhatsApp carries the quoted message's wa id on the content's
+  // contextInfo.stanzaId. Forwarded so agent_runner can persist it to
+  // messages.quoted_wa_message_id and the app can render the quote preview.
+  // Absent when the message is not a reply.
+  quotedWaMessageId?: string;
   sentAt: string; // ISO 8601
   // True when this is a message the OWNER sent from their own WhatsApp app
   // (Baileys key.fromMe), not a customer inbound. Forwarded so posé records

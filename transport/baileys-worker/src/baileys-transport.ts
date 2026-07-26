@@ -365,14 +365,16 @@ export class BaileysTransport implements Transport {
     const kind = classifyKind(content);
     if (!kind) return null;
 
+    const quotedWaMessageId = extractQuotedWaMessageId(content);
+
     if (kind === 'text') {
       const text = content.conversation ?? content.extendedTextMessage?.text;
-      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt, fromMe };
+      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, quotedWaMessageId, sentAt, fromMe };
     }
 
     const mediaS3Key = await this.downloadAndStoreInboundMedia(raw, waMessageId);
     const caption = kind === 'image' ? content.imageMessage?.caption : kind === 'document' ? content.documentMessage?.caption : undefined;
-    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, sentAt, fromMe };
+    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, quotedWaMessageId, sentAt, fromMe };
   }
 
   private async downloadAndStoreInboundMedia(raw: RawBaileysMessage, waMessageId: string): Promise<string | undefined> {
@@ -487,10 +489,12 @@ interface RawBaileysMessage {
   key?: { remoteJid?: string | null; remoteJidAlt?: string | null; id?: string | null; fromMe?: boolean | null };
   message?: {
     conversation?: string;
-    extendedTextMessage?: { text?: string };
-    imageMessage?: { mimetype?: string; caption?: string };
-    audioMessage?: { mimetype?: string };
-    documentMessage?: { mimetype?: string; caption?: string };
+    // contextInfo.stanzaId is the wa id of the message this one quotes/replies
+    // to (present on extendedText and each media type when it is a reply).
+    extendedTextMessage?: { text?: string; contextInfo?: BaileysContextInfo };
+    imageMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
+    audioMessage?: { mimetype?: string; contextInfo?: BaileysContextInfo };
+    documentMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
     // A customer reacting to a message: `key.id` is the TARGET message,
     // `text` is the emoji ('' = removed), `senderTimestampMs` is when they
     // reacted (milliseconds; may arrive as a Long-like value).
@@ -501,6 +505,27 @@ interface RawBaileysMessage {
     };
   } | null;
   messageTimestamp?: number | string | null;
+}
+
+// The reply/quote context WhatsApp attaches to a message's content when it
+// quotes another. stanzaId is the quoted message's wa id; participant is who
+// authored it (unused for a 1:1 chat, kept for completeness).
+interface BaileysContextInfo {
+  stanzaId?: string | null;
+  participant?: string | null;
+}
+
+// Pulls the quoted message's wa id off whichever content type carries it.
+// WhatsApp puts contextInfo on the specific message type (extendedText for a
+// text reply, imageMessage for a photo reply, and so on), so we look across
+// them and return the first stanzaId found, or undefined when not a reply.
+function extractQuotedWaMessageId(content: NonNullable<RawBaileysMessage['message']>): string | undefined {
+  const contextInfo =
+    content.extendedTextMessage?.contextInfo ??
+    content.imageMessage?.contextInfo ??
+    content.documentMessage?.contextInfo ??
+    content.audioMessage?.contextInfo;
+  return contextInfo?.stanzaId ?? undefined;
 }
 
 // A reaction's own millisecond timestamp -> ISO, or undefined when absent or
