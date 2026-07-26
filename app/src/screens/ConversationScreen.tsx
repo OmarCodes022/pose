@@ -725,7 +725,7 @@ function MessageBubble({ message, index, quoted, onOpenMenu }: { message: Conver
   const pad =
     deleted || message.kind === 'text'
       ? { paddingVertical: 10, paddingHorizontal: 13 }
-      : message.kind === 'image'
+      : message.kind === 'image' && message.media_url
         ? { padding: 4 }
         : { paddingVertical: 7, paddingHorizontal: 9 };
 
@@ -782,26 +782,39 @@ function BubbleAction({ label, color, onPress, disabled }: { label: string; colo
   );
 }
 
-// Inline media (SPEC.md 9.6): images render directly, audio gets a
-// play/pause player, documents open in the OS handler. Falls back to a
-// label when media_url is not ready.
+// Inline media (SPEC.md 9.6): images preview inline (tap to open full),
+// audio gets a play/pause player, documents open in the OS handler. When
+// media_url is not ready yet (e.g. still presigning) we show a labelled
+// placeholder ("📷 Photo" / "🎤 Voice note" / "📄 Document") rather than a
+// blank bubble or a raw "[image attachment]" debug string.
 function MessageContent({ message }: { message: ConversationMessage }) {
-  if (message.kind === 'image' && message.media_url) {
+  if (message.kind === 'image') {
+    if (!message.media_url) return <MediaPlaceholder label="📷 Photo" caption={message.content} />;
+    const url = message.media_url;
     return (
       <View>
-        <Image source={{ uri: message.media_url }} style={{ width: 200, height: 200, borderRadius: 11 }} resizeMode="cover" />
+        <Pressable onPress={() => void Linking.openURL(url)} accessibilityLabel="Open photo">
+          <Image
+            testID="message-image"
+            source={{ uri: url }}
+            style={{ width: 220, height: 220, borderRadius: 11, backgroundColor: colors.field }}
+            resizeMode="cover"
+          />
+        </Pressable>
         {message.content ? <Text style={{ fontSize: 14.5, color: colors.tx, marginTop: 5, marginHorizontal: 6, marginBottom: 3, fontFamily: fonts.body }}>{message.content}</Text> : null}
       </View>
     );
   }
-  if (message.kind === 'audio' && message.media_url) {
+  if (message.kind === 'audio') {
+    if (!message.media_url) return <MediaPlaceholder label="🎤 Voice note" caption={message.content} />;
     return <AudioPlayer url={message.media_url} />;
   }
-  if (message.kind === 'document' && message.media_url) {
+  if (message.kind === 'document') {
+    if (!message.media_url) return <MediaPlaceholder label="📄 Document" caption={message.content} />;
     const mediaUrl = message.media_url;
     return (
       <Pressable onPress={() => void Linking.openURL(mediaUrl)}>
-        <Text style={{ fontSize: 14.5, color: colors.sage, fontFamily: fonts.bodySemibold }}>{message.content || 'Open document'}</Text>
+        <Text style={{ fontSize: 14.5, color: colors.sage, fontFamily: fonts.bodySemibold }}>{message.content || '📄 Open document'}</Text>
       </Pressable>
     );
   }
@@ -812,10 +825,22 @@ function MessageContent({ message }: { message: ConversationMessage }) {
   return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 21 }}>{text}</Text>;
 }
 
+// A labelled stand-in for a media message whose file isn't available yet
+// (media_url null). Shows the media glyph + label and any text caption.
+function MediaPlaceholder({ label, caption }: { label: string; caption: string | null }) {
+  return (
+    <View style={{ gap: 2 }}>
+      <Text style={{ fontSize: 14.5, color: colors.t2, fontFamily: fonts.bodySemibold }}>{label}</Text>
+      {caption ? <Text style={{ fontSize: 14, color: colors.tx, fontFamily: fonts.body, lineHeight: 20 }}>{caption}</Text> : null}
+    </View>
+  );
+}
+
 function AudioPlayer({ url }: { url: string }) {
   const player = useAudioPlayer(url);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Text style={{ fontSize: 15 }}>🎤</Text>
       <BubbleAction label="Play" color={colors.sage} onPress={() => player.play()} />
       <BubbleAction label="Pause" color={colors.t2} onPress={() => player.pause()} />
       <Text style={{ fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>Voice note</Text>
