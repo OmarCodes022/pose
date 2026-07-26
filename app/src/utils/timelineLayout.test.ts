@@ -1,4 +1,4 @@
-import { layoutDayTimeline, localDateKeyOf, timelineHourRange } from './timelineLayout';
+import { dayAvailabilityHours, layoutDayTimeline, localDateKeyOf, timelineHourRange } from './timelineLayout';
 import type { BookingSummary } from '../api/bookings';
 
 function booking(overrides: Partial<BookingSummary> & Pick<BookingSummary, 'booking_id' | 'starts_at' | 'ends_at'>): BookingSummary {
@@ -84,6 +84,61 @@ describe('timelineHourRange', () => {
     const late = booking({ booking_id: 'b2', starts_at: '2026-03-05T21:30:00', ends_at: '2026-03-05T22:15:00' });
 
     expect(timelineHourRange([early, late])).toEqual({ startHour: 6, endHour: 23 });
+  });
+
+  it('spans the availability window (open .. close + 3h) when provided', () => {
+    // Open 09:00, close 17:00 -> 9 .. 17+3 = 20, no bookings to widen it.
+    expect(timelineHourRange([], { openHour: 9, closeHour: 17 })).toEqual({ startHour: 9, endHour: 20 });
+  });
+
+  it('unions the availability window with out-of-hours bookings', () => {
+    const early = booking({ booking_id: 'b1', starts_at: '2026-03-05T07:30:00', ends_at: '2026-03-05T08:00:00' });
+    const late = booking({ booking_id: 'b2', starts_at: '2026-03-05T20:30:00', ends_at: '2026-03-05T21:45:00' });
+
+    // Availability 09 .. 17+3=20, but a 07:30 booking pulls the start to 7
+    // and a booking ending 21:45 pushes the end to 22 - nothing clipped.
+    expect(timelineHourRange([early, late], { openHour: 9, closeHour: 17 })).toEqual({ startHour: 7, endHour: 22 });
+  });
+
+  it('does not push the end past midnight when close + 3h would overflow', () => {
+    // Close 23:00 -> +3 = 26, capped at 24 (midnight / end of grid).
+    expect(timelineHourRange([], { openHour: 8, closeHour: 23 })).toEqual({ startHour: 8, endHour: 24 });
+  });
+
+  it('falls back to the 7-21 business day when the day is closed (no availability)', () => {
+    expect(timelineHourRange([], null)).toEqual({ startHour: 7, endHour: 21 });
+    const late = booking({ booking_id: 'b1', starts_at: '2026-03-05T21:30:00', ends_at: '2026-03-05T22:15:00' });
+    expect(timelineHourRange([late], null)).toEqual({ startHour: 7, endHour: 23 });
+  });
+});
+
+describe('dayAvailabilityHours', () => {
+  it('returns null for a closed day with no rules', () => {
+    expect(dayAvailabilityHours([])).toBeNull();
+  });
+
+  it('derives earliest open and latest close across multiple rules', () => {
+    const hours = dayAvailabilityHours([
+      { start_time: '09:00:00', end_time: '12:00:00' },
+      { start_time: '14:00:00', end_time: '18:30:00' },
+    ]);
+    // Earliest open 09:00 -> 9, latest close 18:30 -> ceil 19.
+    expect(hours).toEqual({ openHour: 9, closeHour: 19 });
+  });
+
+  it('clamps a past-midnight close to end-of-day (hour 24)', () => {
+    // Open 18:00, close 01:00 wraps past midnight -> treated as 24.
+    expect(dayAvailabilityHours([{ start_time: '18:00:00', end_time: '01:00:00' }])).toEqual({
+      openHour: 18,
+      closeHour: 24,
+    });
+  });
+
+  it('treats a 00:00 close as end-of-day (hour 24)', () => {
+    expect(dayAvailabilityHours([{ start_time: '08:00:00', end_time: '00:00:00' }])).toEqual({
+      openHour: 8,
+      closeHour: 24,
+    });
   });
 });
 
