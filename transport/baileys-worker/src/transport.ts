@@ -5,7 +5,16 @@
  * which one a tenant uses.
  */
 
-export type MessageKind = 'text' | 'image' | 'audio' | 'document';
+// 'location' is a real WhatsApp message kind (SPEC.md B1: messages.kind =
+// 'location', coordinates carried on the envelope). 'system' backs the
+// missed-call marker row agent_runner records (kind='system' + content
+// marker) - the worker never *classifies* an inbound upsert as either, it
+// only ever produces them deliberately (a location send, a missed call).
+export type MessageKind = 'text' | 'image' | 'audio' | 'document' | 'location' | 'system';
+
+// Per-message WhatsApp delivery status (the tick / double-tick), learned
+// from Baileys `messages.update` and reported back on the send-result queue.
+export type MessageDeliveryStatus = 'sent' | 'delivered' | 'read' | 'failed';
 
 export interface OutboundMessage {
   tenantId: string;
@@ -13,6 +22,44 @@ export interface OutboundMessage {
   kind: MessageKind;
   text?: string;
   mediaS3Key?: string;
+  // Location sends carry coordinates instead of text/media.
+  latitude?: number;
+  longitude?: number;
+  // Reply/quote (SPEC.md B1): the WhatsApp id of the message this one
+  // quotes, plus whether that quoted message was ours (fromMe) so the
+  // reconstructed quote key threads to the right stanza.
+  quotedWaMessageId?: string;
+  quotedFromMe?: boolean;
+}
+
+// The content of a forwarded message. Forward resends the source content to
+// a new number (the worker holds no message store to reconstruct a genuine
+// Baileys `forward` WAMessage from an id alone), so the producer - which can
+// read the messages table - hands the content over on the envelope.
+export interface ForwardContent {
+  kind: MessageKind;
+  text?: string;
+  mediaS3Key?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+// A delivery-status change for one of our sent messages, already mapped off
+// Baileys' numeric status enum into our string status.
+export interface MessageStatusUpdate {
+  tenantId: string;
+  waMessageId: string;
+  status: MessageDeliveryStatus;
+}
+
+// A missed/declined inbound call. The receptionist never answers, so every
+// call to the number becomes one of these; agent_runner records it as a
+// kind='system' message row so the app can render a missed-call card.
+export interface MissedCallEvent {
+  tenantId: string;
+  fromPhoneNumber: string;
+  callId: string;
+  at: string; // ISO 8601
 }
 
 export interface InboundMessage {
@@ -51,9 +98,24 @@ export interface Transport {
   sendTyping(tenantId: string, conversationId: string): Promise<void>;
   editMessage(tenantId: string, conversationId: string, waMessageId: string, newText: string): Promise<void>;
   deleteMessage(tenantId: string, conversationId: string, waMessageId: string): Promise<void>;
+  // React to a message (emoji '' removes our reaction). targetFromMe says
+  // whether the reacted-to message was ours, so the key reconstructs right.
+  reactToMessage(
+    tenantId: string,
+    conversationId: string,
+    waMessageId: string,
+    emoji: string,
+    targetFromMe: boolean,
+  ): Promise<{ waMessageId: string }>;
+  // Forward content to an arbitrary destination number.
+  forwardMessage(toPhoneNumber: string, content: ForwardContent): Promise<{ waMessageId: string }>;
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void;
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void;
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void;
+  // Delivery/read receipts for our sent messages (the ✓ / ✓✓ ticks).
+  onMessageStatusUpdate(handler: (update: MessageStatusUpdate) => Promise<void>): void;
+  // Missed/declined inbound calls.
+  onMissedCall(handler: (event: MissedCallEvent) => Promise<void>): void;
   // QR linking inherently needs a second screen (something displays
   // the code while the phone's WhatsApp scans it) - requestPairingCode
   // is WhatsApp's own "Link with phone number" alternative: a short

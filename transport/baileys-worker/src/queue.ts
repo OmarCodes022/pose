@@ -47,8 +47,14 @@ export interface SendOutboundEnvelope {
   kind: MessageKind;
   text: string;
   media_s3_key?: string;
-  // B1 reply/quote: WhatsApp id of the message this one quotes.
+  // B1 reply/quote: WhatsApp id of the message this one quotes, plus
+  // whether that quoted message was ours (fromMe) so the worker can
+  // reconstruct the quote key that threads to the right stanza.
   quoted_wa_message_id?: string;
+  quoted_from_me?: boolean;
+  // B1 location send (kind='location'): coordinates instead of text/media.
+  latitude?: number;
+  longitude?: number;
 }
 
 // B1 reaction: react to a message (or edit/remove our own reaction).
@@ -60,9 +66,16 @@ export interface ReactOutboundEnvelope {
   message_id: string; // our messages.id of the target (for the reactions row)
   wa_message_id: string; // target message's WhatsApp id
   emoji: string; // '' = remove
+  // Whether the TARGET message was ours (fromMe). Reacting to the
+  // customer's message (false) is the common case; defaults to false.
+  target_from_me?: boolean;
 }
 
-// B1 forward: forward a message to another number.
+// B1 forward: forward a message to another number. The worker keeps no
+// message store, so a genuine Baileys `forward` WAMessage cannot be rebuilt
+// from wa_message_id alone - the producer (which can read the messages
+// table) copies the source content onto the envelope and the worker resends
+// it to the destination.
 export interface ForwardOutboundEnvelope {
   action: 'forward';
   tenant_id: string;
@@ -70,6 +83,12 @@ export interface ForwardOutboundEnvelope {
   message_id: string; // source messages.id
   wa_message_id: string; // source message's WhatsApp id
   to_phone_number: string; // destination (E.164)
+  // Source content to resend (populated by the producer from the row).
+  kind: MessageKind;
+  text?: string;
+  media_s3_key?: string;
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface EditOutboundEnvelope {
@@ -128,7 +147,9 @@ export interface NotifEventEnvelope {
 export interface QueueClient {
   publishInbound(message: InboundEnvelope): Promise<void>;
   consumeOutbound(handler: (message: OutboundEnvelope) => Promise<void>): Promise<void>;
-  publishSendResult(result: SendResultEnvelope): Promise<void>;
+  // Carries either an id assignment (a fresh send) or a delivery-status
+  // update - both ride the same send-result queue.
+  publishSendResult(result: SendResultQueueEnvelope): Promise<void>;
   publishNotifEvent(event: NotifEventEnvelope): Promise<void>;
 }
 
@@ -169,7 +190,7 @@ export class SqsQueueClient implements QueueClient {
     }
   }
 
-  async publishSendResult(result: SendResultEnvelope): Promise<void> {
+  async publishSendResult(result: SendResultQueueEnvelope): Promise<void> {
     await this.client.send(
       new SendMessageCommand({
         QueueUrl: this.sendResultQueueUrl,
