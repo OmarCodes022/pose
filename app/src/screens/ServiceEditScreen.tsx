@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createService, fetchServices, updateService, type Service, type ServiceLabel } from '../api/services';
+import { createService, deleteService, fetchServices, updateService, type Service, type ServiceLabel } from '../api/services';
 import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
@@ -29,6 +29,9 @@ const L = {
   svc_ainotes: 'Instructions for the AI',
   svc_active_toggle: 'Active — offered to clients',
   save: 'Save',
+  svc_delete: 'Delete service',
+  svc_delete_confirm: 'Tap again to delete',
+  svc_delete_blocked: 'This service has bookings and can’t be deleted. Turn it off (Active) instead.',
 } as const;
 
 type Label = { name: string; desc: string };
@@ -145,6 +148,8 @@ function ServiceForm({
   const [active, setActive] = useState(existing?.active ?? true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const currentLang = languages[langIndex] ?? languages[0];
   const currentLabel = labelMap[currentLang] ?? { name: '', desc: '' };
@@ -179,6 +184,22 @@ function ServiceForm({
       onSaved();
     } catch {
       setHasError(true);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!existing) return;
+    setIsSubmitting(true);
+    setDeleteError(null);
+    try {
+      await deleteService(client, existing.service_id);
+      onSaved();
+    } catch {
+      // Most likely a 409: the service has bookings and can't be hard-deleted.
+      setDeleteError(L.svc_delete_blocked);
+      setConfirmDelete(false);
     } finally {
       setIsSubmitting(false);
     }
@@ -284,6 +305,25 @@ function ServiceForm({
           >
             <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
           </PressableScale>
+
+          {/* Delete only exists when editing an existing service. Two-tap
+              confirm; a service with bookings can't be hard-deleted (409) - we
+              surface that and point the user at the Active toggle instead. */}
+          {existing && (
+            <View style={{ marginTop: 6, gap: 8 }}>
+              {deleteError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>{deleteError}</Text>}
+              <PressableScale
+                testID="delete-service"
+                onPress={() => (confirmDelete ? void handleDelete() : setConfirmDelete(true))}
+                disabled={isSubmitting}
+                style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.danger, alignItems: 'center' }}
+              >
+                <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>
+                  {confirmDelete ? L.svc_delete_confirm : L.svc_delete}
+                </Text>
+              </PressableScale>
+            </View>
+          )}
         </Entrance>
       </ScrollView>
     </View>
