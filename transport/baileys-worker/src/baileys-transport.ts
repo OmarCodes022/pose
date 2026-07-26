@@ -329,6 +329,28 @@ export class BaileysTransport implements Transport {
     }
     const content = raw.message ?? {};
 
+    // Inbound reaction: the customer reacted to a message. Baileys delivers
+    // it as a messages.upsert whose message is a reactionMessage. The id that
+    // matters is the TARGET being reacted to (reactionMessage.key.id), NOT
+    // this reaction's own id (raw.key.id) - agent_runner keys the reaction
+    // off the target. An empty text is WhatsApp's "reaction removed" signal.
+    if (content.reactionMessage) {
+      const targetId = content.reactionMessage.key?.id;
+      if (!targetId) {
+        this.onError('resolve inbound reaction target', new Error('reactionMessage has no target key id'));
+        return null;
+      }
+      return {
+        tenantId: this.tenantId,
+        waMessageId: targetId,
+        reactionWaMessageId: waMessageId,
+        fromPhoneNumber,
+        kind: 'reaction',
+        text: content.reactionMessage.text ?? '',
+        sentAt: reactionTimestampToIso(content.reactionMessage.senderTimestampMs) ?? sentAt,
+      };
+    }
+
     const kind = classifyKind(content);
     if (!kind) return null;
 
@@ -458,8 +480,25 @@ interface RawBaileysMessage {
     imageMessage?: { mimetype?: string; caption?: string };
     audioMessage?: { mimetype?: string };
     documentMessage?: { mimetype?: string; caption?: string };
+    // A customer reacting to a message: `key.id` is the TARGET message,
+    // `text` is the emoji ('' = removed), `senderTimestampMs` is when they
+    // reacted (milliseconds; may arrive as a Long-like value).
+    reactionMessage?: {
+      key?: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null };
+      text?: string;
+      senderTimestampMs?: number | string | null;
+    };
   } | null;
   messageTimestamp?: number | string | null;
+}
+
+// A reaction's own millisecond timestamp -> ISO, or undefined when absent or
+// unparseable (the caller then falls back to the message-level sent time).
+function reactionTimestampToIso(ms?: number | string | null): string | undefined {
+  if (ms === undefined || ms === null) return undefined;
+  const millis = Number(ms);
+  if (!Number.isFinite(millis) || millis <= 0) return undefined;
+  return new Date(millis).toISOString();
 }
 
 function classifyKind(content: NonNullable<RawBaileysMessage['message']>): MessageKind | null {

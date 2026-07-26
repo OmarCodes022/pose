@@ -43,11 +43,10 @@ export function makeInboundForwarder(
   publishInbound: (message: InboundEnvelope) => Promise<void>,
 ): (message: InboundMessage) => Promise<void> {
   return async (message) => {
-    // Reactions are not classified by BaileysTransport today (SPEC.md
-    // section 9.6 leaves them for later) - the branch exists so this
-    // stays correct the day that changes, rather than silently
-    // mis-forwarding a reaction as some other kind.
-    if (message.kind === 'reaction') return;
+    // Reactions ride the same inbound queue (kind='reaction'): wa_message_id
+    // is the TARGET being reacted to, content is the emoji ('' = removed),
+    // and reaction_wa_message_id is the reaction's own id (for
+    // message_reactions.wa_message_id). Everything else stays snake_case.
     await publishInbound({
       tenant_id: message.tenantId,
       from_phone_number: message.fromPhoneNumber,
@@ -55,6 +54,7 @@ export function makeInboundForwarder(
       kind: message.kind,
       content: message.text ?? '',
       media_s3_key: message.mediaS3Key,
+      reaction_wa_message_id: message.reactionWaMessageId,
       sent_at: message.sentAt,
     });
   };
