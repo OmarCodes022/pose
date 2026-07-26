@@ -32,6 +32,7 @@ import type {
   Transport,
 } from './transport.js';
 import type { ConversationDirectory } from './directory.js';
+import type { Logger } from './log.js';
 import type { MediaStore } from './media-store.js';
 
 export interface BaileysAuthState {
@@ -142,6 +143,11 @@ export class BaileysTransport implements Transport {
     // whole job is to not lose messages. main() routes these to its
     // structured logger.
     private readonly onError: (context: string, error: unknown) => void = () => {},
+    // Structured logger for observable, non-error events (e.g. every reaction
+    // send/removal - see reactToMessage). Optional and no-op by default so
+    // tests that do not care about logs construct the transport unchanged;
+    // main() passes the tenant-scoped child logger so these land in CloudWatch.
+    private readonly logger: Pick<Logger, 'info'> = { info: () => {} },
   ) {
     this.socket = socketFactory(authState);
     this.socket.ev.on('creds.update', () => {
@@ -206,11 +212,28 @@ export class BaileysTransport implements Transport {
     targetFromMe: boolean,
   ): Promise<{ waMessageId: string }> {
     const jid = await this.jidFor(tenantId, conversationId);
-    // Baileys treats an empty emoji as a reaction removal - no special path.
-    const result = await this.socket.sendMessage(jid, {
-      react: { text: emoji, key: { remoteJid: jid, id: waMessageId, fromMe: targetFromMe } },
-    });
-    return { waMessageId: result?.key.id ?? '' };
+    // Baileys treats an empty emoji as a reaction removal (verified against
+    // 7.x: an empty `text` encodes a ReactionMessage with no text, WhatsApp's
+    // removal signal) - no special path. The removal MUST reuse the exact key
+    // the add used, which it does: both add and remove reach here with the
+    // same (jid, waMessageId, targetFromMe), so the target key is identical.
+    const key = { remoteJid: jid, id: waMessageId, fromMe: targetFromMe };
+    const removing = emoji === '';
+    // Log BEFORE the send: a reaction removal not landing on WhatsApp is
+    // invisible from our side otherwise (no error, no send-result). This makes
+    // the exact key + whether it is a removal observable in CloudWatch so the
+    // add/remove keys can be diff'd against what WhatsApp actually stored.
+    this.logger.info('react send', { conversation_id: conversationId, emoji, removing, key });
+    try {
+      const result = await this.socket.sendMessage(jid, { react: { text: emoji, key } });
+      this.logger.info('react sent', { conversation_id: conversationId, removing, key, reaction_wa_message_id: result?.key.id ?? '' });
+      return { waMessageId: result?.key.id ?? '' };
+    } catch (error) {
+      // Surface the failure through the same error channel as the other async
+      // callbacks, then rethrow so the outbound loop's redelivery still applies.
+      this.onError(`react ${removing ? 'removal' : 'send'} failed`, error);
+      throw error;
+    }
   }
 
   async forwardMessage(toPhoneNumber: string, content: ForwardContent): Promise<{ waMessageId: string }> {
@@ -365,14 +388,16 @@ export class BaileysTransport implements Transport {
     const kind = classifyKind(content);
     if (!kind) return null;
 
+    const quotedWaMessageId = extractQuotedWaMessageId(content);
+
     if (kind === 'text') {
       const text = content.conversation ?? content.extendedTextMessage?.text;
-      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt, fromMe };
+      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, quotedWaMessageId, sentAt, fromMe };
     }
 
     const mediaS3Key = await this.downloadAndStoreInboundMedia(raw, waMessageId);
     const caption = kind === 'image' ? content.imageMessage?.caption : kind === 'document' ? content.documentMessage?.caption : undefined;
-    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, sentAt, fromMe };
+    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, quotedWaMessageId, sentAt, fromMe };
   }
 
   private async downloadAndStoreInboundMedia(raw: RawBaileysMessage, waMessageId: string): Promise<string | undefined> {
@@ -487,10 +512,12 @@ interface RawBaileysMessage {
   key?: { remoteJid?: string | null; remoteJidAlt?: string | null; id?: string | null; fromMe?: boolean | null };
   message?: {
     conversation?: string;
-    extendedTextMessage?: { text?: string };
-    imageMessage?: { mimetype?: string; caption?: string };
-    audioMessage?: { mimetype?: string };
-    documentMessage?: { mimetype?: string; caption?: string };
+    // contextInfo.stanzaId is the wa id of the message this one quotes/replies
+    // to (present on extendedText and each media type when it is a reply).
+    extendedTextMessage?: { text?: string; contextInfo?: BaileysContextInfo };
+    imageMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
+    audioMessage?: { mimetype?: string; contextInfo?: BaileysContextInfo };
+    documentMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
     // A customer reacting to a message: `key.id` is the TARGET message,
     // `text` is the emoji ('' = removed), `senderTimestampMs` is when they
     // reacted (milliseconds; may arrive as a Long-like value).
@@ -501,6 +528,27 @@ interface RawBaileysMessage {
     };
   } | null;
   messageTimestamp?: number | string | null;
+}
+
+// The reply/quote context WhatsApp attaches to a message's content when it
+// quotes another. stanzaId is the quoted message's wa id; participant is who
+// authored it (unused for a 1:1 chat, kept for completeness).
+interface BaileysContextInfo {
+  stanzaId?: string | null;
+  participant?: string | null;
+}
+
+// Pulls the quoted message's wa id off whichever content type carries it.
+// WhatsApp puts contextInfo on the specific message type (extendedText for a
+// text reply, imageMessage for a photo reply, and so on), so we look across
+// them and return the first stanzaId found, or undefined when not a reply.
+function extractQuotedWaMessageId(content: NonNullable<RawBaileysMessage['message']>): string | undefined {
+  const contextInfo =
+    content.extendedTextMessage?.contextInfo ??
+    content.imageMessage?.contextInfo ??
+    content.documentMessage?.contextInfo ??
+    content.audioMessage?.contextInfo;
+  return contextInfo?.stanzaId ?? undefined;
 }
 
 // A reaction's own millisecond timestamp -> ISO, or undefined when absent or

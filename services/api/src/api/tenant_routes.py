@@ -19,6 +19,8 @@ from .auth import RequestError, authenticated_tenant_id
 _PATCHABLE_FIELDS = {
     "business_name",
     "owner_name",
+    "role",
+    "city",
     "app_locale",
     "languages",
     "default_language",
@@ -40,7 +42,7 @@ _APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
 
 def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT business_name, owner_name, app_locale, languages, default_language, timezone, "
+        "SELECT business_name, owner_name, role, city, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
         "quiet_hours, ai_personality, ai_globally_paused, "
         "business_address, access_info, share_address_on_confirm FROM tenants WHERE id = %s",
@@ -51,6 +53,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
     (
         business_name,
         owner_name,
+        role,
+        city,
         app_locale,
         languages,
         default_language,
@@ -69,6 +73,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
     return {
         "business_name": business_name,
         "owner_name": owner_name,
+        "role": role,
+        "city": city,
         "app_locale": app_locale,
         "languages": list(languages or []),
         "default_language": default_language,

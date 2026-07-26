@@ -2,13 +2,13 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus, type WaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
-import { AnimatedToggle, FadeSlideIn, PressableScale } from '../components/anim';
+import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
@@ -26,7 +26,16 @@ const STAGGER = 55;
 
 const L = {
   settings: 'Settings',
-  profile_role: 'Massage therapist · Paris',
+  profile_placeholder: 'Add your role and city',
+  profile_edit_title: 'Edit profile',
+  profile_name: 'Studio name',
+  profile_name_ph: 'Chez Amélie',
+  profile_role: 'Role',
+  profile_role_ph: 'Massage therapist',
+  profile_city: 'City',
+  profile_city_ph: 'Paris',
+  cancel: 'Cancel',
+  save: 'Save',
   app_language: 'App language',
   kill_switch: 'AI kill switch',
   kill_switch_sub: 'Pause the AI on every conversation',
@@ -84,11 +93,14 @@ export function SettingsScreen() {
 
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
   const { data: wa } = useQuery({ queryKey: ['wa-session'], queryFn: () => fetchWaSessionStatus(client) });
+  const [editingProfile, setEditingProfile] = useState(false);
 
   const businessName = tenant?.business_name ?? ' ';
   const avatarLetter = businessName.trim().charAt(0).toUpperCase() || 'L';
   const appLang = LANG_LABELS[tenant?.app_locale ?? 'en'] ?? 'English';
   const ws = waStatus(wa);
+  // "Role · City" from real data, falling back gracefully when either is null.
+  const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || L.profile_placeholder;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -101,18 +113,22 @@ export function SettingsScreen() {
           <Text style={{ fontFamily: fonts.serifMedium, fontSize: 31, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.settings}</Text>
         </FadeSlideIn>
 
-        {/* Profile card */}
-        <FadeSlideIn
-          delay={STAGGER}
-          style={{ marginHorizontal: 18, marginBottom: 18, padding: 15, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 13 }}
-        >
-          <View style={{ width: 50, height: 50, borderRadius: radius.round, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color: colors.clay }}>{avatarLetter}</Text>
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 16.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{businessName}</Text>
-            <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{L.profile_role}</Text>
-          </View>
+        {/* Profile card - tap to edit name / role / city */}
+        <FadeSlideIn delay={STAGGER}>
+          <PressableScale
+            testID="edit-profile"
+            onPress={() => setEditingProfile(true)}
+            style={{ marginHorizontal: 18, marginBottom: 18, padding: 15, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 13 }}
+          >
+            <View style={{ width: 50, height: 50, borderRadius: radius.round, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color: colors.clay }}>{avatarLetter}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ fontSize: 16.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{businessName}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 12.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{subtitle}</Text>
+            </View>
+            <Text style={{ color: colors.t3, fontSize: 19, marginLeft: 7 }}>›</Text>
+          </PressableScale>
         </FadeSlideIn>
 
         {/* App language */}
@@ -181,7 +197,87 @@ export function SettingsScreen() {
           </PressableScale>
         </FadeSlideIn>
       </ScrollView>
+      {editingProfile && tenant && (
+        <ProfileEditSheet client={client} tenant={tenant} onClose={() => setEditingProfile(false)} onSaved={() => setEditingProfile(false)} />
+      )}
     </View>
+  );
+}
+
+// Bottom-sheet editor for the studio profile: name (business_name), role
+// and city. Saves all three via updateTenantSettings; role / city persist
+// as null when blank.
+function ProfileEditSheet({
+  client,
+  tenant,
+  onClose,
+  onSaved,
+}: {
+  client: ReturnType<typeof useApiClient>;
+  tenant: TenantSettings;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(tenant.business_name);
+  const [role, setRole] = useState(tenant.role ?? '');
+  const [city, setCity] = useState(tenant.city ?? '');
+  const [submitting, setSubmitting] = useState(false);
+  const canSave = name.trim().length > 0 && !submitting;
+
+  async function handleSave() {
+    if (!canSave) return;
+    setSubmitting(true);
+    try {
+      await updateTenantSettings(client, {
+        business_name: name.trim(),
+        role: role.trim() || null,
+        city: city.trim() || null,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['tenant'] });
+      onSaved();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const fieldStyle = { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body } as const;
+  const labelStyle = { fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3, marginBottom: 6 } as const;
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40, justifyContent: 'flex-end' }}
+    >
+      <Pressable onPress={onClose} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5,5,5,0.55)' }} />
+      <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
+        <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line2, alignSelf: 'center', marginTop: 4, marginBottom: 12 }} />
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 12 }}>{L.profile_edit_title}</Text>
+        <Text style={labelStyle}>{L.profile_name}</Text>
+        <TextInput testID="profile-name" style={fieldStyle} value={name} onChangeText={setName} placeholder={L.profile_name_ph} placeholderTextColor={colors.t3} />
+        <Text style={[labelStyle, { marginTop: 12 }]}>{L.profile_role}</Text>
+        <TextInput testID="profile-role" style={fieldStyle} value={role} onChangeText={setRole} placeholder={L.profile_role_ph} placeholderTextColor={colors.t3} />
+        <Text style={[labelStyle, { marginTop: 12 }]}>{L.profile_city}</Text>
+        <TextInput testID="profile-city" style={fieldStyle} value={city} onChangeText={setCity} placeholder={L.profile_city_ph} placeholderTextColor={colors.t3} />
+        <View style={{ flexDirection: 'row', gap: 9, marginTop: 16 }}>
+          <PressableScale
+            onPress={onClose}
+            disabled={submitting}
+            style={{ paddingVertical: 13, paddingHorizontal: 18, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 }}
+          >
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{L.cancel}</Text>
+          </PressableScale>
+          <PressableScale
+            testID="profile-save"
+            onPress={() => void handleSave()}
+            disabled={!canSave}
+            style={{ flex: 1, paddingVertical: 13, borderRadius: 13, backgroundColor: colors.sage, alignItems: 'center', opacity: canSave ? 1 : 0.5 }}
+          >
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.save}</Text>
+          </PressableScale>
+        </View>
+      </SheetUp>
+    </KeyboardAvoidingView>
   );
 }
 

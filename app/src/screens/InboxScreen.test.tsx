@@ -15,6 +15,8 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
   return {
     business_name: 'Chez Test',
     owner_name: null,
+    role: null,
+    city: null,
     app_locale: 'fr',
     languages: ['fr'],
     default_language: 'fr',
@@ -275,5 +277,59 @@ describe('InboxScreen - search, approval, FAB', () => {
     await renderInbox();
 
     await waitFor(() => expect(screen.getByTestId('inbox-new-chat')).toBeTruthy());
+  });
+});
+
+describe('InboxScreen - media last-message labels', () => {
+  it('labels a non-text last message by its kind when the summary includes last_message_kind', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Photo', last_message_preview: null, last_message_kind: 'image', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c2', customer_name: 'Voice', last_message_preview: null, last_message_kind: 'audio', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c3', customer_name: 'Doc', last_message_preview: null, last_message_kind: 'document', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c4', customer_name: 'Loc', last_message_preview: null, last_message_kind: 'location', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    expect(screen.getByText('🎤 Voice note')).toBeTruthy();
+    expect(screen.getByText('📄 Document')).toBeTruthy();
+    expect(screen.getByText('📍 Location')).toBeTruthy();
+  });
+
+  it('prefers a real text caption over the kind label', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: 'voici la photo', last_message_kind: 'image', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('voici la photo')).toBeTruthy());
+    expect(screen.queryByText('📷 Photo')).toBeNull();
+  });
+
+  it('falls back to a generic attachment label when the preview is empty and no kind is provided', async () => {
+    // The backend /conversations summary does not yet return last_message_kind,
+    // so a media last message arrives with a null preview and no kind.
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Jamal', last_message_preview: null, last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
+    expect(screen.getByText('📎 Attachment')).toBeTruthy();
   });
 });

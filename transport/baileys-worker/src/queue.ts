@@ -44,6 +44,11 @@ export interface InboundEnvelope {
   // A reaction's own message id (agent_runner stores it in
   // message_reactions.wa_message_id). Only present for kind='reaction'.
   reaction_wa_message_id?: string;
+  // B1 reply/quote (inbound): the wa id of the message this one quotes, taken
+  // from the message's contextInfo.stanzaId. agent_runner persists it to
+  // messages.quoted_wa_message_id so the app renders the quote preview.
+  // Absent when the message is not a reply.
+  quoted_wa_message_id?: string;
   // True when the OWNER sent this from their own WhatsApp app (key.fromMe),
   // rather than a customer inbound. agent_runner records it with
   // author='provider', skips the AI reply, and dedupes posé's own sends

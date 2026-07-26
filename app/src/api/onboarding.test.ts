@@ -7,6 +7,8 @@ describe('createTenant', () => {
     const settings: TenantSettings = {
       business_name: 'Chez Jamal',
       owner_name: null,
+      role: null,
+      city: null,
       app_locale: 'fr',
       languages: ['fr'],
       default_language: 'fr',

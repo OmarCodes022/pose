@@ -170,7 +170,7 @@ describe('ConversationScreen', () => {
     expect(screen.getByText('Parfait !')).toBeTruthy();
   });
 
-  it('renders non-text messages as an attachment label', async () => {
+  it('renders a media message with no media_url as a labelled placeholder', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -183,7 +183,8 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('[image attachment]')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    expect(screen.queryByText('[image attachment]')).toBeNull();
   });
 
   it('shows an error state when the request fails', async () => {
@@ -560,7 +561,8 @@ describe('ConversationScreen', () => {
     expect(screen.queryByText('Resume AI')).toBeNull();
   });
 
-  it('renders an image message with its caption inline', async () => {
+  it('previews an image message inline (with its caption) and opens it full on tap', async () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -584,11 +586,21 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('regardez ca')).toBeTruthy());
+    // The presigned URL is wired straight into the <Image> source, so the
+    // photo previews (this is the render the "photo not showing" bug hit).
+    const image = await screen.findByTestId('message-image');
+    expect(image.props.source).toEqual({ uri: 'https://example.test/photo.jpg' });
+    expect(screen.getByText('regardez ca')).toBeTruthy();
     expect(screen.queryByText('[image attachment]')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Open photo'));
+    });
+    expect(openUrlSpy).toHaveBeenCalledWith('https://example.test/photo.jpg');
+    openUrlSpy.mockRestore();
   });
 
-  it('falls back to the attachment label when an image has no media_url yet', async () => {
+  it('shows a labelled placeholder when an image has no media_url yet', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -603,7 +615,28 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('[image attachment]')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    expect(screen.queryByTestId('message-image')).toBeNull();
+  });
+
+  it('shows a voice-note placeholder when an audio message has no media_url yet', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'audio', content: null, sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('🎤 Voice note')).toBeTruthy());
+    // No play control without a file.
+    expect(screen.queryByText('Play')).toBeNull();
   });
 
   it('renders an audio message with a play/pause player', async () => {

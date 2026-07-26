@@ -16,6 +16,8 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
   return {
     business_name: 'Studio Test',
     owner_name: null,
+    role: null,
+    city: null,
     app_locale: 'en',
     languages: ['fr', 'en'],
     default_language: 'fr',
@@ -176,6 +178,44 @@ describe('SettingsScreen', () => {
     });
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/tenant', { ai_globally_paused: true }));
+  });
+
+  it('shows the studio role and city as the profile subtitle from real data', async () => {
+    mockClient(tenantSettings({ role: 'Massage therapist', city: 'Lyon' }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('Massage therapist · Lyon')).toBeTruthy());
+  });
+
+  it('falls back gracefully when role and city are null', async () => {
+    mockClient(tenantSettings({ role: null, city: null }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('Add your role and city')).toBeTruthy());
+  });
+
+  it('editing the profile persists business_name, role and city', async () => {
+    const { patch } = mockClient(tenantSettings({ business_name: 'Studio Test', role: null, city: null }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByTestId('edit-profile')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('edit-profile'));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('profile-role')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('profile-name'), 'Chez Amélie');
+      fireEvent.changeText(screen.getByTestId('profile-role'), 'Massage therapist');
+      fireEvent.changeText(screen.getByTestId('profile-city'), 'Paris');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('profile-save'));
+    });
+
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith('/tenant', { business_name: 'Chez Amélie', role: 'Massage therapist', city: 'Paris' }),
+    );
   });
 
   it('tapping Sign out calls signOut', async () => {

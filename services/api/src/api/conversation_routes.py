@@ -26,11 +26,12 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
     rows = conn.execute(
         "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, "
         "c.phone_number, c.tags, "
-        "lm.content AS last_message_preview, conv.last_message_at, conv.unread_count, conv.ai_status "
+        "lm.content AS last_message_preview, lm.kind AS last_message_kind, "
+        "conv.last_message_at, conv.unread_count, conv.ai_status "
         "FROM conversations conv "
         "JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "LEFT JOIN LATERAL ("
-        "  SELECT content FROM messages m WHERE m.tenant_id = conv.tenant_id AND m.conversation_id = conv.id "
+        "  SELECT content, kind FROM messages m WHERE m.tenant_id = conv.tenant_id AND m.conversation_id = conv.id "
         "  ORDER BY m.sent_at DESC LIMIT 1"
         ") lm ON true "
         "WHERE conv.tenant_id = %s "
@@ -46,11 +47,13 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
             "phone_number": phone_number,
             "tags": list(tags or []),
             "last_message_preview": last_message_preview,
+            # Lets the Inbox label a non-text last message ("Photo"/"Voice note"/…).
+            "last_message_kind": last_message_kind,
             "last_message_at": last_message_at.isoformat() if last_message_at else None,
             "unread_count": unread_count,
             "ai_status": ai_status,
         }
-        for conversation_id, customer_name, phone_number, tags, last_message_preview, last_message_at, unread_count, ai_status in rows
+        for conversation_id, customer_name, phone_number, tags, last_message_preview, last_message_kind, last_message_at, unread_count, ai_status in rows
     ]
 
 
@@ -131,12 +134,32 @@ def fetch_conversation_detail(
     pending_draft = None
     if draft_row is not None:
         draft_id, purpose, path_chosen, booking_id, versions = draft_row
+        # The confirmation-request card shows a "<service> · <time>" pill; join
+        # the draft's booking to its service to supply it (nullable when the
+        # draft has no booking, e.g. a non-booking approval).
+        service_label = None
+        slot_time = None
+        if booking_id is not None:
+            booking = conn.execute(
+                "SELECT s.labels, b.starts_at FROM bookings b JOIN services s ON s.id = b.service_id "
+                "WHERE b.tenant_id = %s AND b.id = %s",
+                (tenant_id, booking_id),
+            ).fetchone()
+            if booking is not None:
+                labels, starts_at = booking
+                if isinstance(labels, dict) and labels:
+                    first = next(iter(labels.values()), None)
+                    if isinstance(first, dict):
+                        service_label = first.get("name")
+                slot_time = starts_at.isoformat() if starts_at else None
         pending_draft = {
             "draft_id": str(draft_id),
             "purpose": purpose,
             "path_chosen": path_chosen,
             "booking_id": str(booking_id) if booking_id else None,
             "text": versions[-1]["text"] if versions else "",
+            "service_label": service_label,
+            "slot_time": slot_time,
         }
 
     return {

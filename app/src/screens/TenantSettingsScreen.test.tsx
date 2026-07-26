@@ -15,6 +15,8 @@ function baseSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
   return {
     business_name: 'Chez Test',
     owner_name: 'Jamal',
+    role: 'Massage therapist',
+    city: 'Paris',
     app_locale: 'fr',
     languages: ['fr', 'en'],
     default_language: 'fr',
@@ -69,6 +71,83 @@ describe('TenantSettingsScreen', () => {
     expect(screen.getByText('English')).toBeTruthy();
     expect(screen.getByText('FR')).toBeTruthy();
     expect(screen.getByText('Default')).toBeTruthy();
+  });
+
+  it('tapping a non-default language makes it the default', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ languages: ['fr', 'en'], default_language: 'fr' }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('lang-en')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-en'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { default_language: 'en' }),
+    );
+  });
+
+  it('removing a non-default language persists the shorter list', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ languages: ['fr', 'en'], default_language: 'fr' }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('lang-remove-en')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-remove-en'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { languages: ['fr'] }),
+    );
+  });
+
+  it('removing the default language promotes another to default', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ languages: ['fr', 'en'], default_language: 'fr' }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('lang-remove-fr')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-remove-fr'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { languages: ['en'], default_language: 'en' }),
+    );
+  });
+
+  it('cannot remove the last remaining language', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ languages: ['fr'], default_language: 'fr' }));
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('lang-fr')).toBeTruthy());
+    expect(screen.queryByTestId('lang-remove-fr')).toBeNull();
+  });
+
+  it('adding a language from the sheet persists the extended list', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ languages: ['fr', 'en'], default_language: 'fr' }));
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('lang-add')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-add'));
+    });
+    await waitFor(() => expect(screen.getByTestId('lang-option-es')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('lang-option-es'));
+    });
+
+    await waitFor(() =>
+      expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { languages: ['fr', 'en', 'es'] }),
+    );
   });
 
   it('renders the tone and message-length segmented pickers with a length hint', async () => {

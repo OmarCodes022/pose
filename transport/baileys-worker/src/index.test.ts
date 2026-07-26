@@ -100,6 +100,39 @@ describe('makeInboundForwarder', () => {
     expect(published[0]?.content).toBe('');
   });
 
+  it('carries the quoted wa id through onto the envelope for a customer reply', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-reply',
+      fromPhoneNumber: '+33600000001',
+      kind: 'text',
+      text: 'oui',
+      quotedWaMessageId: 'wa-quoted-target',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]?.quoted_wa_message_id).toBe('wa-quoted-target');
+  });
+
+  it('leaves quoted_wa_message_id unset for a non-reply message', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa1',
+      fromPhoneNumber: '+33600000001',
+      kind: 'text',
+      text: 'salut',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]?.quoted_wa_message_id).toBeUndefined();
+  });
+
   it('flags an owner-sent (fromMe) message with from_me=true on the envelope', async () => {
     const published: InboundEnvelope[] = [];
     const forward = makeInboundForwarder(async (message) => {

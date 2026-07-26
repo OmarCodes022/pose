@@ -15,6 +15,8 @@ function baseSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
   return {
     business_name: 'Chez Test',
     owner_name: null,
+    role: null,
+    city: null,
     app_locale: 'en',
     languages: ['fr', 'en'],
     default_language: 'fr',

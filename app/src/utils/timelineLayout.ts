@@ -77,13 +77,67 @@ export function layoutDayTimeline(bookings: BookingSummary[]): TimelineBlock[] {
   return blocks;
 }
 
-// Widened to always cover at least a normal business day (7:00-21:00)
-// even when there are no bookings yet, but stretched to fit anything
-// that starts earlier or runs later so nothing is ever clipped off
-// the top or bottom of the grid.
-export function timelineHourRange(bookings: BookingSummary[]): { startHour: number; endHour: number } {
-  let startHour = 7;
-  let endHour = 21;
+// Open/close hours for one weekday, derived from that day's availability
+// rules. Hours are 0-24 (24 = end of day). `null` means the studio is
+// closed that day (no rules), so callers fall back to a bookings-only
+// range.
+export interface DayAvailabilityHours {
+  openHour: number;
+  closeHour: number;
+}
+
+function hhmmssToMinutes(time: string): number {
+  const [h, m] = time.split(':').map(Number);
+  return h * 60 + m;
+}
+
+// Collapse a weekday's availability rules into a single open/close hour
+// pair (earliest open, latest close), or null when the day has no rules.
+//
+// Past-midnight handling: `end_time` can wrap past midnight in the data
+// (e.g. open 18:00, close 01:00), and 00:00 means midnight. A close that
+// is <= its own open (wrapped) is clamped to end-of-day (hour 24) rather
+// than producing a negative/rolled-under range - the day grid stops at
+// midnight, so anything past it is treated as running to the day's end.
+export function dayAvailabilityHours(
+  rules: { start_time: string; end_time: string }[],
+): DayAvailabilityHours | null {
+  if (rules.length === 0) return null;
+  let openMinutes = Infinity;
+  let closeMinutes = -Infinity;
+  for (const rule of rules) {
+    const start = hhmmssToMinutes(rule.start_time);
+    let end = hhmmssToMinutes(rule.end_time);
+    if (end <= start) end = 24 * 60; // wraps past midnight -> end of day
+    openMinutes = Math.min(openMinutes, start);
+    closeMinutes = Math.max(closeMinutes, end);
+  }
+  return {
+    openHour: Math.floor(openMinutes / 60),
+    closeHour: Math.min(24, Math.ceil(closeMinutes / 60)),
+  };
+}
+
+// The visible hour range for the day timeline. When the studio's
+// availability for that weekday is known, the window spans from the
+// opening hour to the closing hour PLUS 3h of tail (capped at midnight),
+// so there is room after the last slot. When the day is closed (no
+// availability), it falls back to a normal business day (7:00-21:00).
+// Either way the range is always unioned with the day's bookings so an
+// out-of-hours booking is never clipped off the top or bottom.
+export function timelineHourRange(
+  bookings: BookingSummary[],
+  availability?: DayAvailabilityHours | null,
+): { startHour: number; endHour: number } {
+  let startHour: number;
+  let endHour: number;
+  if (availability) {
+    startHour = availability.openHour;
+    endHour = Math.min(24, availability.closeHour + 3);
+  } else {
+    startHour = 7;
+    endHour = 21;
+  }
   for (const booking of bookings) {
     startHour = Math.min(startHour, Math.floor(minutesSinceMidnightLocal(booking.starts_at) / 60));
     endHour = Math.max(endHour, Math.ceil(minutesSinceMidnightLocal(booking.ends_at) / 60));

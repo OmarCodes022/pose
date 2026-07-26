@@ -159,6 +159,51 @@ def test_process_message_persists_kind_and_media_s3_key_for_an_inbound_media_mes
     assert row == ("image", "tenants/t1/inbound/wa1")
 
 
+def test_process_message_persists_quoted_wa_message_id_for_a_customer_reply(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
+
+    reply = _message(tenant_id, conversation_id, wa_message_id="wa-reply", content="oui parfait")
+    reply["quoted_wa_message_id"] = "wa-quoted-target"
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    process_message(reply, deps)
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT quoted_wa_message_id FROM messages WHERE tenant_id = %s AND wa_message_id = %s",
+            (tenant_id, "wa-reply"),
+        ).fetchone()
+    assert row == ("wa-quoted-target",)
+
+
+def test_process_message_leaves_quoted_wa_message_id_null_for_a_plain_message(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    process_message(_message(tenant_id, conversation_id), deps)
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT quoted_wa_message_id FROM messages WHERE tenant_id = %s AND author = 'customer'",
+            (tenant_id,),
+        ).fetchone()
+    assert row == (None,)
+
+
 def test_process_message_skips_when_conversation_not_auto(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")

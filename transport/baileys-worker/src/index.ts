@@ -55,6 +55,9 @@ export function makeInboundForwarder(
       content: message.text ?? '',
       media_s3_key: message.mediaS3Key,
       reaction_wa_message_id: message.reactionWaMessageId,
+      // A customer reply carries the quoted message's wa id (contextInfo
+      // stanzaId); forwarded so agent_runner records quoted_wa_message_id.
+      quoted_wa_message_id: message.quotedWaMessageId,
       // Owner-sent (key.fromMe) normal messages ride the same inbound queue,
       // flagged so agent_runner records author='provider' and skips the AI.
       // Only set when true, so ordinary customer envelopes are unchanged.
@@ -447,6 +450,9 @@ async function main(log: Logger): Promise<void> {
           await sessions.saveAuthState(tenantId, state);
         },
         (context, error) => log.error(`transport callback failed: ${context}`, { error }),
+        // Non-error observability (reaction sends/removals land here) so the
+        // exact react key + outcome is visible in CloudWatch for a session.
+        log,
       );
 
       transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
