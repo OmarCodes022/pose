@@ -38,6 +38,10 @@ export function FlowProgress({ steps, currentStep, completedSteps }: FlowProgres
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      // A horizontal ScrollView otherwise stretches to fill the column's
+      // vertical space; flexGrow:0 makes it hug its content height so it stays
+      // a thin progress bar under the header.
+      style={{ flexGrow: 0, flexShrink: 0 }}
       contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingBottom: 10 }}
     >
       {steps.map((step) => {
