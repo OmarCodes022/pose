@@ -52,6 +52,7 @@ function tenant(overrides: Partial<TenantSettings> = {}): TenantSettings {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     ...overrides,
   };
 }

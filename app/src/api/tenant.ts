@@ -32,6 +32,7 @@ export interface TenantSettings {
   business_address: string | null;
   access_info: string | null;
   share_address_on_confirm: boolean;
+  address_visibility: 'private' | 'public';
 }
 
 export type TenantSettingsUpdate = Partial<TenantSettings>;
