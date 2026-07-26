@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import type { ConnectionEvent, InboundMessage, OutboundMessage, QrCodeEvent, Transport } from './transport.js';
+import type {
+  ConnectionEvent,
+  ForwardContent,
+  InboundMessage,
+  MessageStatusUpdate,
+  MissedCallEvent,
+  OutboundMessage,
+  QrCodeEvent,
+  Transport,
+} from './transport.js';
 
 class InMemoryTransport implements Transport {
   sent: OutboundMessage[] = [];
+  reactions: { waMessageId: string; emoji: string; targetFromMe: boolean }[] = [];
+  forwards: { toPhoneNumber: string; content: ForwardContent }[] = [];
   private inboundHandler?: (message: InboundMessage) => Promise<void>;
   private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
   private qrHandler?: (event: QrCodeEvent) => Promise<void>;
+  private statusHandler?: (update: MessageStatusUpdate) => Promise<void>;
+  private missedCallHandler?: (event: MissedCallEvent) => Promise<void>;
 
   async sendMessage(message: OutboundMessage) {
     this.sent.push(message);
@@ -14,6 +27,14 @@ class InMemoryTransport implements Transport {
   async sendTyping() {}
   async editMessage() {}
   async deleteMessage() {}
+  async reactToMessage(_t: string, _c: string, waMessageId: string, emoji: string, targetFromMe: boolean) {
+    this.reactions.push({ waMessageId, emoji, targetFromMe });
+    return { waMessageId: `react-${this.reactions.length}` };
+  }
+  async forwardMessage(toPhoneNumber: string, content: ForwardContent) {
+    this.forwards.push({ toPhoneNumber, content });
+    return { waMessageId: `fwd-${this.forwards.length}` };
+  }
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>) {
     this.inboundHandler = handler;
   }
@@ -23,6 +44,12 @@ class InMemoryTransport implements Transport {
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>) {
     this.qrHandler = handler;
   }
+  onMessageStatusUpdate(handler: (update: MessageStatusUpdate) => Promise<void>) {
+    this.statusHandler = handler;
+  }
+  onMissedCall(handler: (event: MissedCallEvent) => Promise<void>) {
+    this.missedCallHandler = handler;
+  }
   async requestPairingCode() {
     return 'FAKE0000';
   }
@@ -31,6 +58,12 @@ class InMemoryTransport implements Transport {
   }
   async simulateConnectionEvent(event: ConnectionEvent) {
     await this.connectionHandler?.(event);
+  }
+  async simulateStatusUpdate(update: MessageStatusUpdate) {
+    await this.statusHandler?.(update);
+  }
+  async simulateMissedCall(event: MissedCallEvent) {
+    await this.missedCallHandler?.(event);
   }
 }
 
@@ -62,5 +95,31 @@ describe('Transport interface', () => {
       sentAt: new Date().toISOString(),
     });
     expect(received).toHaveLength(1);
+  });
+
+  it('records reactions and forwards and reports their own message ids', async () => {
+    const transport = new InMemoryTransport();
+    const react = await transport.reactToMessage('t1', 'c1', 'wa1', '❤️', false);
+    const fwd = await transport.forwardMessage('+33600000009', { kind: 'text', text: 'hi' });
+    expect(react.waMessageId).toBe('react-1');
+    expect(fwd.waMessageId).toBe('fwd-1');
+    expect(transport.reactions).toEqual([{ waMessageId: 'wa1', emoji: '❤️', targetFromMe: false }]);
+    expect(transport.forwards).toEqual([{ toPhoneNumber: '+33600000009', content: { kind: 'text', text: 'hi' } }]);
+  });
+
+  it('routes delivery-status updates and missed calls to their handlers', async () => {
+    const transport = new InMemoryTransport();
+    const statuses: MessageStatusUpdate[] = [];
+    const calls: MissedCallEvent[] = [];
+    transport.onMessageStatusUpdate(async (u) => {
+      statuses.push(u);
+    });
+    transport.onMissedCall(async (e) => {
+      calls.push(e);
+    });
+    await transport.simulateStatusUpdate({ tenantId: 't1', waMessageId: 'wa1', status: 'delivered' });
+    await transport.simulateMissedCall({ tenantId: 't1', fromPhoneNumber: '+33600000000', callId: 'call1', at: 'now' });
+    expect(statuses).toEqual([{ tenantId: 't1', waMessageId: 'wa1', status: 'delivered' }]);
+    expect(calls).toEqual([{ tenantId: 't1', fromPhoneNumber: '+33600000000', callId: 'call1', at: 'now' }]);
   });
 });
