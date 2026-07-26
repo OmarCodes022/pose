@@ -32,10 +32,18 @@ export interface InboundEnvelope {
   // agent-runner resolves/creates the conversation for a phone number on
   // the other side of the queue (resolve_conversation in its handler).
   from_phone_number: string;
+  // For kind='reaction' this is the TARGET message being reacted to; for a
+  // missed call it doubles as the dedupe key; otherwise the message's id.
   wa_message_id: string;
-  kind: MessageKind;
+  // 'reaction' is not a stored message kind - it upserts message_reactions
+  // (actor='customer') keyed by the target wa_message_id; content is the
+  // emoji ('' = the customer removed their reaction).
+  kind: MessageKind | 'reaction';
   content: string;
   media_s3_key?: string;
+  // A reaction's own message id (agent_runner stores it in
+  // message_reactions.wa_message_id). Only present for kind='reaction'.
+  reaction_wa_message_id?: string;
   sent_at: string;
 }
 

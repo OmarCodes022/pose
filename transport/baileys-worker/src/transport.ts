@@ -64,7 +64,13 @@ export interface MissedCallEvent {
 
 export interface InboundMessage {
   tenantId: string;
+  // For a reaction this is the TARGET message being reacted to
+  // (reactionMessage.key.id), mirroring the outbound react envelope.
   waMessageId: string;
+  // A reaction's OWN message id (raw key id), so agent_runner can store it
+  // in message_reactions.wa_message_id for later edit/remove. Only set for
+  // kind='reaction'.
+  reactionWaMessageId?: string;
   fromPhoneNumber: string;
   kind: MessageKind | 'reaction';
   text?: string;
