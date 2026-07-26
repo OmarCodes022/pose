@@ -152,6 +152,10 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     from_phone_number = message["from_phone_number"]
     content = message["content"]
     media_s3_key = message.get("media_s3_key")
+    # Reply/quote (B1): when the customer's message quotes another, the worker
+    # forwards the quoted message's wa id (contextInfo.stanzaId). Persist it so
+    # the app resolves it to the quoted bubble and renders the reply preview.
+    quoted_wa_message_id = message.get("quoted_wa_message_id")
     sent_at = datetime.fromisoformat(message["sent_at"])
 
     with tenant_scope(conn, tenant_id):
@@ -159,9 +163,10 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         # creating the customer + conversation on first contact.
         conversation_id = resolve_conversation(conn, tenant_id, from_phone_number)
         inserted = conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, sent_at),
+            "INSERT INTO messages "
+            "(id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, quoted_wa_message_id, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, quoted_wa_message_id, sent_at),
         )
         # ON CONFLICT DO NOTHING means a duplicate queue delivery of the
         # same wa_message_id inserts nothing - only bump recency/unread and
