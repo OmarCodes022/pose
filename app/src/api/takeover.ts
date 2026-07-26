@@ -20,8 +20,12 @@ export async function sendManualMessage(
   client: ApiClient,
   conversationId: string,
   text: string,
+  quotedMessageId?: string,
 ): Promise<{ message_id: string }> {
-  return client.post<{ message_id: string }>(`/conversations/${conversationId}/messages`, { text });
+  // quoted_message_id is our messages.id being quoted (reply). Omitted for a
+  // plain send so the payload stays identical to the pre-B1 shape.
+  const body = quotedMessageId ? { text, quoted_message_id: quotedMessageId } : { text };
+  return client.post<{ message_id: string }>(`/conversations/${conversationId}/messages`, body);
 }
 
 export async function sendManualImageMessage(
