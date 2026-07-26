@@ -39,7 +39,7 @@ from .context import load_conversation_context
 from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
 from .inbound import resolve_conversation
-from .inbound_events import capture_inbound_reaction, record_missed_call
+from .inbound_events import capture_inbound_reaction, record_missed_call, record_owner_sent_message
 from .outbound_gate import validate_outbound, write_language_gate_draft
 
 logger = logging.getLogger(__name__)
@@ -134,6 +134,17 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     if kind == "system":
         with tenant_scope(conn, tenant_id):
             result = record_missed_call(conn, tenant_id, message)
+        if result.get("inserted"):
+            deps.notif_sender(tenant_id, "message_created", {"conversation_id": result["conversation_id"]})
+        return result
+
+    # Owner-sent (from_me): the owner messaged the customer from their own
+    # WhatsApp app. Record it as author='provider' and stop - it is the owner
+    # talking, not a customer, so the burst/agent loop must NOT run. Guarded
+    # against posé's own fromMe echoes inside record_owner_sent_message.
+    if message.get("from_me"):
+        with tenant_scope(conn, tenant_id):
+            result = record_owner_sent_message(conn, tenant_id, message)
         if result.get("inserted"):
             deps.notif_sender(tenant_id, "message_created", {"conversation_id": result["conversation_id"]})
         return result
