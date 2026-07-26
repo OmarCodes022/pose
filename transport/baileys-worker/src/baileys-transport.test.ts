@@ -72,11 +72,23 @@ function setup(phoneNumber = '+33600000001', downloadMedia: DownloadMedia = asyn
   const directory = new FakeDirectory(phoneNumber);
   const mediaStore = new FakeMediaStore();
   const authUpdates: BaileysAuthState[] = [];
+  const errors: { context: string; error: unknown }[] = [];
+  const logs: { msg: string; fields?: Record<string, unknown> }[] = [];
   const authState = { creds: {}, keys: {} } as BaileysAuthState;
-  const transport = new BaileysTransport('tenant-1', authState, () => socket, directory, mediaStore, downloadMedia, async (state) => {
-    authUpdates.push(state);
-  });
-  return { socket, directory, mediaStore, transport, authUpdates, authState };
+  const transport = new BaileysTransport(
+    'tenant-1',
+    authState,
+    () => socket,
+    directory,
+    mediaStore,
+    downloadMedia,
+    async (state) => {
+      authUpdates.push(state);
+    },
+    (context, error) => errors.push({ context, error }),
+    { info: (msg, fields) => logs.push({ msg, fields }) },
+  );
+  return { socket, directory, mediaStore, transport, authUpdates, authState, errors, logs };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -399,6 +411,75 @@ describe('BaileysTransport inbound messages', () => {
     expect(received[0]?.sentAt).toBe('2023-11-14T22:13:20.000Z');
   });
 
+  it('captures the quoted wa id from a customer text reply (contextInfo.stanzaId)', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reply', fromMe: false },
+          message: {
+            extendedTextMessage: {
+              text: 'oui parfait',
+              contextInfo: { stanzaId: 'wa-quoted-target', participant: '33600000002@s.whatsapp.net' },
+            },
+          },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ kind: 'text', text: 'oui parfait', quotedWaMessageId: 'wa-quoted-target' });
+  });
+
+  it('captures the quoted wa id from a customer media reply (image contextInfo)', async () => {
+    const downloadMedia: DownloadMedia = async () => ({ bytes: Buffer.from('b'), contentType: 'image/jpeg' });
+    const { socket, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-img-reply', fromMe: false },
+          message: { imageMessage: { mimetype: 'image/jpeg', caption: 'ça', contextInfo: { stanzaId: 'wa-quoted-img' } } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ kind: 'image', quotedWaMessageId: 'wa-quoted-img' });
+  });
+
+  it('leaves quotedWaMessageId undefined for a non-reply message', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-plain', fromMe: false },
+          message: { conversation: 'bonjour' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]?.quotedWaMessageId).toBeUndefined();
+  });
+
   it('ignores messages with no recognizable content', async () => {
     const { socket, transport } = setup();
     const received: InboundMessage[] = [];
@@ -600,6 +681,30 @@ describe('BaileysTransport.reactToMessage', () => {
     expect(socket.sentMessages[0]?.content).toEqual({
       react: { text: '', key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-target', fromMe: false } },
     });
+  });
+
+  it('logs the emoji, removal flag and full target key for a removal (CloudWatch observability)', async () => {
+    const { transport, logs } = setup();
+    await transport.reactToMessage('tenant-1', 'c1', 'wa-mine', '', true);
+    const sent = logs.find((l) => l.msg === 'react sent');
+    expect(sent?.fields).toMatchObject({
+      removing: true,
+      key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-mine', fromMe: true },
+      reaction_wa_message_id: 'wa-1',
+    });
+    // The pre-send line carries the emoji so an add can be diff'd against a removal.
+    const before = logs.find((l) => l.msg === 'react send');
+    expect(before?.fields).toMatchObject({ emoji: '', removing: true });
+  });
+
+  it('surfaces a react send failure through onError and rethrows for redelivery', async () => {
+    const { socket, transport, errors } = setup();
+    const boom = new Error('socket closed');
+    socket.sendMessage = async () => {
+      throw boom;
+    };
+    await expect(transport.reactToMessage('tenant-1', 'c1', 'wa-target', '', false)).rejects.toThrow('socket closed');
+    expect(errors).toEqual([{ context: 'react removal failed', error: boom }]);
   });
 });
 
