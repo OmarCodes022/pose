@@ -183,6 +183,50 @@ def test_handle_update_tenant_request_only_updates_its_own_tenant(db_conn):
     assert other_settings["business_name"] == "Chez Test"
 
 
+def test_fetch_tenant_settings_defaults_address_visibility_to_private(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        settings = fetch_tenant_settings(db_conn, str(tenant_id))
+
+    assert settings["address_visibility"] == "private"
+
+
+def test_handle_get_tenant_request_exposes_address_visibility(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_get_tenant_request(db_conn, _event(cognito_sub))
+
+    body = json.loads(result["body"])
+    assert body["address_visibility"] == "private"
+
+
+def test_handle_update_tenant_request_sets_address_visibility_public(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"address_visibility": "public"}))
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["address_visibility"] == "public"
+
+
+def test_handle_update_tenant_request_rejects_invalid_address_visibility(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"address_visibility": "sometimes"}))
+    )
+
+    assert result["statusCode"] == 400
+
+
 def test_handle_update_tenant_request_toggles_ai_globally_paused(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
