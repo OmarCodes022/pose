@@ -134,9 +134,10 @@ def handle_send_manual_message_request(
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
 
         quoted_wa_message_id = None
+        quoted_from_me = False
         if quoted_message_id is not None:
             quoted_row = conn.execute(
-                "SELECT wa_message_id FROM messages WHERE tenant_id = %s AND conversation_id = %s AND id = %s",
+                "SELECT wa_message_id, author FROM messages WHERE tenant_id = %s AND conversation_id = %s AND id = %s",
                 (tenant_id, conversation_id, quoted_message_id),
             ).fetchone()
             if quoted_row is None:
@@ -144,6 +145,9 @@ def handle_send_manual_message_request(
             if quoted_row[0] is None:
                 return {"statusCode": 409, "body": json.dumps({"error": "quoted message not sent yet"})}
             quoted_wa_message_id = quoted_row[0]
+            # Our own (agent/provider) vs the customer's message: the worker
+            # needs this to build the right quoted message key.
+            quoted_from_me = quoted_row[1] != "customer"
 
         conn.execute(
             "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, "
@@ -166,6 +170,7 @@ def handle_send_manual_message_request(
     }
     if quoted_wa_message_id is not None:
         envelope["quoted_wa_message_id"] = quoted_wa_message_id
+        envelope["quoted_from_me"] = quoted_from_me
     sender(envelope)
     notif_sender(tenant_id, "message_created", {"conversation_id": conversation_id})
     return {"statusCode": 202, "body": json.dumps({"message_id": message_id})}

@@ -171,6 +171,7 @@ def test_send_manual_message_with_a_quoted_reply(db_conn):
 
     assert result["statusCode"] == 202
     assert sent[0]["quoted_wa_message_id"] == "wa-quoted"
+    assert sent[0]["quoted_from_me"] is False  # quoting the customer's message
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
             "SELECT quoted_wa_message_id FROM messages WHERE tenant_id = %s AND author = 'provider'",
