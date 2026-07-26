@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -112,6 +112,9 @@ export function HoursScreen() {
           <Entrance>
             <SectionLabel text={L.hours_weekly} style={{ paddingTop: 16 }} />
           </Entrance>
+          <Entrance delay={30}>
+            <EditAllHours rules={data.weekly_rules} client={client} onChanged={invalidate} />
+          </Entrance>
           <View style={{ paddingHorizontal: 18 }}>
             {WEEKDAY_LABELS.map((label, weekday) => (
               <Entrance key={weekday} delay={40 + weekday * 35}>
@@ -146,6 +149,118 @@ export function HoursScreen() {
 }
 
 type Draft = { rule_id?: string; start: string; end: string };
+type NormalisedInterval = { rule_id?: string; start_time: string; end_time: string };
+
+// Validates + normalises the editor's HH:MM drafts into the API's HH:MM:SS
+// shape (shared by the per-day editor and the Edit-all editor). Returns the
+// first validation error rather than throwing, so callers can surface it.
+function normaliseDrafts(drafts: Draft[]): { ok: true; values: NormalisedInterval[] } | { ok: false; error: string } {
+  const values: NormalisedInterval[] = [];
+  for (const draft of drafts) {
+    const start = toApiTime(draft.start);
+    const end = toApiTime(draft.end);
+    if (!start || !end) return { ok: false, error: 'Use a valid 24h time like 09:00.' };
+    if (start >= end) return { ok: false, error: 'Each interval must close after it opens.' };
+    values.push({ rule_id: draft.rule_id, start_time: start, end_time: end });
+  }
+  return { ok: true, values };
+}
+
+// The shared interval editor body: one HH:MM pair per interval (add / remove),
+// an "+ Add interval" affordance, an inline error, and Cancel / Save buttons.
+// Clearing every interval flips the Save button to a "set closed" affordance.
+// Used by both the per-day WeekdayRow and the all-days EditAllHours.
+function IntervalEditor({
+  title,
+  labelPrefix,
+  note,
+  drafts,
+  setDrafts,
+  error,
+  isSaving,
+  saveLabel,
+  closedLabel,
+  onCancel,
+  onSave,
+}: {
+  title: string;
+  labelPrefix: string;
+  note?: string;
+  drafts: Draft[];
+  setDrafts: Dispatch<SetStateAction<Draft[]>>;
+  error: string | null;
+  isSaving: boolean;
+  saveLabel: string;
+  closedLabel: string;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  function setDraft(index: number, patch: Partial<Draft>) {
+    setDrafts((current) => current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
+  }
+
+  return (
+    <View style={{ gap: 9 }}>
+      <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{title}</Text>
+      {note && <Text style={{ fontSize: 12.5, fontFamily: fonts.body, color: colors.amber }}>{note}</Text>}
+
+      {drafts.length === 0 ? (
+        <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3 }}>{L.closed_day}</Text>
+      ) : (
+        drafts.map((draft, index) => (
+          <View key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TextInput
+              style={{ ...fieldStyle, flex: 1 }}
+              placeholder="09:00"
+              placeholderTextColor={colors.t3}
+              value={draft.start}
+              onChangeText={(text) => setDraft(index, { start: text })}
+              autoCapitalize="none"
+              keyboardType="numbers-and-punctuation"
+              accessibilityLabel={`${labelPrefix} interval ${index + 1} start`}
+            />
+            <Text style={{ fontSize: 14, fontFamily: fonts.body, color: colors.t3 }}>–</Text>
+            <TextInput
+              style={{ ...fieldStyle, flex: 1 }}
+              placeholder="17:00"
+              placeholderTextColor={colors.t3}
+              value={draft.end}
+              onChangeText={(text) => setDraft(index, { end: text })}
+              autoCapitalize="none"
+              keyboardType="numbers-and-punctuation"
+              accessibilityLabel={`${labelPrefix} interval ${index + 1} end`}
+            />
+            <PressableScale
+              onPress={() => setDrafts((current) => current.filter((_, i) => i !== index))}
+              accessibilityLabel={`Remove ${labelPrefix} interval ${index + 1}`}
+              style={{ width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
+            </PressableScale>
+          </View>
+        ))
+      )}
+
+      <PressableScale
+        onPress={() => setDrafts((current) => [...current, { start: '', end: '' }])}
+        style={{ paddingVertical: 9, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
+      >
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add interval</Text>
+      </PressableScale>
+
+      {error && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>{error}</Text>}
+
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <PressableScale onPress={onCancel} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+        </PressableScale>
+        <PressableScale onPress={onSave} disabled={isSaving} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{drafts.length === 0 ? closedLabel : saveLabel}</Text>
+        </PressableScale>
+      </View>
+    </View>
+  );
+}
 
 // One weekday: collapsed it is the read-only reference row (88px label +
 // interval pills, or an italic "Closed"). Tapping it reveals an inline
@@ -176,26 +291,14 @@ function WeekdayRow({
     setIsOpen(true);
   }
 
-  function setDraft(index: number, patch: Partial<Draft>) {
-    setDrafts((current) => current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
-  }
-
   async function handleSave() {
     // Normalise + validate every interval before touching the API.
-    const normalised: { rule_id?: string; start_time: string; end_time: string }[] = [];
-    for (const draft of drafts) {
-      const start = toApiTime(draft.start);
-      const end = toApiTime(draft.end);
-      if (!start || !end) {
-        setError('Use a valid 24h time like 09:00.');
-        return;
-      }
-      if (start >= end) {
-        setError('Each interval must close after it opens.');
-        return;
-      }
-      normalised.push({ rule_id: draft.rule_id, start_time: start, end_time: end });
+    const result = normaliseDrafts(drafts);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    const normalised = result.values;
 
     setIsSaving(true);
     setError(null);
@@ -249,63 +352,101 @@ function WeekdayRow({
   }
 
   return (
-    <View style={{ paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 9 }}>
-      <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{label}</Text>
+    <View style={{ paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+      <IntervalEditor
+        title={label}
+        labelPrefix={label}
+        drafts={drafts}
+        setDrafts={setDrafts}
+        error={error}
+        isSaving={isSaving}
+        saveLabel="Save"
+        closedLabel="Set closed"
+        onCancel={() => setIsOpen(false)}
+        onSave={() => void handleSave()}
+      />
+    </View>
+  );
+}
 
-      {drafts.length === 0 ? (
-        <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3 }}>{L.closed_day}</Text>
-      ) : (
-        drafts.map((draft, index) => (
-          <View key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TextInput
-              style={{ ...fieldStyle, flex: 1 }}
-              placeholder="09:00"
-              placeholderTextColor={colors.t3}
-              value={draft.start}
-              onChangeText={(text) => setDraft(index, { start: text })}
-              autoCapitalize="none"
-              keyboardType="numbers-and-punctuation"
-              accessibilityLabel={`${label} interval ${index + 1} start`}
-            />
-            <Text style={{ fontSize: 14, fontFamily: fonts.body, color: colors.t3 }}>–</Text>
-            <TextInput
-              style={{ ...fieldStyle, flex: 1 }}
-              placeholder="17:00"
-              placeholderTextColor={colors.t3}
-              value={draft.end}
-              onChangeText={(text) => setDraft(index, { end: text })}
-              autoCapitalize="none"
-              keyboardType="numbers-and-punctuation"
-              accessibilityLabel={`${label} interval ${index + 1} end`}
-            />
-            <PressableScale
-              onPress={() => setDrafts((current) => current.filter((_, i) => i !== index))}
-              accessibilityLabel={`Remove ${label} interval ${index + 1}`}
-              style={{ width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
-            </PressableScale>
-          </View>
-        ))
-      )}
+// "Edit all" affordance beside the WEEKLY HOURS header: opens the same
+// interval editor but, on save, replaces EVERY weekday's rules with the one
+// chosen set of intervals (clear + create across all 7 days). An empty set
+// closes every day. Deliberately loud that it overwrites all days.
+function EditAllHours({
+  rules,
+  client,
+  onChanged,
+}: {
+  rules: WeeklyRule[];
+  client: ReturnType<typeof useApiClient>;
+  onChanged: () => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-      <PressableScale
-        onPress={() => setDrafts((current) => [...current, { start: '', end: '' }])}
-        style={{ paddingVertical: 9, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
-      >
-        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add interval</Text>
+  function open() {
+    // Seed from a sensible default (9-17) rather than any single day, since
+    // this applies to all of them; no rule_id so every interval is created.
+    setDrafts([{ start: '09:00', end: '17:00' }]);
+    setError(null);
+    setIsOpen(true);
+  }
+
+  async function handleSaveAll() {
+    const result = normaliseDrafts(drafts);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const normalised = result.values;
+
+    setIsSaving(true);
+    setError(null);
+    try {
+      // Clear every existing rule across all days, then recreate the chosen
+      // intervals for each of the 7 weekdays (0-6). An empty set leaves all
+      // days closed.
+      for (const rule of rules) await deleteRule(client, rule.rule_id);
+      for (let weekday = 0; weekday < 7; weekday++) {
+        for (const item of normalised) {
+          await createRule(client, { weekday, start_time: item.start_time, end_time: item.end_time });
+        }
+      }
+      setIsOpen(false);
+      onChanged();
+    } catch {
+      setError('Could not save these hours. Try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  if (!isOpen) {
+    return (
+      <PressableScale onPress={open} accessibilityLabel="Edit all days" style={{ alignSelf: 'flex-end', marginTop: -28, marginBottom: 6, paddingVertical: 4, paddingHorizontal: 18 }}>
+        <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: colors.sage }}>Edit all</Text>
       </PressableScale>
+    );
+  }
 
-      {error && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>{error}</Text>}
-
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <PressableScale onPress={() => setIsOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
-        </PressableScale>
-        <PressableScale onPress={() => void handleSave()} disabled={isSaving} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{drafts.length === 0 ? 'Set closed' : 'Save'}</Text>
-        </PressableScale>
-      </View>
+  return (
+    <View style={{ marginHorizontal: 18, marginBottom: 6, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.s1 }}>
+      <IntervalEditor
+        title="Edit all days"
+        labelPrefix="All days"
+        note="This overwrites the hours on every day of the week."
+        drafts={drafts}
+        setDrafts={setDrafts}
+        error={error}
+        isSaving={isSaving}
+        saveLabel="Save all days"
+        closedLabel="Set all closed"
+        onCancel={() => setIsOpen(false)}
+        onSave={() => void handleSaveAll()}
+      />
     </View>
   );
 }
