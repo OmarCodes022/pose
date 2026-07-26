@@ -153,6 +153,93 @@ describe('BaileysTransport inbound messages', () => {
     expect(received[0]).toMatchObject({ fromPhoneNumber: '+33600000002', kind: 'text', text: 'dispo demain?' });
   });
 
+  it('resolves a @lid sender to its real phone number via remoteJidAlt', async () => {
+    // Production bug (tenant 1c33c587-98f2-4c91-83de-53957084099f):
+    // WhatsApp addressed this sender by Linked ID, not phone number.
+    // Without remoteJidAlt, jidToPhoneNumber(remoteJid) alone would have
+    // produced the fake "+150800730968071" - the shape of the malformed
+    // customer numbers actually found in the dev DB.
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: {
+            remoteJid: '150800730968071@lid',
+            remoteJidAlt: '33612345678@s.whatsapp.net',
+            id: 'wa1',
+            fromMe: false,
+          },
+          message: { conversation: 'salut' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ fromPhoneNumber: '+33612345678', kind: 'text', text: 'salut' });
+  });
+
+  it('drops a @lid message and reports an error when Baileys gives no remoteJidAlt', async () => {
+    const errors: { context: string; error: unknown }[] = [];
+    const socket = new FakeBaileysSocket();
+    const directory = new FakeDirectory('+33600000001');
+    const mediaStore = new FakeMediaStore();
+    const transport = new BaileysTransport(
+      'tenant-1',
+      { creds: {}, keys: {} } as BaileysAuthState,
+      () => socket,
+      directory,
+      mediaStore,
+      async () => null,
+      async () => {},
+      (context, error) => errors.push({ context, error }),
+    );
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [{ key: { remoteJid: '150800730968071@lid', id: 'wa1', fromMe: false }, message: { conversation: 'salut' } }],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.context).toBe('resolve phone number for inbound message');
+  });
+
+  it.each([
+    ['a group message', '120363000000000000-1700000000@g.us'],
+    ['a WhatsApp Status update', 'status@broadcast'],
+    ['a newsletter/channel message', '120363000000000001@newsletter'],
+  ])('ignores %s - not a 1:1 customer conversation', async (_label, remoteJid) => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid, id: 'wa1', fromMe: false },
+          message: { conversation: 'hello everyone' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(0);
+  });
+
   it('ignores messages with no recognizable content', async () => {
     const { socket, transport } = setup();
     const received: InboundMessage[] = [];

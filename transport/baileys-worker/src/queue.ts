@@ -10,10 +10,11 @@
  * agent-runner, since it cannot touch the messages table directly
  * (section 8.2).
  *
- * OutboundEnvelope's fields are snake_case, matching the real JSON the
- * Python producers (agent_runner, api) actually send via json.dumps() -
- * unlike InboundEnvelope, which stays camelCase for now (a separate,
- * already-documented pre-existing mismatch, out of scope here).
+ * Both InboundEnvelope and OutboundEnvelope are snake_case, matching the
+ * real JSON the Python consumer/producers (agent_runner, api) exchange via
+ * json.dumps()/json.loads(). Inbound was camelCase historically, which made
+ * agent_runner crash on KeyError('tenant_id') and dead-letter every inbound
+ * message - fixed here so field names line up across the queue.
  */
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
 import type { MessageKind } from './transport.js';
@@ -26,18 +27,16 @@ export interface SqsLike {
 }
 
 export interface InboundEnvelope {
-  tenantId: string;
-  // Baileys only ever gives us a phone number, never a conversationId -
-  // resolving/creating the conversation for a phone number is
-  // agent-runner's job on the other side of the queue, and is not yet
-  // implemented there this pass (SPEC.md section 15 Phase 1 assumes a
-  // single hardcoded tenant/conversation to prove the loop end to end).
-  fromPhoneNumber: string;
-  waMessageId: string;
+  tenant_id: string;
+  // Baileys only ever gives us a phone number, never a conversation_id -
+  // agent-runner resolves/creates the conversation for a phone number on
+  // the other side of the queue (resolve_conversation in its handler).
+  from_phone_number: string;
+  wa_message_id: string;
   kind: MessageKind;
   content: string;
-  mediaS3Key?: string;
-  sentAt: string;
+  media_s3_key?: string;
+  sent_at: string;
 }
 
 export interface SendOutboundEnvelope {
@@ -48,6 +47,29 @@ export interface SendOutboundEnvelope {
   kind: MessageKind;
   text: string;
   media_s3_key?: string;
+  // B1 reply/quote: WhatsApp id of the message this one quotes.
+  quoted_wa_message_id?: string;
+}
+
+// B1 reaction: react to a message (or edit/remove our own reaction).
+// emoji '' removes. wa_message_id is the TARGET message being reacted to.
+export interface ReactOutboundEnvelope {
+  action: 'react';
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string; // our messages.id of the target (for the reactions row)
+  wa_message_id: string; // target message's WhatsApp id
+  emoji: string; // '' = remove
+}
+
+// B1 forward: forward a message to another number.
+export interface ForwardOutboundEnvelope {
+  action: 'forward';
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string; // source messages.id
+  wa_message_id: string; // source message's WhatsApp id
+  to_phone_number: string; // destination (E.164)
 }
 
 export interface EditOutboundEnvelope {
@@ -67,13 +89,31 @@ export interface DeleteOutboundEnvelope {
   wa_message_id: string;
 }
 
-export type OutboundEnvelope = SendOutboundEnvelope | EditOutboundEnvelope | DeleteOutboundEnvelope;
+export type OutboundEnvelope =
+  | SendOutboundEnvelope
+  | EditOutboundEnvelope
+  | DeleteOutboundEnvelope
+  | ReactOutboundEnvelope
+  | ForwardOutboundEnvelope;
 
 export interface SendResultEnvelope {
   tenant_id: string;
   message_id: string;
   wa_message_id: string;
 }
+
+// B1 delivery status: the worker learns ✓/✓✓ from Baileys `messages.update`
+// (keyed by wa_message_id, not our message_id) and reports it on the same
+// send-result queue. agent_runner maps wa_message_id → messages.status.
+export interface MessageStatusEnvelope {
+  tenant_id: string;
+  wa_message_id: string;
+  status: 'sent' | 'delivered' | 'read' | 'failed';
+}
+
+// The send-result queue now carries either an id assignment or a status
+// update; the Python consumer distinguishes by the presence of `status`.
+export type SendResultQueueEnvelope = SendResultEnvelope | MessageStatusEnvelope;
 
 // Matches the {tenant_id, event, payload} shape agent_runner and api
 // already publish onto notif-queue (SPEC.md sections 10/13) - the

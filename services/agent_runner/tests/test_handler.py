@@ -51,10 +51,14 @@ def _seed(conn, tenant_id, conversation_id, customer_id, service_id, ai_status="
         )
 
 
-def _message(tenant_id, conversation_id, wa_message_id="wa1", content="Bonjour, vous avez de la place demain ?"):
+# conversation_id is accepted for call-site symmetry but no longer sent on
+# the wire: the worker only sends a phone number, and process_message resolves
+# it back to the seeded customer's (only) conversation - so the resolved id
+# equals the seeded conversation_id the assertions use.
+def _message(tenant_id, conversation_id=None, wa_message_id="wa1", content="Bonjour, vous avez de la place demain ?", from_phone_number="+33600000001"):
     return {
         "tenant_id": str(tenant_id),
-        "conversation_id": str(conversation_id),
+        "from_phone_number": from_phone_number,
         "wa_message_id": wa_message_id,
         "content": content,
         "sent_at": datetime.now(timezone.utc).isoformat(),

@@ -169,10 +169,42 @@ export class BaileysTransport implements Transport {
     const remoteJid = raw.key?.remoteJid;
     if (!remoteJid) return null;
 
+    // This is a 1:1 AI receptionist, not a group/broadcast/channel bot -
+    // group chats (`<id>-<ts>@g.us`), WhatsApp Status updates
+    // (`status@broadcast`) and newsletters/channels (`@newsletter`) are
+    // not a "customer". Before this check, jidToPhoneNumber blindly
+    // reformatted any of these as "+<jid-local-part>" - e.g. a group's
+    // `<id>-<ts>@g.us` became the malformed "+201000000000-1585254753"
+    // found in the dev DB (tenant 1c33c587-98f2-4c91-83de-53957084099f) -
+    // creating a bogus customer/conversation for a chat that was never a
+    // real customer. Filtered here so none of that ever reaches the
+    // directory/DB.
+    if (isNonCustomerJid(remoteJid)) return null;
+
     const waMessageId = raw.key?.id ?? '';
     const timestampSeconds = Number(raw.messageTimestamp) || Math.floor(Date.now() / 1000);
     const sentAt = new Date(timestampSeconds * 1000).toISOString();
-    const fromPhoneNumber = jidToPhoneNumber(remoteJid);
+    const fromPhoneNumber = resolvePhoneNumber(remoteJid, raw.key?.remoteJidAlt);
+    if (!fromPhoneNumber) {
+      // WhatsApp's LID (privacy addressing) system: current clients often
+      // address 1:1 chats by a Linked ID (`<lid>@lid`) instead of the
+      // phone number - jidToPhoneNumber(remoteJid) alone then produced a
+      // fake "+<lid>" 14-15 digit "phone number" (confirmed against the
+      // dev DB: +185234070966352, +63754544886008, +88343249453164 for
+      // this same tenant), which was stored as the customer's number
+      // (wrong Inbox display) and then fed straight back into
+      // phoneNumberToJid for the reply - an address nothing on WhatsApp
+      // owns, so the AI's reply silently never arrived. Baileys 7.x
+      // resolves the real number for us on the message key as
+      // `remoteJidAlt` (populated from the `sender_pn` stanza attribute -
+      // see node_modules/@whiskeysockets/baileys/lib/Utils/
+      // decode-wa-message.js) for essentially every real 1:1 chat; the
+      // rare case where WhatsApp did not send one is not something we can
+      // safely invent a number for, so the message is dropped (with a
+      // log) rather than poisoning a customer record with garbage again.
+      this.onError('resolve phone number for inbound message', new Error(`no phone number available for jid ${remoteJid}`));
+      return null;
+    }
     const content = raw.message ?? {};
 
     const kind = classifyKind(content);
@@ -216,8 +248,31 @@ function jidToPhoneNumber(jid: string): string {
   return `+${jid.split('@')[0]!.split(':')[0]}`;
 }
 
+// Chats that are never a 1:1 customer for this receptionist bot: a
+// group's `<id>-<ts>@g.us`, WhatsApp Status (`status@broadcast`), and
+// newsletters/channels (`@newsletter`). None of these carry a
+// per-customer phone number worth resolving in the first place.
+function isNonCustomerJid(remoteJid: string): boolean {
+  return remoteJid === 'status@broadcast' || remoteJid.endsWith('@g.us') || remoteJid.endsWith('@newsletter');
+}
+
+// Resolves the real E.164 phone number for an inbound sender. A plain
+// `@s.whatsapp.net` jid already IS the phone number. A `@lid` jid is
+// WhatsApp's privacy-addressing Linked ID - not a phone number at all -
+// so the real number must come from `remoteJidAlt`, which Baileys 7.x
+// populates from the `sender_pn` stanza attribute WhatsApp sends
+// alongside almost every 1:1 lid-addressed message (see
+// decode-wa-message.js: extractAddressingContext). Returns null rather
+// than fabricating a number when no alt is available.
+function resolvePhoneNumber(remoteJid: string, remoteJidAlt?: string | null): string | null {
+  if (remoteJid.endsWith('@lid')) {
+    return remoteJidAlt ? jidToPhoneNumber(remoteJidAlt) : null;
+  }
+  return jidToPhoneNumber(remoteJid);
+}
+
 interface RawBaileysMessage {
-  key?: { remoteJid?: string | null; id?: string | null; fromMe?: boolean | null };
+  key?: { remoteJid?: string | null; remoteJidAlt?: string | null; id?: string | null; fromMe?: boolean | null };
   message?: {
     conversation?: string;
     extendedTextMessage?: { text?: string };
