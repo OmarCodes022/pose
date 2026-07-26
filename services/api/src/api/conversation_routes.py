@@ -25,6 +25,7 @@ PresignGet = Callable[[str], str]
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, "
+        "c.phone_number, c.tags, "
         "lm.content AS last_message_preview, conv.last_message_at, conv.unread_count, conv.ai_status "
         "FROM conversations conv "
         "JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
@@ -40,12 +41,16 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
         {
             "conversation_id": str(conversation_id),
             "customer_name": customer_name,
+            # phone_number seeds the new-chat default contact; tags drive the
+            # REGULAR badge + row tags on the Inbox.
+            "phone_number": phone_number,
+            "tags": list(tags or []),
             "last_message_preview": last_message_preview,
             "last_message_at": last_message_at.isoformat() if last_message_at else None,
             "unread_count": unread_count,
             "ai_status": ai_status,
         }
-        for conversation_id, customer_name, last_message_preview, last_message_at, unread_count, ai_status in rows
+        for conversation_id, customer_name, phone_number, tags, last_message_preview, last_message_at, unread_count, ai_status in rows
     ]
 
 
@@ -80,10 +85,25 @@ def fetch_conversation_detail(
     ).fetchall()
 
     message_rows = conn.execute(
-        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key FROM messages "
+        "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, "
+        "status, quoted_wa_message_id FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
         (tenant_id, conversation_id),
     ).fetchall()
+
+    # Reactions for every message in this thread, grouped by message. The app
+    # renders these as badges on the bubble; ordered by created_at so the
+    # display order is stable.
+    reaction_rows = conn.execute(
+        "SELECT mr.message_id, mr.actor, mr.emoji FROM message_reactions mr "
+        "JOIN messages m ON m.id = mr.message_id AND m.tenant_id = mr.tenant_id "
+        "WHERE mr.tenant_id = %s AND m.conversation_id = %s ORDER BY mr.created_at ASC",
+        (tenant_id, conversation_id),
+    ).fetchall()
+    reactions_by_message: dict[str, list[dict[str, str]]] = {}
+    for reaction_message_id, actor, emoji in reaction_rows:
+        reactions_by_message.setdefault(str(reaction_message_id), []).append({"actor": actor, "emoji": emoji})
+
     messages = [
         {
             "message_id": str(message_id),
@@ -94,8 +114,12 @@ def fetch_conversation_detail(
             "wa_message_id": wa_message_id,
             "deleted_at": deleted_at.isoformat() if deleted_at else None,
             "media_url": presign_get(media_s3_key) if media_s3_key and presign_get else None,
+            # B1 messaging extras: delivery ticks, reply-quote target, reactions.
+            "status": status,
+            "quoted_wa_message_id": quoted_wa_message_id,
+            "reactions": reactions_by_message.get(str(message_id), []),
         }
-        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key in message_rows
+        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, status, quoted_wa_message_id in message_rows
     ]
 
     draft_row = conn.execute(

@@ -19,19 +19,34 @@ import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
 import { createLogger, type Logger } from './log.js';
 import { PgConversationDirectory } from './directory.js';
 import { S3MediaStore } from './media-store.js';
-import { SqsQueueClient, type InboundEnvelope, type NotifEventEnvelope, type OutboundEnvelope, type SendResultEnvelope } from './queue.js';
+import {
+  SqsQueueClient,
+  type InboundEnvelope,
+  type MessageStatusEnvelope,
+  type NotifEventEnvelope,
+  type OutboundEnvelope,
+  type SendResultEnvelope,
+} from './queue.js';
 import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
-import type { ConnectionEvent, ConnectionState, InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
+import type {
+  ConnectionEvent,
+  ConnectionState,
+  ForwardContent,
+  InboundMessage,
+  MessageStatusUpdate,
+  MissedCallEvent,
+  OutboundMessage,
+  QrCodeEvent,
+} from './transport.js';
 
 export function makeInboundForwarder(
   publishInbound: (message: InboundEnvelope) => Promise<void>,
 ): (message: InboundMessage) => Promise<void> {
   return async (message) => {
-    // Reactions are not classified by BaileysTransport today (SPEC.md
-    // section 9.6 leaves them for later) - the branch exists so this
-    // stays correct the day that changes, rather than silently
-    // mis-forwarding a reaction as some other kind.
-    if (message.kind === 'reaction') return;
+    // Reactions ride the same inbound queue (kind='reaction'): wa_message_id
+    // is the TARGET being reacted to, content is the emoji ('' = removed),
+    // and reaction_wa_message_id is the reaction's own id (for
+    // message_reactions.wa_message_id). Everything else stays snake_case.
     await publishInbound({
       tenant_id: message.tenantId,
       from_phone_number: message.fromPhoneNumber,
@@ -39,7 +54,42 @@ export function makeInboundForwarder(
       kind: message.kind,
       content: message.text ?? '',
       media_s3_key: message.mediaS3Key,
+      reaction_wa_message_id: message.reactionWaMessageId,
       sent_at: message.sentAt,
+    });
+  };
+}
+
+// B1 delivery status: the worker learns ✓/✓✓ from Baileys `messages.update`
+// (via transport.onMessageStatusUpdate, already mapped to our status) and
+// reports it on the send-result queue keyed by wa_message_id. agent_runner
+// maps that back to messages.status.
+export function makeMessageStatusHandler(
+  publishMessageStatus: (status: MessageStatusEnvelope) => Promise<void>,
+  tenantId: string,
+): (update: MessageStatusUpdate) => Promise<void> {
+  return async (update) => {
+    await publishMessageStatus({ tenant_id: tenantId, wa_message_id: update.waMessageId, status: update.status });
+  };
+}
+
+// B1 missed calls: an unanswered/declined inbound call becomes a kind='system'
+// inbound row so agent_runner can render a missed-call card. Reuses the
+// inbound queue (the same path real messages take) rather than a bespoke one;
+// the call id doubles as the wa_message_id so a redelivered call event
+// dedupes to one row. content is a stable 'missed_call' marker.
+export function makeMissedCallHandler(
+  publishInbound: (message: InboundEnvelope) => Promise<void>,
+  tenantId: string,
+): (event: MissedCallEvent) => Promise<void> {
+  return async (event) => {
+    await publishInbound({
+      tenant_id: tenantId,
+      from_phone_number: event.fromPhoneNumber,
+      wa_message_id: event.callId,
+      kind: 'system',
+      content: 'missed_call',
+      sent_at: event.at,
     });
   };
 }
@@ -102,6 +152,14 @@ export function makeOutboundDispatchHandler(
   sendMessage: (message: OutboundMessage) => Promise<{ waMessageId: string }>,
   editMessage: (tenantId: string, conversationId: string, waMessageId: string, newText: string) => Promise<void>,
   deleteMessage: (tenantId: string, conversationId: string, waMessageId: string) => Promise<void>,
+  reactToMessage: (
+    tenantId: string,
+    conversationId: string,
+    waMessageId: string,
+    emoji: string,
+    targetFromMe: boolean,
+  ) => Promise<{ waMessageId: string }>,
+  forwardMessage: (toPhoneNumber: string, content: ForwardContent) => Promise<{ waMessageId: string }>,
   publishSendResult: (result: SendResultEnvelope) => Promise<void>,
   dispatchOptions: DispatchOptions = {},
 ): (envelope: OutboundEnvelope) => Promise<void> {
@@ -114,14 +172,34 @@ export function makeOutboundDispatchHandler(
       await deleteMessage(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_id);
       return;
     }
-    // B1 placeholders: the worker agent implements sendReaction / forward via
-    // Baileys. These guards keep the OutboundEnvelope union exhaustive so the
-    // send path below narrows to text/media messages.
     if (envelope.action === 'react') {
-      throw new Error('react action not yet implemented (B1 worker)');
+      // No dispatch pacing (a reaction is not a typed-out message) and
+      // deliberately no publishSendResult: SendResultEnvelope maps
+      // message_id -> messages.wa_message_id, but here message_id is the
+      // TARGET message, so publishing would clobber the target's wa id. The
+      // reaction's own wa id belongs in message_reactions.wa_message_id,
+      // which needs a dedicated send-result variant owned by agent S.
+      await reactToMessage(
+        envelope.tenant_id,
+        envelope.conversation_id,
+        envelope.wa_message_id,
+        envelope.emoji,
+        envelope.target_from_me ?? false,
+      );
+      return;
     }
     if (envelope.action === 'forward') {
-      throw new Error('forward action not yet implemented (B1 worker)');
+      // Also no publishSendResult: envelope.message_id is the SOURCE
+      // message, and the forwarded copy is a fresh WhatsApp message with no
+      // messages row of its own on this side.
+      await forwardMessage(envelope.to_phone_number, {
+        kind: envelope.kind,
+        text: envelope.text,
+        mediaS3Key: envelope.media_s3_key,
+        latitude: envelope.latitude,
+        longitude: envelope.longitude,
+      });
+      return;
     }
     await dispatchWithPacing(
       envelope.text,
@@ -134,6 +212,10 @@ export function makeOutboundDispatchHandler(
             kind: envelope.kind,
             text: envelope.text,
             mediaS3Key: envelope.media_s3_key,
+            latitude: envelope.latitude,
+            longitude: envelope.longitude,
+            quotedWaMessageId: envelope.quoted_wa_message_id,
+            quotedFromMe: envelope.quoted_from_me,
           });
           await publishSendResult({
             tenant_id: envelope.tenant_id,
@@ -306,6 +388,8 @@ async function main(log: Logger): Promise<void> {
     (message) => transport!.sendMessage(message),
     (t, c, waMessageId, newText) => transport!.editMessage(t, c, waMessageId, newText),
     (t, c, waMessageId) => transport!.deleteMessage(t, c, waMessageId),
+    (t, c, waMessageId, emoji, targetFromMe) => transport!.reactToMessage(t, c, waMessageId, emoji, targetFromMe),
+    (toPhoneNumber, content) => transport!.forwardMessage(toPhoneNumber, content),
     (result) => queue.publishSendResult(result),
   );
 
@@ -362,6 +446,10 @@ async function main(log: Logger): Promise<void> {
       );
 
       transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
+      // Delivery-status ticks and missed-call markers both flow back through
+      // existing queues (send-result and inbound respectively) - no new pipe.
+      transport.onMessageStatusUpdate(makeMessageStatusHandler((status) => queue.publishSendResult(status), tenantId));
+      transport.onMissedCall(makeMissedCallHandler((message) => queue.publishInbound(message), tenantId));
       transport.onConnectionEvent(async (event) => {
         if (event.state === 'linked') {
           everOpened = true;

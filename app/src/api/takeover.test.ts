@@ -46,6 +46,22 @@ describe('takeover', () => {
     expect(result).toEqual({ message_id: 'm1' });
   });
 
+  it('sendManualMessage includes quoted_message_id when replying to a message', async () => {
+    const client: ApiClient = {
+      get: jest.fn(),
+      post: jest.fn().mockResolvedValue({ message_id: 'm3' }),
+      patch: jest.fn(),
+      delete: jest.fn(),
+    };
+
+    await sendManualMessage(client, 'c1', 'oui 15h', 'quoted-1');
+
+    expect(client.post).toHaveBeenCalledWith('/conversations/c1/messages', {
+      text: 'oui 15h',
+      quoted_message_id: 'quoted-1',
+    });
+  });
+
   it('sendManualImageMessage posts kind, media_s3_key and caption to the messages endpoint', async () => {
     const client: ApiClient = {
       get: jest.fn(),

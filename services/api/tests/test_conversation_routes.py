@@ -93,6 +93,30 @@ def test_list_conversations_returns_customer_name_and_last_message(db_conn):
     assert result[0]["ai_status"] == "auto"
 
 
+def test_list_conversations_includes_phone_number_and_tags(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    customer_id = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO customers (id, tenant_id, phone_number, display_name, tags) "
+            "VALUES (%s, %s, '+33612345678', 'Jamal', %s)",
+            (customer_id, tenant_id, Jsonb(["regular"])),
+        )
+        db_conn.execute(
+            "INSERT INTO conversations (id, tenant_id, customer_id, active_language, last_message_at) "
+            "VALUES (%s, %s, %s, 'fr', now())",
+            (conversation_id, tenant_id, customer_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["phone_number"] == "+33612345678"
+    assert result[0]["tags"] == ["regular"]
+
+
 def test_list_conversations_orders_most_recent_first(db_conn):
     tenant_id = uuid.uuid4()
     _seed_tenant(db_conn, tenant_id)
@@ -160,6 +184,45 @@ def test_fetch_conversation_detail_returns_messages_in_order_and_no_pending_draf
     assert detail["ai_status"] == "auto"
     assert [m["content"] for m in detail["messages"]] == ["salut", "bonjour !"]
     assert detail["pending_draft"] is None
+
+
+def test_fetch_conversation_detail_exposes_status_quoted_and_reactions(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    now = datetime.now(timezone.utc)
+
+    customer_msg = uuid.uuid4()
+    agent_msg = uuid.uuid4()
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, wa_message_id, sent_at) "
+            "VALUES (%s, %s, %s, 'customer', 'text', 'dispo demain ?', 'wa-cust', %s)",
+            (customer_msg, tenant_id, conversation_id, now - timedelta(minutes=5)),
+        )
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, wa_message_id, "
+            "status, quoted_wa_message_id, sent_at) "
+            "VALUES (%s, %s, %s, 'agent', 'text', 'oui 15h', 'wa-agent', 'delivered', 'wa-cust', %s)",
+            (agent_msg, tenant_id, conversation_id, now),
+        )
+        db_conn.execute(
+            "INSERT INTO message_reactions (tenant_id, message_id, actor, emoji) VALUES (%s, %s, 'customer', '❤️')",
+            (tenant_id, agent_msg),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    by_id = {m["message_id"]: m for m in detail["messages"]}
+    agent = by_id[str(agent_msg)]
+    assert agent["status"] == "delivered"
+    assert agent["quoted_wa_message_id"] == "wa-cust"
+    assert agent["reactions"] == [{"actor": "customer", "emoji": "❤️"}]
+    # a message with no reactions gets an empty list, not null
+    assert by_id[str(customer_msg)]["reactions"] == []
+    assert by_id[str(customer_msg)]["status"] is None
 
 
 def test_fetch_conversation_detail_includes_pending_draft(db_conn):

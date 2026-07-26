@@ -4,6 +4,8 @@ import {
   computeBackoffMs,
   makeConnectionStatusHandler,
   makeInboundForwarder,
+  makeMessageStatusHandler,
+  makeMissedCallHandler,
   makeOutboundDispatchHandler,
   makePairingCodeHandler,
   makeQrCodeHandler,
@@ -11,9 +13,9 @@ import {
   reportedConnectionState,
   shouldReconnect,
 } from './index.js';
-import type { InboundEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
+import type { InboundEnvelope, MessageStatusEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
-import type { InboundMessage, OutboundMessage, QrCodeEvent } from './transport.js';
+import type { ForwardContent, InboundMessage, MessageStatusUpdate, MissedCallEvent, OutboundMessage, QrCodeEvent } from './transport.js';
 
 describe('makeInboundForwarder', () => {
   it('translates an InboundMessage into an InboundEnvelope and publishes it', async () => {
@@ -52,19 +54,50 @@ describe('makeInboundForwarder', () => {
     expect(published[0]?.media_s3_key).toBe('tenants/t1/inbound/wa1');
   });
 
-  it('does not forward reactions, which are not yet classified as a real kind', async () => {
+  it('forwards a customer reaction as kind=reaction with the emoji and the reaction/target ids', async () => {
     const published: InboundEnvelope[] = [];
     const forward = makeInboundForwarder(async (message) => {
       published.push(message);
     });
     await forward({
       tenantId: 't1',
-      waMessageId: 'wa1',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
       fromPhoneNumber: '+33600000001',
       kind: 'reaction',
+      text: '❤️',
       sentAt: '2026-01-01T00:00:00Z',
     });
-    expect(published).toEqual([]);
+    expect(published).toEqual([
+      {
+        tenant_id: 't1',
+        from_phone_number: '+33600000001',
+        wa_message_id: 'wa-target',
+        kind: 'reaction',
+        content: '❤️',
+        media_s3_key: undefined,
+        reaction_wa_message_id: 'wa-reaction',
+        sent_at: '2026-01-01T00:00:00Z',
+      },
+    ]);
+  });
+
+  it('forwards a reaction removal as an empty-string content', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
+      fromPhoneNumber: '+33600000001',
+      kind: 'reaction',
+      text: '',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]?.kind).toBe('reaction');
+    expect(published[0]?.content).toBe('');
   });
 });
 
@@ -242,12 +275,16 @@ describe('makeOutboundDispatchHandler', () => {
   function setup() {
     const calls: string[] = [];
     const sendResults: SendResultEnvelope[] = [];
+    const sentMessages: OutboundMessage[] = [];
+    const reactions: { tenantId: string; conversationId: string; waMessageId: string; emoji: string; targetFromMe: boolean }[] = [];
+    const forwards: { toPhoneNumber: string; content: ForwardContent }[] = [];
     const handle = makeOutboundDispatchHandler(
       async (tenantId, conversationId) => {
         calls.push(`typing:${tenantId}:${conversationId}`);
       },
       async (message: OutboundMessage) => {
         calls.push(`send:${message.conversationId}:${message.kind}:${message.text}:${message.mediaS3Key ?? ''}`);
+        sentMessages.push(message);
         return { waMessageId: 'wa1' };
       },
       async (tenantId, conversationId, waMessageId, newText) => {
@@ -256,12 +293,22 @@ describe('makeOutboundDispatchHandler', () => {
       async (tenantId, conversationId, waMessageId) => {
         calls.push(`delete:${tenantId}:${conversationId}:${waMessageId}`);
       },
+      async (tenantId, conversationId, waMessageId, emoji, targetFromMe) => {
+        calls.push(`react:${conversationId}:${waMessageId}:${emoji}:${targetFromMe}`);
+        reactions.push({ tenantId, conversationId, waMessageId, emoji, targetFromMe });
+        return { waMessageId: 'reaction-wa1' };
+      },
+      async (toPhoneNumber, content) => {
+        calls.push(`forward:${toPhoneNumber}:${content.kind}:${content.text ?? ''}`);
+        forwards.push({ toPhoneNumber, content });
+        return { waMessageId: 'forward-wa1' };
+      },
       async (result) => {
         sendResults.push(result);
       },
       { sleep: async () => {}, random: () => 0 },
     );
-    return { calls, sendResults, handle };
+    return { calls, sendResults, sentMessages, reactions, forwards, handle };
   }
 
   it('sends typing then the message for a send envelope, and publishes the send result', async () => {
@@ -321,5 +368,104 @@ describe('makeOutboundDispatchHandler', () => {
     await handle(envelope);
     expect(calls).toEqual(['delete:t1:c1:wa1']);
     expect(sendResults).toEqual([]);
+  });
+
+  it('reacts for a react envelope, without pacing and without a send-result', async () => {
+    const { calls, sendResults, reactions, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'react',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      wa_message_id: 'wa-target',
+      emoji: '❤️',
+      target_from_me: true,
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['react:c1:wa-target:❤️:true']);
+    expect(reactions).toEqual([{ tenantId: 't1', conversationId: 'c1', waMessageId: 'wa-target', emoji: '❤️', targetFromMe: true }]);
+    // Never a send-result: message_id is the target, not a new message row.
+    expect(sendResults).toEqual([]);
+  });
+
+  it('defaults target_from_me to false when the react envelope omits it (removal with empty emoji)', async () => {
+    const { reactions, handle } = setup();
+    await handle({ action: 'react', tenant_id: 't1', conversation_id: 'c1', message_id: 'm1', wa_message_id: 'wa-target', emoji: '' });
+    expect(reactions).toEqual([{ tenantId: 't1', conversationId: 'c1', waMessageId: 'wa-target', emoji: '', targetFromMe: false }]);
+  });
+
+  it('forwards source content to the destination number, without a send-result', async () => {
+    const { calls, sendResults, forwards, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'forward',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      wa_message_id: 'wa-src',
+      to_phone_number: '+33600000009',
+      kind: 'text',
+      text: 'à transférer',
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['forward:+33600000009:text:à transférer']);
+    expect(forwards).toEqual([{ toPhoneNumber: '+33600000009', content: { kind: 'text', text: 'à transférer', mediaS3Key: undefined, latitude: undefined, longitude: undefined } }]);
+    expect(sendResults).toEqual([]);
+  });
+
+  it('threads a reply: passes quoted_wa_message_id and quoted_from_me through to the send', async () => {
+    const { sentMessages, sendResults, handle } = setup();
+    await handle({
+      action: 'send',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      kind: 'text',
+      text: 'oui bien sûr',
+      quoted_wa_message_id: 'wa-quoted',
+      quoted_from_me: false,
+    });
+    expect(sentMessages[0]).toMatchObject({ quotedWaMessageId: 'wa-quoted', quotedFromMe: false });
+    expect(sendResults).toEqual([{ tenant_id: 't1', message_id: 'm1', wa_message_id: 'wa1' }]);
+  });
+
+  it('carries location coordinates through for a location send envelope', async () => {
+    const { sentMessages, handle } = setup();
+    await handle({
+      action: 'send',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      message_id: 'm1',
+      kind: 'location',
+      text: '',
+      latitude: 48.8566,
+      longitude: 2.3522,
+    });
+    expect(sentMessages[0]).toMatchObject({ kind: 'location', latitude: 48.8566, longitude: 2.3522 });
+  });
+});
+
+describe('makeMessageStatusHandler', () => {
+  it('publishes a MessageStatusEnvelope keyed by wa_message_id for the tenant', async () => {
+    const published: MessageStatusEnvelope[] = [];
+    const handle = makeMessageStatusHandler(async (status) => {
+      published.push(status);
+    }, 't1');
+    const update: MessageStatusUpdate = { tenantId: 't1', waMessageId: 'wa1', status: 'read' };
+    await handle(update);
+    expect(published).toEqual([{ tenant_id: 't1', wa_message_id: 'wa1', status: 'read' }]);
+  });
+});
+
+describe('makeMissedCallHandler', () => {
+  it('publishes a kind=system missed_call inbound envelope keyed by the call id', async () => {
+    const published: InboundEnvelope[] = [];
+    const handle = makeMissedCallHandler(async (message) => {
+      published.push(message);
+    }, 't1');
+    const event: MissedCallEvent = { tenantId: 't1', fromPhoneNumber: '+33600000000', callId: 'call-1', at: '2026-01-01T00:00:00Z' };
+    await handle(event);
+    expect(published).toEqual([
+      { tenant_id: 't1', from_phone_number: '+33600000000', wa_message_id: 'call-1', kind: 'system', content: 'missed_call', sent_at: '2026-01-01T00:00:00Z' },
+    ]);
   });
 });

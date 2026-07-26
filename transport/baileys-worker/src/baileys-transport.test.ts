@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BaileysTransport, type BaileysAuthState, type BaileysSendContent, type BaileysSocketLike, type DownloadMedia } from './baileys-transport.js';
+import {
+  BaileysTransport,
+  type BaileysAuthState,
+  type BaileysSendContent,
+  type BaileysSendOptions,
+  type BaileysSocketLike,
+  type DownloadMedia,
+} from './baileys-transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { MediaStore } from './media-store.js';
-import type { ConnectionEvent, InboundMessage, QrCodeEvent } from './transport.js';
+import type { ConnectionEvent, InboundMessage, MessageStatusUpdate, MissedCallEvent, QrCodeEvent } from './transport.js';
 
 class FakeMediaStore implements MediaStore {
   uploaded: { key: string; bytes: Buffer; contentType: string }[] = [];
@@ -20,14 +27,16 @@ class FakeMediaStore implements MediaStore {
 }
 
 class FakeBaileysSocket implements BaileysSocketLike {
-  sentMessages: { jid: string; content: BaileysSendContent }[] = [];
+  sentMessages: { jid: string; content: BaileysSendContent; options?: BaileysSendOptions }[] = [];
   presenceUpdates: { type: string; jid?: string }[] = [];
   pairingCodeRequests: string[] = [];
   pairingCodeResponse = 'ABCD1234';
   private handlers: Record<string, ((arg?: unknown) => void)[]> = {};
 
-  async sendMessage(jid: string, content: BaileysSendContent) {
-    this.sentMessages.push({ jid, content });
+  async sendMessage(jid: string, content: BaileysSendContent, options?: BaileysSendOptions) {
+    // Only record `options` when present so existing exact-match assertions
+    // (which expect just { jid, content }) stay green.
+    this.sentMessages.push(options ? { jid, content, options } : { jid, content });
     return { key: { id: `wa-${this.sentMessages.length}` } };
   }
 
@@ -240,6 +249,101 @@ describe('BaileysTransport inbound messages', () => {
     expect(received).toHaveLength(0);
   });
 
+  it('classifies an inbound customer reaction, keying it to the TARGET message id', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: {
+            reactionMessage: { key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-target', fromMe: true }, text: '❤️', senderTimestampMs: 1700000000000 },
+          },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: 'reaction',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
+      fromPhoneNumber: '+33600000002',
+      text: '❤️',
+      sentAt: '2023-11-14T22:13:20.000Z',
+    });
+  });
+
+  it('treats an empty reaction text as a removal and still forwards it', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'reaction', waMessageId: 'wa-target', text: '' });
+  });
+
+  it('ignores our own reactions (fromMe) so only customer reactions are captured', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: true },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '👍' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(0);
+  });
+
+  it('falls back to the message timestamp when the reaction has no senderTimestampMs', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '🙏' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]?.sentAt).toBe('2023-11-14T22:13:20.000Z');
+  });
+
   it('ignores messages with no recognizable content', async () => {
     const { socket, transport } = setup();
     const received: InboundMessage[] = [];
@@ -411,5 +515,180 @@ describe('BaileysTransport.deleteMessage', () => {
         content: { delete: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa1', fromMe: true } },
       },
     ]);
+  });
+});
+
+describe('BaileysTransport.reactToMessage', () => {
+  it('sends a react content keyed to the target message and returns the reaction id', async () => {
+    const { socket, transport } = setup();
+    const result = await transport.reactToMessage('tenant-1', 'c1', 'wa-target', '❤️', false);
+    expect(socket.sentMessages).toEqual([
+      {
+        jid: '33600000001@s.whatsapp.net',
+        content: { react: { text: '❤️', key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-target', fromMe: false } } },
+      },
+    ]);
+    expect(result.waMessageId).toBe('wa-1');
+  });
+
+  it('reacts to our own message with fromMe=true when targetFromMe is set', async () => {
+    const { socket, transport } = setup();
+    await transport.reactToMessage('tenant-1', 'c1', 'wa-mine', '👍', true);
+    expect(socket.sentMessages[0]?.content).toEqual({
+      react: { text: '👍', key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-mine', fromMe: true } },
+    });
+  });
+
+  it('removes a reaction by sending an empty emoji (Baileys removal semantics)', async () => {
+    const { socket, transport } = setup();
+    await transport.reactToMessage('tenant-1', 'c1', 'wa-target', '', false);
+    expect(socket.sentMessages[0]?.content).toEqual({
+      react: { text: '', key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-target', fromMe: false } },
+    });
+  });
+});
+
+describe('BaileysTransport.forwardMessage', () => {
+  it('resends text content to a jid built straight from the destination number', async () => {
+    const { socket, transport } = setup();
+    const result = await transport.forwardMessage('+33612345678', { kind: 'text', text: 'à transférer' });
+    expect(socket.sentMessages).toEqual([{ jid: '33612345678@s.whatsapp.net', content: { text: 'à transférer' } }]);
+    expect(result.waMessageId).toBe('wa-1');
+  });
+
+  it('resends image content, downloading the media for the forward', async () => {
+    const { socket, mediaStore, transport } = setup();
+    const bytes = Buffer.from('fwd-image');
+    mediaStore.downloadResponses.set('tenants/tenant-1/outbound/img1', bytes);
+    await transport.forwardMessage('+33612345678', { kind: 'image', text: 'photo', mediaS3Key: 'tenants/tenant-1/outbound/img1' });
+    expect(socket.sentMessages).toEqual([{ jid: '33612345678@s.whatsapp.net', content: { image: bytes, caption: 'photo' } }]);
+  });
+});
+
+describe('BaileysTransport reply/quote', () => {
+  it('attaches a reconstructed quoted message when quotedWaMessageId is set', async () => {
+    const { socket, transport } = setup();
+    await transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'text', text: 'oui', quotedWaMessageId: 'wa-quoted', quotedFromMe: false });
+    expect(socket.sentMessages).toEqual([
+      {
+        jid: '33600000001@s.whatsapp.net',
+        content: { text: 'oui' },
+        options: { quoted: { key: { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-quoted', fromMe: false }, message: { conversation: '' } } },
+      },
+    ]);
+  });
+
+  it('threads a reply to our own message with fromMe=true on the quoted key', async () => {
+    const { socket, transport } = setup();
+    await transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'text', text: 'suite', quotedWaMessageId: 'wa-mine', quotedFromMe: true });
+    expect(socket.sentMessages[0]?.options?.quoted?.key.fromMe).toBe(true);
+  });
+});
+
+describe('BaileysTransport.sendMessage location', () => {
+  it('sends a location message with degrees coordinates', async () => {
+    const { socket, transport } = setup();
+    const result = await transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'location', latitude: 48.8566, longitude: 2.3522 });
+    expect(socket.sentMessages).toEqual([
+      { jid: '33600000001@s.whatsapp.net', content: { location: { degreesLatitude: 48.8566, degreesLongitude: 2.3522 } } },
+    ]);
+    expect(result.waMessageId).toBe('wa-1');
+  });
+
+  it('throws when a location message is missing coordinates', async () => {
+    const { transport } = setup();
+    await expect(transport.sendMessage({ tenantId: 'tenant-1', conversationId: 'c1', kind: 'location' })).rejects.toThrow();
+  });
+});
+
+describe('BaileysTransport delivery status (messages.update)', () => {
+  it.each([
+    [2, 'sent'],
+    [3, 'delivered'],
+    [4, 'read'],
+    [5, 'read'],
+    [0, 'failed'],
+  ] as const)('maps Baileys status %i on a fromMe message to %s', async (baileysStatus, expected) => {
+    const { socket, transport } = setup();
+    const updates: MessageStatusUpdate[] = [];
+    transport.onMessageStatusUpdate(async (u) => {
+      updates.push(u);
+    });
+    socket.emit('messages.update', [{ key: { id: 'wa1', fromMe: true }, update: { status: baileysStatus } }]);
+    await flushMicrotasks();
+    expect(updates).toEqual([{ tenantId: 'tenant-1', waMessageId: 'wa1', status: expected }]);
+  });
+
+  it('ignores a PENDING (1) status and updates with no status at all', async () => {
+    const { socket, transport } = setup();
+    const updates: MessageStatusUpdate[] = [];
+    transport.onMessageStatusUpdate(async (u) => {
+      updates.push(u);
+    });
+    socket.emit('messages.update', [
+      { key: { id: 'wa1', fromMe: true }, update: { status: 1 } },
+      { key: { id: 'wa2', fromMe: true }, update: {} },
+    ]);
+    await flushMicrotasks();
+    expect(updates).toEqual([]);
+  });
+
+  it('ignores status updates on inbound messages (not fromMe) - those ticks are not ours', async () => {
+    const { socket, transport } = setup();
+    const updates: MessageStatusUpdate[] = [];
+    transport.onMessageStatusUpdate(async (u) => {
+      updates.push(u);
+    });
+    socket.emit('messages.update', [{ key: { id: 'wa1', fromMe: false }, update: { status: 4 } }]);
+    await flushMicrotasks();
+    expect(updates).toEqual([]);
+  });
+});
+
+describe('BaileysTransport call events', () => {
+  it.each(['timeout', 'reject'] as const)('reports a missed call for a %s call', async (status) => {
+    const { socket, transport } = setup();
+    const calls: MissedCallEvent[] = [];
+    transport.onMissedCall(async (e) => {
+      calls.push(e);
+    });
+    socket.emit('call', [{ id: 'call-1', from: '33600000002@s.whatsapp.net', status }]);
+    await flushMicrotasks();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ tenantId: 'tenant-1', fromPhoneNumber: '+33600000002', callId: 'call-1' });
+  });
+
+  it.each(['offer', 'ringing', 'accept'] as const)('ignores the non-terminal/answered %s call state', async (status) => {
+    const { socket, transport } = setup();
+    const calls: MissedCallEvent[] = [];
+    transport.onMissedCall(async (e) => {
+      calls.push(e);
+    });
+    socket.emit('call', [{ id: 'call-1', from: '33600000002@s.whatsapp.net', status }]);
+    await flushMicrotasks();
+    expect(calls).toEqual([]);
+  });
+
+  it('drops a missed call and reports an error when the caller jid resolves to no phone number', async () => {
+    const errors: { context: string; error: unknown }[] = [];
+    const socket = new FakeBaileysSocket();
+    const transport = new BaileysTransport(
+      'tenant-1',
+      { creds: {}, keys: {} } as BaileysAuthState,
+      () => socket,
+      new FakeDirectory('+33600000001'),
+      new FakeMediaStore(),
+      async () => null,
+      async () => {},
+      (context, error) => errors.push({ context, error }),
+    );
+    const calls: MissedCallEvent[] = [];
+    transport.onMissedCall(async (e) => {
+      calls.push(e);
+    });
+    socket.emit('call', [{ id: 'call-1', from: '150800730968071@lid', status: 'timeout' }]);
+    await flushMicrotasks();
+    expect(calls).toEqual([]);
+    expect(errors[0]?.context).toBe('resolve missed-call phone number');
   });
 });

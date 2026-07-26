@@ -7,8 +7,10 @@ import * as ImagePicker from 'expo-image-picker';
 import { Linking, Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { searchCustomers } from '../api/customer';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { deleteMessage, editMessage } from '../api/messageActions';
+import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
@@ -18,6 +20,8 @@ jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
 jest.mock('../api/takeover');
 jest.mock('../api/messageActions');
+jest.mock('../api/messageExtras');
+jest.mock('../api/customer');
 jest.mock('../api/media');
 jest.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: jest.fn(),
@@ -264,7 +268,7 @@ describe('ConversationScreen', () => {
       fireEvent.press(screen.getByLabelText('Send'));
     });
 
-    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way'));
+    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'On my way', undefined));
     expect(input.props.value).toBe('');
   });
 
@@ -677,5 +681,256 @@ describe('ConversationScreen', () => {
     });
 
     expect(requestMediaUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('renders per-message status ticks: single for sent, double for delivered/read, Failed for failed', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'agent', kind: 'text', content: 'un', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: null, status: 'sent', quoted_wa_message_id: null, reactions: [] },
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'deux', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null, media_url: null, status: 'read', quoted_wa_message_id: null, reactions: [] },
+        { message_id: 'm3', author: 'agent', kind: 'text', content: 'trois', sent_at: '2026-01-01T10:02:00Z', wa_message_id: 'wa3', deleted_at: null, media_url: null, status: 'failed', quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('un')).toBeTruthy());
+    expect(screen.getByText('✓')).toBeTruthy();
+    expect(screen.getByText('✓✓')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
+  });
+
+  it('renders reaction badges on a bubble from reactions[], grouping duplicates with a count', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        {
+          message_id: 'm1',
+          author: 'agent',
+          kind: 'text',
+          content: 'merci !',
+          sent_at: '2026-01-01T10:00:00Z',
+          wa_message_id: 'wa1',
+          deleted_at: null,
+          media_url: null,
+          status: 'read',
+          quoted_wa_message_id: null,
+          reactions: [
+            { actor: 'customer', emoji: '❤️' },
+            { actor: 'agent', emoji: '❤️' },
+          ],
+        },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('merci !')).toBeTruthy());
+    expect(screen.getByText('❤️')).toBeTruthy();
+    // Two identical reactions collapse to one badge with a count of 2.
+    expect(screen.getByText('2')).toBeTruthy();
+  });
+
+  it('renders a missed-call card for a system/missed_call row', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'system', content: 'missed_call', sent_at: '2026-01-01T13:50:00Z', wa_message_id: null, deleted_at: null, media_url: null, status: null, quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('Missed call')).toBeTruthy());
+  });
+
+  it('renders a location message as a card that opens the maps app on tap', async () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'location', content: '48.8566,2.3522', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: null, status: null, quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('48.8566, 2.3522')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('48.8566, 2.3522'));
+    });
+    expect(openUrlSpy).toHaveBeenCalledWith('https://maps.google.com/?q=48.8566,2.3522');
+    openUrlSpy.mockRestore();
+  });
+
+  it('reacting to a message from the actions sheet calls reactToMessage; tapping the active emoji removes it', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null, media_url: null, status: 'read', quoted_wa_message_id: null, reactions: [{ actor: 'agent', emoji: '❤️' }] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (reactToMessage as jest.Mock).mockResolvedValue({ status: 'reacted', emoji: '' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    // The active (agent) reaction is ❤️, so tapping it removes it (empty emoji).
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('React ❤️'));
+    });
+    await waitFor(() => expect(reactToMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', ''));
+
+    // Tapping a different emoji reacts with that emoji.
+    (reactToMessage as jest.Mock).mockClear();
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('React 👍'));
+    });
+    await waitFor(() => expect(reactToMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '👍'));
+  });
+
+  it('replying stages a quote preview and sends with quoted_message_id', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'quel horaire ?', sent_at: '2026-01-01T10:00:00Z', wa_message_id: 'wa1', deleted_at: null, media_url: null, status: null, quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (sendManualMessage as jest.Mock).mockResolvedValue({ message_id: 'm2' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('quel horaire ?')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m1'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Reply'));
+    });
+
+    // The composer now shows a cancel-reply affordance for the staged quote.
+    await waitFor(() => expect(screen.getByLabelText('Cancel reply')).toBeTruthy());
+
+    const input = screen.getByPlaceholderText('Message… (typing takes over)');
+    await act(async () => {
+      fireEvent.changeText(input, 'à 15h');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Send'));
+    });
+
+    await waitFor(() => expect(sendManualMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'à 15h', 'm1'));
+  });
+
+  it('forwarding a message to a typed E.164 number calls forwardMessage', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'voici l\'adresse', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null, media_url: null, status: 'read', quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (searchCustomers as jest.Mock).mockResolvedValue([]);
+    (forwardMessage as jest.Mock).mockResolvedValue({ status: 'forwarded', to_phone_number: '+33611223344' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText("voici l'adresse")).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Forward'));
+    });
+
+    const search = await screen.findByPlaceholderText('Search contacts');
+    await act(async () => {
+      fireEvent.changeText(search, '+33611223344');
+    });
+    // A valid E.164 entry offers a direct forward button showing the number.
+    await waitFor(() => expect(screen.getByText('Forward')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('+33611223344'));
+    });
+
+    await waitFor(() => expect(forwardMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '+33611223344'));
+  });
+
+  it('forwarding a message to a searched contact calls forwardMessage with their number', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'a demain', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null, media_url: null, status: 'read', quoted_wa_message_id: null, reactions: [] },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (searchCustomers as jest.Mock).mockResolvedValue([{ customer_id: 'cust9', display_name: 'Sofia', phone_number: '+33600000025' }]);
+    (forwardMessage as jest.Mock).mockResolvedValue({ status: 'forwarded', to_phone_number: '+33600000025' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('a demain')).toBeTruthy());
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Forward'));
+    });
+
+    const search = await screen.findByPlaceholderText('Search contacts');
+    await act(async () => {
+      fireEvent.changeText(search, 'Sof');
+    });
+    const contact = await screen.findByText('Sofia');
+    await act(async () => {
+      fireEvent.press(contact);
+    });
+
+    await waitFor(() => expect(forwardMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '+33600000025'));
   });
 });

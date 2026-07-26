@@ -18,7 +18,19 @@ import makeWASocket, {
   type SignalKeyStore,
   type WAMessage,
 } from '@whiskeysockets/baileys';
-import type { ConnectionEvent, ConnectionState, InboundMessage, MessageKind, OutboundMessage, QrCodeEvent, Transport } from './transport.js';
+import type {
+  ConnectionEvent,
+  ConnectionState,
+  ForwardContent,
+  InboundMessage,
+  MessageDeliveryStatus,
+  MessageKind,
+  MessageStatusUpdate,
+  MissedCallEvent,
+  OutboundMessage,
+  QrCodeEvent,
+  Transport,
+} from './transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { MediaStore } from './media-store.js';
 
@@ -37,18 +49,52 @@ export type BaileysSendContent =
   | { text: string }
   | { text: string; edit: BaileysMessageKeyLike }
   | { delete: BaileysMessageKeyLike }
-  | { image: Buffer; caption?: string };
+  | { image: Buffer; caption?: string }
+  | { react: { text: string; key: BaileysMessageKeyLike } }
+  | { location: { degreesLatitude: number; degreesLongitude: number } };
+
+// A minimal stand-in for a Baileys WAMessage, enough to reconstruct the
+// `quoted` context (its key threads the reply to the right stanza). We hold
+// no message store, so the quoted body is left empty - see buildQuoted.
+export interface BaileysMessageLike {
+  key: BaileysMessageKeyLike;
+  message: Record<string, unknown>;
+}
+
+export interface BaileysSendOptions {
+  quoted?: BaileysMessageLike;
+}
+
+// One entry of a Baileys `messages.update` batch: a delivery/read receipt
+// for a message, keyed by its wa id. `status` is Baileys' numeric enum
+// (proto.WebMessageInfo.Status): 0 ERROR, 1 PENDING, 2 SERVER_ACK,
+// 3 DELIVERY_ACK, 4 READ, 5 PLAYED.
+export interface BaileysMessageUpdate {
+  key?: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null };
+  update?: { status?: number | null };
+}
+
+// One entry of a Baileys `call` batch. `status` walks 'offer' -> 'ringing'
+// -> terminal ('timeout' | 'reject' | 'accept'). The receptionist never
+// accepts, so a call resolves to 'timeout' (unanswered) or 'reject'.
+export interface BaileysCallEvent {
+  id: string;
+  from: string;
+  status: string;
+}
 
 export type DownloadMedia = (raw: unknown) => Promise<{ bytes: Buffer; contentType: string } | null>;
 
 export interface BaileysSocketLike {
-  sendMessage(jid: string, content: BaileysSendContent): Promise<{ key: { id?: string | null } } | undefined>;
+  sendMessage(jid: string, content: BaileysSendContent, options?: BaileysSendOptions): Promise<{ key: { id?: string | null } } | undefined>;
   sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
   requestPairingCode(phoneNumber: string): Promise<string>;
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
+    on(event: 'messages.update', handler: (updates: BaileysMessageUpdate[]) => void): void;
     on(event: 'connection.update', handler: (arg: BaileysConnectionUpdate) => void): void;
     on(event: 'creds.update', handler: () => void): void;
+    on(event: 'call', handler: (calls: BaileysCallEvent[]) => void): void;
   };
 }
 
@@ -60,11 +106,26 @@ export interface BaileysConnectionUpdate {
 
 export type SocketFactory = (authState: BaileysAuthState) => BaileysSocketLike;
 
+// The common content shape sendContentToJid can dispatch: an OutboundMessage
+// (send/reply) or a ForwardContent both satisfy it. The quoted fields are
+// optional, so ForwardContent (which has none) is assignable too.
+interface SendableContent {
+  kind: MessageKind;
+  text?: string;
+  mediaS3Key?: string;
+  latitude?: number;
+  longitude?: number;
+  quotedWaMessageId?: string;
+  quotedFromMe?: boolean;
+}
+
 export class BaileysTransport implements Transport {
   private readonly socket: BaileysSocketLike;
   private inboundHandler?: (message: InboundMessage) => Promise<void>;
   private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
   private qrHandler?: (event: QrCodeEvent) => Promise<void>;
+  private messageStatusHandler?: (update: MessageStatusUpdate) => Promise<void>;
+  private missedCallHandler?: (event: MissedCallEvent) => Promise<void>;
 
   constructor(
     private readonly tenantId: string,
@@ -87,23 +148,76 @@ export class BaileysTransport implements Transport {
       void this.onAuthStateUpdate(this.authState).catch((error) => this.onError('persist auth state (creds.update)', error));
     });
     this.socket.ev.on('messages.upsert', (arg) => this.handleInboundUpsert(arg));
+    this.socket.ev.on('messages.update', (updates) => this.handleMessagesUpdate(updates));
     this.socket.ev.on('connection.update', (arg) => this.handleConnectionUpdate(arg));
+    this.socket.ev.on('call', (calls) => this.handleCallEvents(calls));
   }
 
   async sendMessage(message: OutboundMessage): Promise<{ waMessageId: string }> {
     const jid = await this.jidFor(message.tenantId, message.conversationId);
-    if (message.kind === 'text') {
-      if (!message.text) throw new Error('text message missing text');
-      const result = await this.socket.sendMessage(jid, { text: message.text });
+    return this.sendContentToJid(jid, message);
+  }
+
+  // Sends a message's content to an already-resolved jid. Shared by the
+  // normal send path (jid resolved from a conversation) and forward (jid
+  // built straight from a destination phone number).
+  private async sendContentToJid(jid: string, content: SendableContent): Promise<{ waMessageId: string }> {
+    const options = content.quotedWaMessageId
+      ? { quoted: this.buildQuoted(jid, content.quotedWaMessageId, content.quotedFromMe ?? false) }
+      : undefined;
+    if (content.kind === 'text') {
+      if (!content.text) throw new Error('text message missing text');
+      const result = await this.socket.sendMessage(jid, { text: content.text }, options);
       return { waMessageId: result?.key.id ?? '' };
     }
-    if (message.kind === 'image') {
-      if (!message.mediaS3Key) throw new Error('image message missing mediaS3Key');
-      const bytes = await this.mediaStore.download(message.mediaS3Key);
-      const result = await this.socket.sendMessage(jid, { image: bytes, caption: message.text });
+    if (content.kind === 'image') {
+      if (!content.mediaS3Key) throw new Error('image message missing mediaS3Key');
+      const bytes = await this.mediaStore.download(content.mediaS3Key);
+      const result = await this.socket.sendMessage(jid, { image: bytes, caption: content.text }, options);
       return { waMessageId: result?.key.id ?? '' };
     }
-    throw new Error(`unsupported outbound message kind for this pass: ${message.kind}`);
+    if (content.kind === 'location') {
+      if (content.latitude === undefined || content.longitude === undefined) {
+        throw new Error('location message missing latitude/longitude');
+      }
+      const result = await this.socket.sendMessage(
+        jid,
+        { location: { degreesLatitude: content.latitude, degreesLongitude: content.longitude } },
+        options,
+      );
+      return { waMessageId: result?.key.id ?? '' };
+    }
+    throw new Error(`unsupported outbound message kind for this pass: ${content.kind}`);
+  }
+
+  // Builds the minimal WAMessage Baileys needs to thread a reply. We keep no
+  // message store, so only the key (remoteJid + id + fromMe) is real and the
+  // quoted body is empty; WhatsApp still threads the reply by stanza id, but
+  // the inline quoted-text preview may be blank until a store is added.
+  private buildQuoted(jid: string, quotedWaMessageId: string, fromMe: boolean): BaileysMessageLike {
+    return { key: { remoteJid: jid, id: quotedWaMessageId, fromMe }, message: { conversation: '' } };
+  }
+
+  async reactToMessage(
+    tenantId: string,
+    conversationId: string,
+    waMessageId: string,
+    emoji: string,
+    targetFromMe: boolean,
+  ): Promise<{ waMessageId: string }> {
+    const jid = await this.jidFor(tenantId, conversationId);
+    // Baileys treats an empty emoji as a reaction removal - no special path.
+    const result = await this.socket.sendMessage(jid, {
+      react: { text: emoji, key: { remoteJid: jid, id: waMessageId, fromMe: targetFromMe } },
+    });
+    return { waMessageId: result?.key.id ?? '' };
+  }
+
+  async forwardMessage(toPhoneNumber: string, content: ForwardContent): Promise<{ waMessageId: string }> {
+    // The destination is an arbitrary number, not a conversation, so the jid
+    // comes straight from it rather than through the directory.
+    const jid = phoneNumberToJid(toPhoneNumber);
+    return this.sendContentToJid(jid, content);
   }
 
   async sendTyping(tenantId: string, conversationId: string): Promise<void> {
@@ -131,6 +245,14 @@ export class BaileysTransport implements Transport {
 
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void {
     this.qrHandler = handler;
+  }
+
+  onMessageStatusUpdate(handler: (update: MessageStatusUpdate) => Promise<void>): void {
+    this.messageStatusHandler = handler;
+  }
+
+  onMissedCall(handler: (event: MissedCallEvent) => Promise<void>): void {
+    this.missedCallHandler = handler;
   }
 
   async requestPairingCode(phoneNumber: string): Promise<string> {
@@ -207,6 +329,28 @@ export class BaileysTransport implements Transport {
     }
     const content = raw.message ?? {};
 
+    // Inbound reaction: the customer reacted to a message. Baileys delivers
+    // it as a messages.upsert whose message is a reactionMessage. The id that
+    // matters is the TARGET being reacted to (reactionMessage.key.id), NOT
+    // this reaction's own id (raw.key.id) - agent_runner keys the reaction
+    // off the target. An empty text is WhatsApp's "reaction removed" signal.
+    if (content.reactionMessage) {
+      const targetId = content.reactionMessage.key?.id;
+      if (!targetId) {
+        this.onError('resolve inbound reaction target', new Error('reactionMessage has no target key id'));
+        return null;
+      }
+      return {
+        tenantId: this.tenantId,
+        waMessageId: targetId,
+        reactionWaMessageId: waMessageId,
+        fromPhoneNumber,
+        kind: 'reaction',
+        text: content.reactionMessage.text ?? '',
+        sentAt: reactionTimestampToIso(content.reactionMessage.senderTimestampMs) ?? sentAt,
+      };
+    }
+
     const kind = classifyKind(content);
     if (!kind) return null;
 
@@ -237,6 +381,63 @@ export class BaileysTransport implements Transport {
       const statusCode = arg.lastDisconnect?.error?.output?.statusCode;
       void this.connectionHandler?.({ tenantId: this.tenantId, state, at: new Date().toISOString(), statusCode });
     }
+  }
+
+  // Delivery/read receipts. Baileys emits these for messages WE sent, so we
+  // gate on key.fromMe: a status change on an inbound message is not a tick
+  // we own. PENDING (and any unmapped status) is skipped - there is nothing
+  // to report until the server acknowledges.
+  private handleMessagesUpdate(updates: BaileysMessageUpdate[]): void {
+    for (const update of updates) {
+      if (!update.key?.fromMe) continue;
+      const rawStatus = update.update?.status;
+      if (rawStatus === undefined || rawStatus === null) continue;
+      const status = toMessageStatus(rawStatus);
+      if (!status) continue;
+      const waMessageId = update.key.id;
+      if (!waMessageId) continue;
+      void this.messageStatusHandler?.({ tenantId: this.tenantId, waMessageId, status }).catch((error) =>
+        this.onError('publish message status', error),
+      );
+    }
+  }
+
+  // Inbound calls. The receptionist never answers, so a call resolves to
+  // 'timeout' (unanswered) or 'reject'; either is recorded as a missed call.
+  // The pre-terminal 'offer'/'ringing' states are ignored so exactly one
+  // missed-call row is produced per call.
+  private handleCallEvents(calls: BaileysCallEvent[]): void {
+    for (const call of calls) {
+      if (call.status !== 'timeout' && call.status !== 'reject') continue;
+      const fromPhoneNumber = resolvePhoneNumber(call.from, undefined);
+      if (!fromPhoneNumber) {
+        this.onError('resolve missed-call phone number', new Error(`no phone number available for call from ${call.from}`));
+        continue;
+      }
+      void this.missedCallHandler?.({ tenantId: this.tenantId, fromPhoneNumber, callId: call.id, at: new Date().toISOString() }).catch(
+        (error) => this.onError('publish missed call', error),
+      );
+    }
+  }
+}
+
+// Baileys' numeric message status (proto.WebMessageInfo.Status) mapped to
+// our delivery-status strings. ERROR -> failed; SERVER_ACK -> sent;
+// DELIVERY_ACK -> delivered; READ/PLAYED -> read. PENDING (1) and anything
+// unrecognised map to null (nothing to report yet).
+function toMessageStatus(status: number): MessageDeliveryStatus | null {
+  switch (status) {
+    case 0:
+      return 'failed';
+    case 2:
+      return 'sent';
+    case 3:
+      return 'delivered';
+    case 4:
+    case 5:
+      return 'read';
+    default:
+      return null;
   }
 }
 
@@ -279,8 +480,25 @@ interface RawBaileysMessage {
     imageMessage?: { mimetype?: string; caption?: string };
     audioMessage?: { mimetype?: string };
     documentMessage?: { mimetype?: string; caption?: string };
+    // A customer reacting to a message: `key.id` is the TARGET message,
+    // `text` is the emoji ('' = removed), `senderTimestampMs` is when they
+    // reacted (milliseconds; may arrive as a Long-like value).
+    reactionMessage?: {
+      key?: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null };
+      text?: string;
+      senderTimestampMs?: number | string | null;
+    };
   } | null;
   messageTimestamp?: number | string | null;
+}
+
+// A reaction's own millisecond timestamp -> ISO, or undefined when absent or
+// unparseable (the caller then falls back to the message-level sent time).
+function reactionTimestampToIso(ms?: number | string | null): string | undefined {
+  if (ms === undefined || ms === null) return undefined;
+  const millis = Number(ms);
+  if (!Number.isFinite(millis) || millis <= 0) return undefined;
+  return new Date(millis).toISOString();
 }
 
 function classifyKind(content: NonNullable<RawBaileysMessage['message']>): MessageKind | null {

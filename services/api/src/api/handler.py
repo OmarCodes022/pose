@@ -56,6 +56,7 @@ from .flow_routes import (
     handle_update_flow_step_request,
 )
 from .media_routes import PresignPut, handle_create_media_upload_url_request
+from .message_action_routes import handle_forward_message_request, handle_react_message_request
 from .message_edit_routes import handle_delete_message_request, handle_edit_message_request
 from .notify import NotifSender
 from .onboarding_routes import handle_create_tenant_request
@@ -118,6 +119,10 @@ def route_request(
         if presign_put is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
         return handle_create_media_upload_url_request(conn, presign_put, event)
+    if method == "POST" and path.endswith("/react"):
+        return handle_react_message_request(conn, outbound_sender, notif_sender, event)
+    if method == "POST" and path.endswith("/forward"):
+        return handle_forward_message_request(conn, outbound_sender, notif_sender, event)
     if method == "POST" and path.endswith("/messages"):
         return handle_send_manual_message_request(conn, outbound_sender, notif_sender, event)
     if method == "PATCH" and "/messages/" in path:
