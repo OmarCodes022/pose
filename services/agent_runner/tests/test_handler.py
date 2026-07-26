@@ -371,6 +371,160 @@ def test_process_message_routes_a_missed_call_to_a_system_row(db_conn):
     assert row == ("system", "missed_call")
 
 
+def _owner_message(tenant_id, wa_message_id="wa-owner-1", content="je vous rappelle demain", from_phone_number="+33600000001"):
+    return {
+        "tenant_id": str(tenant_id),
+        "from_phone_number": from_phone_number,
+        "wa_message_id": wa_message_id,
+        "kind": "text",
+        "content": content,
+        "from_me": True,
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def test_process_message_records_owner_sent_message_as_provider_without_ai(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    fake_client = FakeConverseClient("unused")
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=fake_client,
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: (_ for _ in ()).throw(AssertionError("owner-sent must not trigger a reply")),
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    result = process_message(_owner_message(tenant_id), deps)
+
+    assert result["status"] == "owner_sent_recorded"
+    assert fake_client.calls == 0
+    assert [e for _, e, _ in notified] == ["message_created"]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT author, kind, content FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-owner-1'", (tenant_id,)
+        ).fetchone()
+    assert row == ("provider", "text", "je vous rappelle demain")
+
+
+def test_owner_sent_message_bumps_recency_but_not_unread(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE conversations SET unread_count = 3 WHERE tenant_id = %s AND id = %s", (tenant_id, conversation_id)
+        )
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    process_message(_owner_message(tenant_id), deps)
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT unread_count, last_message_at FROM conversations WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        ).fetchone()
+    assert row[0] == 3
+    assert row[1] is not None
+
+
+def test_owner_sent_dedupes_poses_own_send_recorded_by_wa_message_id(db_conn):
+    # posé sent this; its send-result already stamped the wa id onto the
+    # 'agent' row. The fromMe echo carrying the same wa id must not duplicate.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'wa-pose-1', 'agent', 'text', 'Bonjour', now())",
+            (tenant_id, conversation_id),
+        )
+
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    result = process_message(_owner_message(tenant_id, wa_message_id="wa-pose-1", content="Bonjour"), deps)
+
+    assert result["status"] == "owner_sent_duplicate"
+    assert notified == []
+    with tenant_scope(db_conn, tenant_id):
+        rows = db_conn.execute(
+            "SELECT author FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-pose-1'", (tenant_id,)
+        ).fetchall()
+    assert rows == [("agent",)]
+
+
+def test_owner_sent_dedupes_poses_send_before_send_result_records_wa_id(db_conn):
+    # The race: posé's 'agent' row exists but its wa id is not filled in yet
+    # (send-result queue in flight). The fromMe echo, carrying a different id,
+    # must still be recognized as posé's own send by recent matching content.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'agent', 'text', 'Merci a vous', now())",
+            (tenant_id, conversation_id),
+        )
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    result = process_message(_owner_message(tenant_id, wa_message_id="wa-echo", content="Merci a vous"), deps)
+
+    assert result["status"] == "owner_sent_duplicate"
+    with tenant_scope(db_conn, tenant_id):
+        provider_count = db_conn.execute(
+            "SELECT count(*) FROM messages WHERE tenant_id = %s AND author = 'provider'", (tenant_id,)
+        ).fetchone()[0]
+    assert provider_count == 0
+
+
+def test_owner_sent_message_records_when_content_matches_an_already_id_agent_row(db_conn):
+    # A genuine owner message that happens to repeat old agent text still
+    # records: the content guard only fires on agent rows with a NULL wa id
+    # (the in-flight window), not on a fully-recorded past send.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'wa-past', 'agent', 'text', 'A bientot', now())",
+            (tenant_id, conversation_id),
+        )
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    result = process_message(_owner_message(tenant_id, wa_message_id="wa-owner-2", content="A bientot"), deps)
+
+    assert result["status"] == "owner_sent_recorded"
+    with tenant_scope(db_conn, tenant_id):
+        author = db_conn.execute(
+            "SELECT author FROM messages WHERE tenant_id = %s AND wa_message_id = 'wa-owner-2'", (tenant_id,)
+        ).fetchone()[0]
+    assert author == "provider"
+
+
 def test_process_send_result_records_delivery_status_by_wa_message_id(db_conn):
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)

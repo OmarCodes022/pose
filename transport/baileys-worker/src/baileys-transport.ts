@@ -287,7 +287,14 @@ export class BaileysTransport implements Transport {
   }
 
   private async fromBaileysMessage(raw: RawBaileysMessage): Promise<InboundMessage | null> {
-    if (raw.key?.fromMe) return null;
+    // fromMe is a message the OWNER sent from their own WhatsApp app. We used
+    // to drop every one; instead we forward normal chat messages so posé
+    // records the owner's side of the conversation (agent_runner stores them
+    // as author='provider' and dedupes posé's own echoes). Reactions, delivery
+    // receipts and calls the owner makes keep their existing fromMe handling
+    // (reactions dropped below, receipts via messages.update, calls via 'call')
+    // so B1 does not regress.
+    const fromMe = raw.key?.fromMe ?? false;
     const remoteJid = raw.key?.remoteJid;
     if (!remoteJid) return null;
 
@@ -335,6 +342,10 @@ export class BaileysTransport implements Transport {
     // this reaction's own id (raw.key.id) - agent_runner keys the reaction
     // off the target. An empty text is WhatsApp's "reaction removed" signal.
     if (content.reactionMessage) {
+      // The owner's OWN reactions (fromMe) are not ingested here - reacting is
+      // handled through the outbound react path, so forwarding them would
+      // double-count. Only a customer's reaction reaches message_reactions.
+      if (fromMe) return null;
       const targetId = content.reactionMessage.key?.id;
       if (!targetId) {
         this.onError('resolve inbound reaction target', new Error('reactionMessage has no target key id'));
@@ -356,12 +367,12 @@ export class BaileysTransport implements Transport {
 
     if (kind === 'text') {
       const text = content.conversation ?? content.extendedTextMessage?.text;
-      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt };
+      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, sentAt, fromMe };
     }
 
     const mediaS3Key = await this.downloadAndStoreInboundMedia(raw, waMessageId);
     const caption = kind === 'image' ? content.imageMessage?.caption : kind === 'document' ? content.documentMessage?.caption : undefined;
-    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, sentAt };
+    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, sentAt, fromMe };
   }
 
   private async downloadAndStoreInboundMedia(raw: RawBaileysMessage, waMessageId: string): Promise<string | undefined> {

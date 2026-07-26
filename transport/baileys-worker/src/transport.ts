@@ -76,6 +76,12 @@ export interface InboundMessage {
   text?: string;
   mediaS3Key?: string;
   sentAt: string; // ISO 8601
+  // True when this is a message the OWNER sent from their own WhatsApp app
+  // (Baileys key.fromMe), not a customer inbound. Forwarded so posé records
+  // the owner's side of the conversation (author='provider'); agent_runner
+  // must NOT run the AI for it and must dedupe posé's own sends. Only ever
+  // set for normal chat messages - reactions/status/receipts stay filtered.
+  fromMe?: boolean;
 }
 
 export type ConnectionState = 'linked' | 'connecting' | 'disconnected' | 'banned';

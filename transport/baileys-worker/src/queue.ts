@@ -44,6 +44,13 @@ export interface InboundEnvelope {
   // A reaction's own message id (agent_runner stores it in
   // message_reactions.wa_message_id). Only present for kind='reaction'.
   reaction_wa_message_id?: string;
+  // True when the OWNER sent this from their own WhatsApp app (key.fromMe),
+  // rather than a customer inbound. agent_runner records it with
+  // author='provider', skips the AI reply, and dedupes posé's own sends
+  // (which are also fromMe) by wa_message_id / recent content. Absent (or
+  // false) for ordinary customer messages. Only set for normal chat
+  // messages - reactions/status/missed-calls keep their own fromMe handling.
+  from_me?: boolean;
   sent_at: string;
 }
 
