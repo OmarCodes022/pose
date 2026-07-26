@@ -32,6 +32,7 @@ import type {
   Transport,
 } from './transport.js';
 import type { ConversationDirectory } from './directory.js';
+import type { Logger } from './log.js';
 import type { MediaStore } from './media-store.js';
 
 export interface BaileysAuthState {
@@ -142,6 +143,11 @@ export class BaileysTransport implements Transport {
     // whole job is to not lose messages. main() routes these to its
     // structured logger.
     private readonly onError: (context: string, error: unknown) => void = () => {},
+    // Structured logger for observable, non-error events (e.g. every reaction
+    // send/removal - see reactToMessage). Optional and no-op by default so
+    // tests that do not care about logs construct the transport unchanged;
+    // main() passes the tenant-scoped child logger so these land in CloudWatch.
+    private readonly logger: Pick<Logger, 'info'> = { info: () => {} },
   ) {
     this.socket = socketFactory(authState);
     this.socket.ev.on('creds.update', () => {
@@ -206,11 +212,28 @@ export class BaileysTransport implements Transport {
     targetFromMe: boolean,
   ): Promise<{ waMessageId: string }> {
     const jid = await this.jidFor(tenantId, conversationId);
-    // Baileys treats an empty emoji as a reaction removal - no special path.
-    const result = await this.socket.sendMessage(jid, {
-      react: { text: emoji, key: { remoteJid: jid, id: waMessageId, fromMe: targetFromMe } },
-    });
-    return { waMessageId: result?.key.id ?? '' };
+    // Baileys treats an empty emoji as a reaction removal (verified against
+    // 7.x: an empty `text` encodes a ReactionMessage with no text, WhatsApp's
+    // removal signal) - no special path. The removal MUST reuse the exact key
+    // the add used, which it does: both add and remove reach here with the
+    // same (jid, waMessageId, targetFromMe), so the target key is identical.
+    const key = { remoteJid: jid, id: waMessageId, fromMe: targetFromMe };
+    const removing = emoji === '';
+    // Log BEFORE the send: a reaction removal not landing on WhatsApp is
+    // invisible from our side otherwise (no error, no send-result). This makes
+    // the exact key + whether it is a removal observable in CloudWatch so the
+    // add/remove keys can be diff'd against what WhatsApp actually stored.
+    this.logger.info('react send', { conversation_id: conversationId, emoji, removing, key });
+    try {
+      const result = await this.socket.sendMessage(jid, { react: { text: emoji, key } });
+      this.logger.info('react sent', { conversation_id: conversationId, removing, key, reaction_wa_message_id: result?.key.id ?? '' });
+      return { waMessageId: result?.key.id ?? '' };
+    } catch (error) {
+      // Surface the failure through the same error channel as the other async
+      // callbacks, then rethrow so the outbound loop's redelivery still applies.
+      this.onError(`react ${removing ? 'removal' : 'send'} failed`, error);
+      throw error;
+    }
   }
 
   async forwardMessage(toPhoneNumber: string, content: ForwardContent): Promise<{ waMessageId: string }> {

@@ -450,6 +450,9 @@ async function main(log: Logger): Promise<void> {
           await sessions.saveAuthState(tenantId, state);
         },
         (context, error) => log.error(`transport callback failed: ${context}`, { error }),
+        // Non-error observability (reaction sends/removals land here) so the
+        // exact react key + outcome is visible in CloudWatch for a session.
+        log,
       );
 
       transport.onInboundMessage(makeInboundForwarder((message) => queue.publishInbound(message)));
