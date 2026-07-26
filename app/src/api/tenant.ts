@@ -16,6 +16,8 @@ export interface AiPersonality {
 export interface TenantSettings {
   business_name: string;
   owner_name: string | null;
+  role: string | null;
+  city: string | null;
   app_locale: string;
   languages: string[];
   default_language: string;

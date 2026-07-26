@@ -6,6 +6,8 @@ describe('fetchTenantSettings', () => {
     const settings: TenantSettings = {
       business_name: 'Salon Belle',
       owner_name: 'Amina',
+      role: null,
+      city: null,
       app_locale: 'fr',
       languages: ['fr', 'en'],
       default_language: 'fr',
@@ -33,6 +35,8 @@ describe('fetchTenantSettings', () => {
     const settings: TenantSettings = {
       business_name: 'Barber Shop',
       owner_name: null,
+      role: null,
+      city: null,
       app_locale: 'en',
       languages: ['en'],
       default_language: 'en',
@@ -62,6 +66,8 @@ describe('updateTenantSettings', () => {
     const settings: TenantSettings = {
       business_name: 'Salon Belle',
       owner_name: 'Amina',
+      role: null,
+      city: null,
       app_locale: 'fr',
       languages: ['fr', 'en'],
       default_language: 'fr',
@@ -99,6 +105,8 @@ describe('updateTenantSettings', () => {
     const settings: TenantSettings = {
       business_name: 'Barber Shop',
       owner_name: null,
+      role: null,
+      city: null,
       app_locale: 'en',
       languages: ['en'],
       default_language: 'en',

@@ -36,6 +36,8 @@ function tenant(overrides: Partial<TenantSettings> = {}): TenantSettings {
   return {
     business_name: 'Salon',
     owner_name: null,
+    role: null,
+    city: null,
     app_locale: 'fr',
     languages: ['fr', 'en'],
     default_language: 'fr',
