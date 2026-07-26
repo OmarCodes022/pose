@@ -33,13 +33,13 @@ export function makeInboundForwarder(
     // mis-forwarding a reaction as some other kind.
     if (message.kind === 'reaction') return;
     await publishInbound({
-      tenantId: message.tenantId,
-      fromPhoneNumber: message.fromPhoneNumber,
-      waMessageId: message.waMessageId,
+      tenant_id: message.tenantId,
+      from_phone_number: message.fromPhoneNumber,
+      wa_message_id: message.waMessageId,
       kind: message.kind,
       content: message.text ?? '',
-      mediaS3Key: message.mediaS3Key,
-      sentAt: message.sentAt,
+      media_s3_key: message.mediaS3Key,
+      sent_at: message.sentAt,
     });
   };
 }
@@ -113,6 +113,15 @@ export function makeOutboundDispatchHandler(
     if (envelope.action === 'delete') {
       await deleteMessage(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_id);
       return;
+    }
+    // B1 placeholders: the worker agent implements sendReaction / forward via
+    // Baileys. These guards keep the OutboundEnvelope union exhaustive so the
+    // send path below narrows to text/media messages.
+    if (envelope.action === 'react') {
+      throw new Error('react action not yet implemented (B1 worker)');
+    }
+    if (envelope.action === 'forward') {
+      throw new Error('forward action not yet implemented (B1 worker)');
     }
     await dispatchWithPacing(
       envelope.text,
