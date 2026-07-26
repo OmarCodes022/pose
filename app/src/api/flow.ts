@@ -43,3 +43,7 @@ export async function createFlowStep(client: ApiClient, input: CreateFlowStepInp
 export async function updateFlowStep(client: ApiClient, stepId: string, input: UpdateFlowStepInput): Promise<FlowStep> {
   return client.patch<FlowStep>(`/flow-steps/${stepId}`, input);
 }
+
+export async function deleteFlowStep(client: ApiClient, stepId: string): Promise<void> {
+  return client.delete(`/flow-steps/${stepId}`);
+}

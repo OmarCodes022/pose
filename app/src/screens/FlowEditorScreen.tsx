@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createFlowStep, fetchFlowSteps, updateFlowStep, type FlowStep } from '../api/flow';
+import { createFlowStep, deleteFlowStep, fetchFlowSteps, updateFlowStep, type FlowStep } from '../api/flow';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
@@ -22,6 +22,7 @@ const L = {
   flow_add: 'Add a step',
   flow_required: 'Required',
   flow_optional: 'Optional',
+  flow_delete_confirm: 'Delete',
 } as const;
 
 // The prototype's friendly labels for the canonical step keys. Unknown
@@ -98,11 +99,24 @@ function StepRow({
   onChanged: () => void;
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Two-tap delete: the first tap arms it (× turns into "Delete"), the second
+  // confirms - so a step is never removed by an accidental single tap.
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   async function handleToggleEnabled() {
     setIsSubmitting(true);
     try {
       await updateFlowStep(client, step.step_id, { enabled: !step.enabled });
+      onChanged();
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDelete() {
+    setIsSubmitting(true);
+    try {
+      await deleteFlowStep(client, step.step_id);
       onChanged();
     } finally {
       setIsSubmitting(false);
@@ -132,6 +146,28 @@ function StepRow({
       <PressableScale testID={`step-enabled-${step.step_id}`} onPress={() => void handleToggleEnabled()} disabled={isSubmitting} activeScale={0.9} hitSlop={6}>
         <FlowToggle on={step.enabled} />
       </PressableScale>
+      {confirmDelete ? (
+        <PressableScale
+          testID={`step-delete-confirm-${step.step_id}`}
+          onPress={() => void handleDelete()}
+          disabled={isSubmitting}
+          hitSlop={6}
+          style={{ paddingVertical: 5, paddingHorizontal: 9, borderRadius: 8, backgroundColor: 'rgba(229,143,130,0.14)', borderWidth: 1, borderColor: colors.danger }}
+        >
+          <Text style={{ fontSize: 11.5, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.flow_delete_confirm}</Text>
+        </PressableScale>
+      ) : (
+        <PressableScale
+          testID={`step-delete-${step.step_id}`}
+          onPress={() => setConfirmDelete(true)}
+          disabled={isSubmitting}
+          hitSlop={6}
+          activeScale={0.9}
+          style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Text style={{ fontSize: 17, color: colors.t3 }}>×</Text>
+        </PressableScale>
+      )}
     </View>
   );
 }
