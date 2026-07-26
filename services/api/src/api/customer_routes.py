@@ -24,7 +24,7 @@ _PATCHABLE_FIELDS = {"display_name", "tags", "notes", "vip_note", "blocked"}
 def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id: str) -> dict[str, Any] | None:
     customer_row = conn.execute(
         "SELECT id, display_name, phone_number, tags, notes, vip_note, blocked, "
-        "no_show_count, expired_count, visit_count "
+        "no_show_count, expired_count, visit_count, created_at "
         "FROM customers WHERE tenant_id = %s AND id = %s",
         (tenant_id, customer_id),
     ).fetchone()
@@ -41,24 +41,40 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         no_show_count,
         expired_count,
         visit_count,
+        created_at,
     ) = customer_row
 
     tenant_row = conn.execute("SELECT default_language FROM tenants WHERE id = %s", (tenant_id,)).fetchone()
     default_language = tenant_row[0] if tenant_row else None
 
+    # The customer's language is per-conversation (there is no customers.
+    # active_language column); surface the most recent conversation's so the
+    # design's "FR ·" locale prefix has a source. Falls back to the tenant
+    # default for a contact with no conversation yet.
+    lang_row = conn.execute(
+        "SELECT active_language FROM conversations WHERE tenant_id = %s AND customer_id = %s "
+        "ORDER BY last_message_at DESC NULLS LAST, created_at DESC LIMIT 1",
+        (tenant_id, customer_id),
+    ).fetchone()
+    active_language = lang_row[0] if lang_row else default_language
+
     booking_rows = conn.execute(
-        "SELECT b.id, s.labels, b.starts_at, b.ends_at, b.state "
+        "SELECT b.id, s.labels, s.price_min, s.price_max, b.starts_at, b.ends_at, b.state "
         "FROM bookings b JOIN services s ON s.id = b.service_id AND s.tenant_id = b.tenant_id "
         "WHERE b.tenant_id = %s AND b.customer_id = %s ORDER BY b.starts_at DESC",
         (tenant_id, customer_id),
     ).fetchall()
     bookings = []
-    for booking_id, labels, starts_at, ends_at, state in booking_rows:
+    for booking_id, labels, price_min, price_max, starts_at, ends_at, state in booking_rows:
         label = (labels or {}).get(default_language) or next(iter((labels or {}).values()), {})
         bookings.append(
             {
                 "booking_id": str(booking_id),
                 "service_name": label.get("name"),
+                # numeric comes back as Decimal; float keeps it JSON-serializable
+                # and the app formats the "70 €" display itself.
+                "price_min": float(price_min) if price_min is not None else None,
+                "price_max": float(price_max) if price_max is not None else None,
                 "starts_at": starts_at.isoformat(),
                 "ends_at": ends_at.isoformat(),
                 "state": state,
@@ -69,6 +85,7 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         "customer_id": str(row_id),
         "display_name": display_name,
         "phone_number": phone_number,
+        "active_language": active_language,
         "tags": list(tags or []),
         "notes": notes,
         "vip_note": vip_note,
@@ -76,20 +93,27 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         "no_show_count": no_show_count,
         "expired_count": expired_count,
         "visit_count": visit_count,
+        "created_at": created_at.isoformat() if created_at else None,
         "bookings": bookings,
     }
 
 
 def search_customers(conn: psycopg.Connection, tenant_id: str, query: str) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, display_name, phone_number FROM customers "
+        "SELECT id, display_name, phone_number, tags FROM customers "
         "WHERE tenant_id = %s AND (display_name ILIKE %s OR phone_number ILIKE %s) "
         "ORDER BY display_name NULLS LAST LIMIT 20",
         (tenant_id, f"%{query}%", f"%{query}%"),
     ).fetchall()
     return [
-        {"customer_id": str(customer_id), "display_name": display_name, "phone_number": phone_number}
-        for customer_id, display_name, phone_number in rows
+        {
+            "customer_id": str(customer_id),
+            "display_name": display_name,
+            "phone_number": phone_number,
+            # tags feed the REGULAR/VIP badges on the picker rows.
+            "tags": list(tags or []),
+        }
+        for customer_id, display_name, phone_number, tags in rows
     ]
 
 
