@@ -15,7 +15,7 @@ import { FadeSlideIn, PressableScale, PulseView, Ring } from '../components/anim
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Avatar } from '../components/Avatar';
 import { FlowProgress } from '../components/FlowProgress';
-import { EditMessageSheet, MessageActionsSheet } from '../components/MessageActionsSheet';
+import { EditMessageSheet, ForwardSheet, MessageActionsSheet } from '../components/MessageActionsSheet';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
@@ -79,6 +79,143 @@ function formatMessageTime(iso: string): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
+// A one-line summary of a message, used by the reply-quote preview (composer)
+// and the inline quoted snippet on a bubble.
+function messagePreview(m: ConversationMessage): string {
+  if (m.deleted_at) return 'Message deleted';
+  switch (m.kind) {
+    case 'image':
+      return m.content || 'Photo';
+    case 'audio':
+      return 'Voice note';
+    case 'document':
+      return m.content || 'Document';
+    case 'location':
+      return 'Location';
+    case 'system':
+      return m.content === 'missed_call' ? 'Missed call' : 'System message';
+    default:
+      return m.content ?? '';
+  }
+}
+
+// Who a quoted/replied message is from, for the quote label.
+function authorLabel(m: ConversationMessage, customerName?: string): string {
+  if (m.author === 'customer') return customerName || 'Customer';
+  return BUBBLE[m.author].label ?? '';
+}
+
+// Per-message delivery ticks from `status`: ✓ sent, ✓✓ delivered, read tinted
+// sage, failed flagged. Falls back to the WhatsApp-confirmed heuristic for
+// messages predating the status column (status null).
+function statusTicks(m: ConversationMessage): { text: string; color: string } {
+  switch (m.status) {
+    case 'failed':
+      return { text: 'Failed', color: colors.danger };
+    case 'read':
+      return { text: '✓✓', color: colors.sage };
+    case 'delivered':
+      return { text: '✓✓', color: colors.t3 };
+    case 'sent':
+      return { text: '✓', color: colors.t3 };
+    default:
+      return { text: m.wa_message_id ? '✓✓' : '✓', color: colors.t3 };
+  }
+}
+
+// The reply-quote preview above the composer (design: reply-to). Shows who is
+// being quoted and a snippet, with an ✕ to cancel the reply.
+function ReplyPreview({ message, onCancel }: { message: ConversationMessage; onCancel: () => void }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, borderLeftWidth: 3, borderLeftColor: colors.sage, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 11 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.3, color: colors.sage }}>{authorLabel(message)}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 13, color: colors.t2, fontFamily: fonts.body }}>{messagePreview(message)}</Text>
+      </View>
+      <Pressable onPress={onCancel} accessibilityLabel="Cancel reply" hitSlop={8} style={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: colors.t3, fontSize: 15 }}>✕</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// The inline quoted snippet shown at the top of a bubble that replies to
+// another message (design: WhatsApp-style quote block).
+function QuotedSnippet({ message }: { message: ConversationMessage }) {
+  return (
+    <View style={{ borderLeftWidth: 3, borderLeftColor: colors.sage, backgroundColor: 'rgba(0,0,0,0.18)', borderRadius: 7, paddingVertical: 6, paddingHorizontal: 9, marginBottom: 6, gap: 1 }}>
+      <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{authorLabel(message)}</Text>
+      <Text numberOfLines={1} style={{ fontSize: 12.5, color: colors.t2, fontFamily: fonts.body }}>{messagePreview(message)}</Text>
+    </View>
+  );
+}
+
+// Reaction chips overlaid on the bubble's bottom edge (design: WhatsApp-style
+// reaction badges). Identical emoji are grouped with a count.
+function ReactionBadges({ reactions, align }: { reactions: ConversationMessage['reactions']; align: 'flex-start' | 'flex-end' }) {
+  if (!reactions || reactions.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const r of reactions) counts.set(r.emoji, (counts.get(r.emoji) ?? 0) + 1);
+  return (
+    <View style={{ flexDirection: 'row', gap: 4, alignSelf: align, marginTop: -8, marginBottom: -2, zIndex: 1 }}>
+      {[...counts.entries()].map(([emoji, count]) => (
+        <View key={emoji} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, borderRadius: 11, paddingVertical: 2, paddingHorizontal: 6 }}>
+          <Text style={{ fontSize: 12 }}>{emoji}</Text>
+          {count > 1 && <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: colors.t3 }}>{count}</Text>}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// A missed-call marker (kind:'system', content:'missed_call'), rendered as a
+// centered card rather than a chat bubble (design: conversation-01).
+function MissedCallCard({ sentAt }: { sentAt: string }) {
+  return (
+    <FadeSlideIn fade={false} style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 13 }}>
+      <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(229,143,130,0.15)', alignItems: 'center', justifyContent: 'center' }}>
+        <MissedCallIcon color={colors.danger} />
+      </View>
+      <View style={{ gap: 1 }}>
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.danger }}>Missed call</Text>
+        <Text style={{ fontSize: 10.5, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(sentAt)}</Text>
+      </View>
+    </FadeSlideIn>
+  );
+}
+
+function MissedCallIcon({ color }: { color: string }) {
+  // A handset glyph tilted like WhatsApp's missed-call marker.
+  return (
+    <View style={{ width: 13, height: 13, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 11, height: 11, borderWidth: 2, borderColor: color, borderRadius: radius.round, borderRightColor: 'transparent', borderTopColor: 'transparent', transform: [{ rotate: '135deg' }] }} />
+    </View>
+  );
+}
+
+// A location message (kind:'location', content "lat,lng"): a compact coords
+// card that opens the OS maps app (design: location bubble).
+function LocationCard({ content }: { content: string | null }) {
+  const parts = (content ?? '').split(',');
+  const lat = parts[0]?.trim();
+  const lng = parts[1]?.trim();
+  const valid = !!lat && !!lng && !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lng));
+  const open = () => {
+    if (valid) void Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`);
+  };
+  return (
+    <Pressable onPress={open} disabled={!valid} style={{ width: 210, gap: 8 }}>
+      <View style={{ height: 84, borderRadius: 11, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 15, height: 15, borderRadius: radius.round, borderWidth: 3, borderColor: colors.sage, backgroundColor: colors.s1 }} />
+      </View>
+      <View style={{ gap: 1 }}>
+        <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>Location</Text>
+        <Text style={{ fontSize: 11.5, color: valid ? colors.sage : colors.t3, fontFamily: fonts.body }}>{valid ? `${lat}, ${lng}` : 'Location unavailable'}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 function SearchIcon({ color }: { color: string }) {
   return (
     <View style={{ width: 15, height: 15 }}>
@@ -113,6 +250,10 @@ export function ConversationScreen() {
   // whole conversation, not an individual bubble.
   const [menuFor, setMenuFor] = useState<ConversationMessage | null>(null);
   const [editingFor, setEditingFor] = useState<ConversationMessage | null>(null);
+  // The message being forwarded (opens the target picker) and the message
+  // being quoted in the composer (design: reply-to preview above the input).
+  const [forwardingFor, setForwardingFor] = useState<ConversationMessage | null>(null);
+  const [replyingTo, setReplyingTo] = useState<ConversationMessage | null>(null);
 
   const queryKey = ['conversation', conversationId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchConversationDetail(client, conversationId) });
@@ -160,6 +301,10 @@ export function ConversationScreen() {
 
   const q = searchQuery.trim().toLowerCase();
   const visibleMessages = q ? data.messages.filter((m) => (m.content ?? '').toLowerCase().includes(q)) : data.messages;
+  // Reply-quotes reference the quoted message by its WhatsApp id; resolve to
+  // the message in this thread so we can render a preview of what was quoted.
+  const byWaId = new Map<string, ConversationMessage>();
+  for (const m of data.messages) if (m.wa_message_id) byWaId.set(m.wa_message_id, m);
   const lastCustomerMessage = [...data.messages].reverse().find((m) => m.author === 'customer' && !m.deleted_at)?.content ?? undefined;
   // The "AI is replying" indicator: when the AI holds the conversation and
   // the last thing said was the customer's, the agent is composing a reply.
@@ -176,10 +321,18 @@ export function ConversationScreen() {
           // A centered date pill precedes the first message of each new
           // calendar day (suppressed while searching, per design).
           const showDay = !searchOpen && (i === 0 || dayKey(message.sent_at) !== dayKey(visibleMessages[i - 1].sent_at));
+          // A missed-call marker is a system row, not a chat bubble - it
+          // renders as a centered card (design: conversation-01).
+          const isMissedCall = message.kind === 'system' && message.content === 'missed_call';
+          const quoted = message.quoted_wa_message_id ? byWaId.get(message.quoted_wa_message_id) : undefined;
           return (
             <Fragment key={message.message_id}>
               {showDay && <DateDivider label={dayLabel(message.sent_at)} />}
-              <MessageBubble index={i} message={message} onOpenMenu={setMenuFor} />
+              {isMissedCall ? (
+                <MissedCallCard sentAt={message.sent_at} />
+              ) : (
+                <MessageBubble index={i} message={message} quoted={quoted} onOpenMenu={setMenuFor} />
+              )}
             </Fragment>
           );
         })}
@@ -191,7 +344,14 @@ export function ConversationScreen() {
       {data.pending_draft && (
         <ApprovalCard conversationId={conversationId} draft={data.pending_draft} customerMessage={lastCustomerMessage} customerName={customerName} onActionComplete={invalidate} />
       )}
-      <ComposeBar conversationId={conversationId} client={client} onSent={invalidate} bottomInset={insets.bottom} />
+      <ComposeBar
+        conversationId={conversationId}
+        client={client}
+        onSent={invalidate}
+        bottomInset={insets.bottom}
+        replyTo={replyingTo}
+        onClearReply={() => setReplyingTo(null)}
+      />
       {menuFor && (
         <MessageActionsSheet
           message={menuFor}
@@ -202,6 +362,8 @@ export function ConversationScreen() {
             setMenuFor(null);
             setEditingFor(m);
           }}
+          onReply={(m) => setReplyingTo(m)}
+          onForward={(m) => setForwardingFor(m)}
           onChanged={invalidate}
         />
       )}
@@ -212,6 +374,15 @@ export function ConversationScreen() {
           client={client}
           onClose={() => setEditingFor(null)}
           onChanged={invalidate}
+        />
+      )}
+      {forwardingFor && (
+        <ForwardSheet
+          message={forwardingFor}
+          conversationId={conversationId}
+          client={client}
+          onClose={() => setForwardingFor(null)}
+          onDone={invalidate}
         />
       )}
     </FadeSlideIn>
@@ -377,7 +548,21 @@ function StatusButton({ label, variant, onPress, disabled }: { label: string; va
   );
 }
 
-function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversationId: string; client: ApiClient; onSent: () => void; bottomInset: number }) {
+function ComposeBar({
+  conversationId,
+  client,
+  onSent,
+  bottomInset,
+  replyTo,
+  onClearReply,
+}: {
+  conversationId: string;
+  client: ApiClient;
+  onSent: () => void;
+  bottomInset: number;
+  replyTo: ConversationMessage | null;
+  onClearReply: () => void;
+}) {
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -388,8 +573,10 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
     setIsSending(true);
     setHasError(false);
     try {
-      await sendManualMessage(client, conversationId, trimmed);
+      // When a reply is staged, quote its message id so WhatsApp threads it.
+      await sendManualMessage(client, conversationId, trimmed, replyTo?.message_id);
       setText('');
+      onClearReply();
       onSent();
     } catch {
       setHasError(true);
@@ -426,6 +613,7 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
   return (
     <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 12, paddingTop: 8, paddingBottom: Math.max(bottomInset, 12), gap: 7, backgroundColor: colors.s2 }}>
       {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>Could not send this message. Try again.</Text>}
+      {replyTo && <ReplyPreview message={replyTo} onCancel={onClearReply} />}
       <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3, paddingHorizontal: 9, borderRadius: 8, backgroundColor: colors.sageDim, borderWidth: 1, borderColor: colors.line }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sage }} />
         <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{L.channel}</Text>
@@ -455,11 +643,12 @@ function ComposeBar({ conversationId, client, onSent, bottomInset }: { conversat
   );
 }
 
-function MessageBubble({ message, index, onOpenMenu }: { message: ConversationMessage; index: number; onOpenMenu: (message: ConversationMessage) => void }) {
+function MessageBubble({ message, index, quoted, onOpenMenu }: { message: ConversationMessage; index: number; quoted?: ConversationMessage; onOpenMenu: (message: ConversationMessage) => void }) {
   const b = BUBBLE[message.author];
   const rightSide = b.align === 'flex-end';
   const isOwn = message.author !== 'customer';
   const deleted = !!message.deleted_at;
+  const ticks = statusTicks(message);
   const bubbleRadius = {
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
@@ -497,13 +686,21 @@ function MessageBubble({ message, index, onOpenMenu }: { message: ConversationMe
         {deleted ? (
           <Text style={{ fontSize: 14.5, fontStyle: 'italic', color: colors.t3, fontFamily: fonts.body }}>Message deleted</Text>
         ) : (
-          <MessageContent message={message} />
+          <>
+            {quoted && <QuotedSnippet message={quoted} />}
+            <MessageContent message={message} />
+          </>
         )}
       </Pressable>
+      {!deleted && <ReactionBadges reactions={message.reactions} align={b.align} />}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
         <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
         {isOwn && !deleted && (
-          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: colors.t3, lineHeight: 11, marginLeft: 1 }}>{message.wa_message_id ? '✓✓' : '✓'}</Text>
+          ticks.text === 'Failed' ? (
+            <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: ticks.color, marginLeft: 1 }}>{ticks.text}</Text>
+          ) : (
+            <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: ticks.color, lineHeight: 11, marginLeft: 1 }}>{ticks.text}</Text>
+          )
         )}
       </View>
     </FadeSlideIn>
@@ -540,6 +737,9 @@ function MessageContent({ message }: { message: ConversationMessage }) {
         <Text style={{ fontSize: 14.5, color: colors.sage, fontFamily: fonts.bodySemibold }}>{message.content || 'Open document'}</Text>
       </Pressable>
     );
+  }
+  if (message.kind === 'location') {
+    return <LocationCard content={message.content} />;
   }
   const text = message.kind === 'text' ? (message.content ?? '') : `[${message.kind} attachment]`;
   return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 21 }}>{text}</Text>;

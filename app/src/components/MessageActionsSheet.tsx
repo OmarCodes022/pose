@@ -1,9 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../api/client';
 import type { ConversationMessage } from '../api/conversationDetail';
+import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { deleteMessage, editMessage } from '../api/messageActions';
+import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { PressableScale, SheetUp } from './anim';
 import { colors, fonts } from '../theme';
 
@@ -11,11 +13,10 @@ import { colors, fonts } from '../theme';
 // -pressing a bubble opens it. Chrome ported 1:1 from the prototype: a
 // reaction row, a Reply/Forward/Copy row, then Edit / Delete / Cancel.
 //
-// Backend reality (BACKEND_GAP_LEDGER): Edit + Delete are backed by the
-// outbound edit/delete envelopes; Copy is clipboard-only. The reaction row
-// and Reply/Forward are Track B (backend-gated) - they render to match the
-// design but are marked TODO no-ops until the reaction/quote paths exist.
-// See design/DESIGN_TODO3_conversation.md.
+// All rows are live: the reaction row hits the react endpoint (tapping the
+// active emoji removes it), Reply opens the quote composer, Forward opens the
+// target picker, Edit + Delete use the outbound edit/delete envelopes, Copy is
+// clipboard-only.
 const L = {
   reply: 'Reply',
   forward: 'Forward',
@@ -25,10 +26,18 @@ const L = {
   cancel: 'Cancel',
   edit_title: 'Edit message',
   save: 'Save',
+  forward_title: 'Forward to',
+  forward_search_ph: 'Search contacts',
+  forward_phone_ph: '+33 6 12 34 56 78',
+  forward_send: 'Forward',
+  forward_none: 'No contacts found',
+  forward_error: 'Could not forward. Check the number and try again.',
 } as const;
 
-// TODO(track-b): reaction send path (message_reactions / sendReaction) does
-// not exist yet - render the row to match the design, wire pick() later.
+// E.164: a leading + then 6-15 digits. Mirrors the API's phone validation.
+const E164 = /^\+\d{6,15}$/;
+
+// The quick-reaction palette shown across the top of the sheet.
 const REACTIONS = ['❤️', '👍', '😊', '🙏', '✅', '😮'] as const;
 
 function Backdrop({ onPress }: { onPress: () => void }) {
@@ -86,6 +95,8 @@ export function MessageActionsSheet({
   client,
   onClose,
   onEdit,
+  onReply,
+  onForward,
   onChanged,
 }: {
   message: ConversationMessage;
@@ -93,6 +104,8 @@ export function MessageActionsSheet({
   client: ApiClient;
   onClose: () => void;
   onEdit: (message: ConversationMessage) => void;
+  onReply: (message: ConversationMessage) => void;
+  onForward: (message: ConversationMessage) => void;
   onChanged: () => void;
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -100,6 +113,24 @@ export function MessageActionsSheet({
   // matches the API (needs wa_message_id, not already deleted).
   const canModify = message.author !== 'customer' && message.kind === 'text' && !!message.wa_message_id && !message.deleted_at;
   const canCopy = !!message.content && !message.deleted_at;
+  // Reacting / forwarding need a WhatsApp-confirmed, live message (the API
+  // 409s otherwise). Our current reaction is the actor:'agent' entry.
+  const canReact = !!message.wa_message_id && !message.deleted_at;
+  const canForward = !!message.wa_message_id && !message.deleted_at;
+  const myReaction = message.reactions?.find((r) => r.actor === 'agent')?.emoji;
+
+  async function handleReact(emoji: string) {
+    // Tapping the active emoji removes it; tapping another replaces it.
+    const next = emoji === myReaction ? '' : emoji;
+    setIsSubmitting(true);
+    try {
+      await reactToMessage(client, conversationId, message.message_id, next);
+      onChanged();
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   async function handleCopy() {
     if (message.content) await Clipboard.setStringAsync(message.content);
@@ -122,23 +153,53 @@ export function MessageActionsSheet({
       <Backdrop onPress={onClose} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 }}>
         <Grabber />
-        {/* Reaction row - Track B, visual only for now. */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 5, paddingHorizontal: 4, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-          {REACTIONS.map((emoji) => (
-            <Pressable
-              key={emoji}
-              accessibilityLabel={`React ${emoji}`}
-              onPress={onClose}
-              style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Text style={{ fontSize: 21 }}>{emoji}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {/* Reaction row - tapping an emoji reacts; tapping the active one removes it. */}
+        {canReact && (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 5, paddingHorizontal: 4, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+            {REACTIONS.map((emoji) => {
+              const active = emoji === myReaction;
+              return (
+                <Pressable
+                  key={emoji}
+                  accessibilityLabel={`React ${emoji}`}
+                  disabled={isSubmitting}
+                  onPress={() => void handleReact(emoji)}
+                  style={{
+                    width: 46,
+                    height: 46,
+                    borderRadius: 23,
+                    backgroundColor: active ? colors.sageDim : colors.s1,
+                    borderWidth: 1,
+                    borderColor: active ? colors.sage : colors.line,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 21 }}>{emoji}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         <View style={{ flexDirection: 'row', gap: 7, paddingHorizontal: 2, paddingBottom: 8 }}>
-          {/* Reply + Forward: Track B no-ops (close for now). */}
-          <QuickAction icon={<ReplyIcon color={colors.sage} />} label={L.reply} onPress={onClose} />
-          <QuickAction icon={<ForwardIcon color={colors.blue} />} label={L.forward} onPress={onClose} />
+          <QuickAction
+            icon={<ReplyIcon color={colors.sage} />}
+            label={L.reply}
+            onPress={() => {
+              onReply(message);
+              onClose();
+            }}
+          />
+          {canForward && (
+            <QuickAction
+              icon={<ForwardIcon color={colors.blue} />}
+              label={L.forward}
+              onPress={() => {
+                onForward(message);
+                onClose();
+              }}
+            />
+          )}
           {canCopy && <QuickAction icon={<CopyIcon color={colors.t2} />} label={L.copy} onPress={() => void handleCopy()} />}
         </View>
         {canModify && (
@@ -220,6 +281,131 @@ export function EditMessageSheet({
             <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.save}</Text>
           </PressableScale>
         </View>
+      </SheetUp>
+    </View>
+  );
+}
+
+// The forward target picker (reached from the actions sheet's Forward). Pick a
+// known contact from a live customer search, or type any E.164 number, then
+// hit the forward endpoint which resends the message content to that number.
+export function ForwardSheet({
+  message,
+  conversationId,
+  client,
+  onClose,
+  onDone,
+}: {
+  message: ConversationMessage;
+  conversationId: string;
+  client: ApiClient;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<CustomerSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasError, setHasError] = useState(false);
+
+  // Live contact search, debounced, once the query is specific enough. All
+  // state updates happen inside the timer callback (never synchronously in the
+  // effect body) and a "cancelled" guard keeps a slow response from a stale
+  // query from clobbering a newer one.
+  useEffect(() => {
+    const q = query.trim();
+    let cancelled = false;
+    const handle = setTimeout(() => {
+      if (q.length < 2) {
+        setResults([]);
+        setSearching(false);
+        return;
+      }
+      setSearching(true);
+      searchCustomers(client, q)
+        .then((rows) => {
+          if (!cancelled) setResults(rows);
+        })
+        .catch(() => {
+          if (!cancelled) setResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [query, client]);
+
+  const typedNumber = query.trim();
+  const canSendTyped = E164.test(typedNumber);
+
+  async function handleForward(toPhoneNumber: string) {
+    setIsSubmitting(true);
+    setHasError(false);
+    try {
+      await forwardMessage(client, conversationId, message.message_id, toPhoneNumber);
+      onDone();
+      onClose();
+    } catch {
+      setHasError(true);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 42, justifyContent: 'flex-end' }}>
+      <Backdrop onPress={onClose} />
+      <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
+        <Grabber />
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 9 }}>{L.forward_title}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 14 }}>
+          <TextInput
+            style={{ flex: 1, minWidth: 0, paddingVertical: 12, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }}
+            placeholder={L.forward_search_ph}
+            placeholderTextColor={colors.t3}
+            value={query}
+            onChangeText={setQuery}
+            autoFocus
+            autoCapitalize="none"
+          />
+          {searching && <ActivityIndicator color={colors.sage} size="small" />}
+        </View>
+        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body, marginTop: 8 }}>{L.forward_error}</Text>}
+        {canSendTyped && (
+          <PressableScale
+            onPress={() => void handleForward(typedNumber)}
+            disabled={isSubmitting}
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingVertical: 13, paddingHorizontal: 14, borderRadius: 13, backgroundColor: colors.sage, opacity: isSubmitting ? 0.5 : 1 }}
+          >
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{typedNumber}</Text>
+            <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.forward_send}</Text>
+          </PressableScale>
+        )}
+        <ScrollView style={{ maxHeight: 260, marginTop: 8 }} keyboardShouldPersistTaps="handled">
+          {results.map((c) => (
+            <Pressable
+              key={c.customer_id}
+              disabled={isSubmitting}
+              onPress={() => void handleForward(c.phone_number)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{c.display_name || c.phone_number}</Text>
+                {c.display_name ? <Text style={{ fontSize: 12, color: colors.t3, fontFamily: fonts.body }}>{c.phone_number}</Text> : null}
+              </View>
+            </Pressable>
+          ))}
+          {!searching && query.trim().length >= 2 && results.length === 0 && !canSendTyped && (
+            <Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.body, paddingVertical: 14, textAlign: 'center' }}>{L.forward_none}</Text>
+          )}
+        </ScrollView>
+        <Pressable onPress={onClose} style={{ marginTop: 6, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
+          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
+        </Pressable>
       </SheetUp>
     </View>
   );

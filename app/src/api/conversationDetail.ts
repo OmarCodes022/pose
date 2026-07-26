@@ -1,15 +1,30 @@
 import type { ApiClient } from './client';
 
+// A single reaction on a message. `actor` is 'agent' for our own reaction
+// (the one the msgMenu toggles) or 'customer' for the customer's.
+export interface MessageReaction {
+  actor: string;
+  emoji: string;
+}
+
+// WhatsApp delivery state for our outbound messages. null for inbound or
+// not-yet-reported messages.
+export type MessageStatus = 'sent' | 'delivered' | 'read' | 'failed' | null;
+
 // Matches services/api's conversation_routes.fetch_conversation_detail exactly.
 export interface ConversationMessage {
   message_id: string;
   author: 'customer' | 'agent' | 'provider';
-  kind: 'text' | 'image' | 'audio' | 'document';
+  kind: 'text' | 'image' | 'audio' | 'document' | 'system' | 'location';
   content: string | null;
   sent_at: string;
   wa_message_id: string | null;
   deleted_at: string | null;
   media_url: string | null;
+  // B1 messaging extras.
+  status: MessageStatus;
+  quoted_wa_message_id: string | null;
+  reactions: MessageReaction[];
 }
 
 export interface PendingDraft {

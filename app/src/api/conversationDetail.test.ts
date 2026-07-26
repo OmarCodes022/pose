@@ -18,6 +18,9 @@ describe('fetchConversationDetail', () => {
           wa_message_id: 'wa1',
           deleted_at: null,
           media_url: null,
+          status: 'delivered',
+          quoted_wa_message_id: null,
+          reactions: [],
         },
       ],
       pending_draft: {
