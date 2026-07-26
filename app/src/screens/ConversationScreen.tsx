@@ -3,11 +3,12 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAudioPlayer } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import { Fragment, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
+import { Fragment, useEffect, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
+import { fetchTenantSettings } from '../api/tenant';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useApiClient } from '../api/useApiClient';
@@ -39,6 +40,25 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 // A message's calendar day, as a label relative to today: Today / Yesterday
 // / weekday / DD-MM. Drives the centered date dividers between day groups.
+// Whether the soft keyboard is currently up. The lift itself is done by a
+// KeyboardAvoidingView (reliable under Expo SDK 57 edge-to-edge, where
+// adjustResize no longer moves content); this only lets the composer drop its
+// nav-bar bottom padding while the keyboard covers that area.
+function useKeyboardVisible(): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvt, () => setVisible(true));
+    const hide = Keyboard.addListener(hideEvt, () => setVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return visible;
+}
+
 function dayKey(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -255,8 +275,22 @@ export function ConversationScreen() {
   const [forwardingFor, setForwardingFor] = useState<ConversationMessage | null>(null);
   const [replyingTo, setReplyingTo] = useState<ConversationMessage | null>(null);
 
+  const keyboardVisible = useKeyboardVisible();
+
   const queryKey = ['conversation', conversationId];
-  const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchConversationDetail(client, conversationId) });
+  const { data, isLoading, isError } = useQuery({
+    queryKey,
+    queryFn: () => fetchConversationDetail(client, conversationId),
+    // Poll while the thread is open so incoming messages, reactions others add,
+    // and delivery-status (✓/✓✓) changes appear live without a manual refresh.
+    refetchInterval: 6000,
+    refetchOnWindowFocus: true,
+  });
+  // The global AI kill switch (Settings / inbox "AI on" pill). When it is on,
+  // the AI will not reply on any conversation, so the per-conversation "auto"
+  // status must not be shown as actively replying.
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client), refetchOnWindowFocus: true });
+  const aiGloballyPaused = tenant?.ai_globally_paused ?? false;
   const customerId = data?.customer_id;
 
   const header = (
@@ -309,14 +343,26 @@ export function ConversationScreen() {
   // The "AI is replying" indicator: when the AI holds the conversation and
   // the last thing said was the customer's, the agent is composing a reply.
   const lastMessage = data.messages[data.messages.length - 1];
-  const showTyping = !searchOpen && data.ai_status === 'auto' && !!lastMessage && lastMessage.author === 'customer' && !lastMessage.deleted_at;
+  // Only show "AI is replying" when the AI is actually going to reply: the
+  // conversation is on auto AND the global kill switch is off.
+  const showTyping =
+    !searchOpen && !aiGloballyPaused && data.ai_status === 'auto' && !!lastMessage && lastMessage.author === 'customer' && !lastMessage.deleted_at;
+
+  // A bottom sheet (actions / edit / forward) provides its own input surface,
+  // so the composer must be hidden while one is open - otherwise its text box
+  // stacks under the sheet's, which reads as a duplicate input.
+  const sheetOpen = !!menuFor || !!editingFor || !!forwardingFor;
 
   return (
     <FadeSlideIn style={{ flex: 1, backgroundColor: colors.s0 }}>
+      {/* Lifts the composer + bottom sheets clear of the soft keyboard. Wraps
+          the whole screen so KAV measures its own frame and computes the exact
+          overlap - correct under edge-to-edge regardless of where the root sits. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       {header}
       <FlowProgress steps={data.flow_progress.steps} currentStep={data.flow_progress.current_step} completedSteps={data.flow_progress.completed_steps} />
-      <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} client={client} onChanged={invalidate} />
-      <ScrollView contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
+      <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} globallyPaused={aiGloballyPaused} client={client} onChanged={invalidate} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
         {visibleMessages.map((message, i) => {
           // A centered date pill precedes the first message of each new
           // calendar day (suppressed while searching, per design).
@@ -344,14 +390,17 @@ export function ConversationScreen() {
       {data.pending_draft && (
         <ApprovalCard conversationId={conversationId} draft={data.pending_draft} customerMessage={lastCustomerMessage} customerName={customerName} onActionComplete={invalidate} />
       )}
-      <ComposeBar
-        conversationId={conversationId}
-        client={client}
-        onSent={invalidate}
-        bottomInset={insets.bottom}
-        replyTo={replyingTo}
-        onClearReply={() => setReplyingTo(null)}
-      />
+      {!sheetOpen && (
+        <ComposeBar
+          conversationId={conversationId}
+          client={client}
+          onSent={invalidate}
+          bottomInset={keyboardVisible ? 10 : insets.bottom}
+          replyTo={replyingTo}
+          onClearReply={() => setReplyingTo(null)}
+        />
+      )}
+      </KeyboardAvoidingView>
       {menuFor && (
         <MessageActionsSheet
           message={menuFor}
@@ -493,9 +542,28 @@ function ConversationHeader({
   );
 }
 
-function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversationId: string; aiStatus: ConversationDetail['ai_status']; client: ApiClient; onChanged: () => void }) {
+function AiStatusBar({
+  conversationId,
+  aiStatus,
+  globallyPaused,
+  client,
+  onChanged,
+}: {
+  conversationId: string;
+  aiStatus: ConversationDetail['ai_status'];
+  globallyPaused: boolean;
+  client: ApiClient;
+  onChanged: () => void;
+}) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { label, accent, dim } = AI_STATUS[aiStatus];
+  // When the global kill switch is on it overrides the per-conversation status:
+  // the AI is off everywhere, so show that plainly and offer no per-chat button
+  // (the switch lives in Settings / the inbox pill).
+  const { label, accent, dim } = globallyPaused
+    ? { label: 'AI off · kill switch on', accent: colors.amber, dim: colors.amberDim }
+    : AI_STATUS[aiStatus];
+  const showTakeOver = !globallyPaused && aiStatus === 'auto';
+  const showResume = !globallyPaused && aiStatus === 'manual';
 
   async function run(action: () => Promise<unknown>) {
     setIsSubmitting(true);
@@ -510,17 +578,16 @@ function AiStatusBar({ conversationId, aiStatus, client, onChanged }: { conversa
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: dim, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <View style={{ width: 7, height: 7 }}>
-        {aiStatus === 'auto' && <Ring size={7} color={accent} />}
+        {showTakeOver && <Ring size={7} color={accent} />}
         <PulseView period={2000} style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: accent }} />
       </View>
       <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{label}</Text>
       {/* Design shows Take over only in auto, Resume AI only in manual; while
-          paused/awaiting-approval the banner carries no button (the action
-          lives in the approval card below). */}
-      {aiStatus === 'auto' && (
+          paused/awaiting-approval (or globally off) the banner carries no button. */}
+      {showTakeOver && (
         <StatusButton label="Take over" variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
       )}
-      {aiStatus === 'manual' && (
+      {showResume && (
         <StatusButton label="Resume AI" variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
       )}
     </View>

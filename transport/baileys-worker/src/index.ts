@@ -55,6 +55,10 @@ export function makeInboundForwarder(
       content: message.text ?? '',
       media_s3_key: message.mediaS3Key,
       reaction_wa_message_id: message.reactionWaMessageId,
+      // Owner-sent (key.fromMe) normal messages ride the same inbound queue,
+      // flagged so agent_runner records author='provider' and skips the AI.
+      // Only set when true, so ordinary customer envelopes are unchanged.
+      from_me: message.fromMe ? true : undefined,
       sent_at: message.sentAt,
     });
   };

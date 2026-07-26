@@ -2,7 +2,14 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { createException, fetchAvailability } from '../api/availability';
+import {
+  createException,
+  createRule,
+  deleteException,
+  deleteRule,
+  fetchAvailability,
+  updateRule,
+} from '../api/availability';
 import { useApiClient } from '../api/useApiClient';
 import { HoursScreen } from './HoursScreen';
 
@@ -83,6 +90,132 @@ describe('HoursScreen', () => {
 
     await waitFor(() => expect(screen.getByText('10 Aug 2026 – 24 Aug 2026')).toBeTruthy());
     expect(screen.getByText('15 days')).toBeTruthy();
+  });
+
+  it('editing a weekday updates the existing rule', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [{ rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null }],
+      exceptions: [],
+    });
+    (updateRule as jest.Mock).mockResolvedValue({});
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Monday'));
+    });
+
+    const start = screen.getByLabelText('Monday interval 1 start');
+    await act(async () => {
+      fireEvent.changeText(start, '10:30');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+    });
+
+    await waitFor(() =>
+      expect(updateRule).toHaveBeenCalledWith(expect.anything(), 'r1', {
+        start_time: '10:30:00',
+        end_time: '18:00:00',
+      }),
+    );
+  });
+
+  it('adding an interval to a Closed day creates a rule for that weekday', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({ weekly_rules: [], exceptions: [] });
+    (createRule as jest.Mock).mockResolvedValue({});
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Sunday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Sunday'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('+ Add interval'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Sunday interval 1 start'), '09:00');
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Sunday interval 1 end'), '17:00');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+    });
+
+    await waitFor(() =>
+      // Sunday is weekday index 6 in the Monday-first layout.
+      expect(createRule).toHaveBeenCalledWith(expect.anything(), {
+        weekday: 6,
+        start_time: '09:00:00',
+        end_time: '17:00:00',
+      }),
+    );
+  });
+
+  it('removing every interval and saving deletes the rule (day becomes Closed)', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [{ rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null }],
+      exceptions: [],
+    });
+    (deleteRule as jest.Mock).mockResolvedValue(undefined);
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Monday'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Remove Monday interval 1'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Set closed'));
+    });
+
+    await waitFor(() => expect(deleteRule).toHaveBeenCalledWith(expect.anything(), 'r1'));
+  });
+
+  it('rejects an invalid time without calling the API', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [{ rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null }],
+      exceptions: [],
+    });
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Monday'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Monday interval 1 start'), '99:99');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+    });
+
+    await waitFor(() => expect(screen.getByText('Use a valid 24h time like 09:00.')).toBeTruthy());
+    expect(updateRule).not.toHaveBeenCalled();
+  });
+
+  it('deletes an existing exception via its delete control', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [],
+      exceptions: [{ exception_id: 'e1', date_from: '2026-12-25', date_to: '2026-12-25', kind: 'closed', intervals: null }],
+    });
+    (deleteException as jest.Mock).mockResolvedValue(undefined);
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('25 Dec 2026')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Delete exception 25 Dec 2026'));
+    });
+
+    await waitFor(() => expect(deleteException).toHaveBeenCalledWith(expect.anything(), 'e1'));
   });
 
   it('revealing the + Exceptions form and submitting calls createException', async () => {

@@ -7,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Linking, Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { fetchTenantSettings } from '../api/tenant';
 import { searchCustomers } from '../api/customer';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { deleteMessage, editMessage } from '../api/messageActions';
@@ -18,6 +19,7 @@ import { ConversationScreen } from './ConversationScreen';
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
+jest.mock('../api/tenant');
 jest.mock('../api/takeover');
 jest.mock('../api/messageActions');
 jest.mock('../api/messageExtras');
@@ -112,6 +114,26 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('writing a reply…')).toBeTruthy());
+  });
+
+  it('hides the typing indicator and shows AI-off when the global kill switch is on', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: true });
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'bonjour ?', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('AI off · kill switch on')).toBeTruthy());
+    expect(screen.queryByText('writing a reply…')).toBeNull();
+    // No per-chat Take over button while the AI is globally off.
+    expect(screen.queryByText('Take over')).toBeNull();
   });
 
   it('hides the typing indicator when the AI is not in auto mode', async () => {

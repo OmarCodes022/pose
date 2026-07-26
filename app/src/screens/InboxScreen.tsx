@@ -71,9 +71,23 @@ export function InboxScreen() {
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['conversations'],
     queryFn: () => fetchConversations(client),
+    // Auto-refresh the list so new conversations, incoming messages, and unread
+    // counts appear without a manual pull. Also refetch when the app/screen
+    // regains focus.
+    refetchInterval: 12000,
+    refetchOnWindowFocus: true,
   });
-  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
-  const { data: wa } = useQuery({ queryKey: ['wa-session'], queryFn: () => fetchWaSessionStatus(client) });
+  const { data: tenant } = useQuery({
+    queryKey: ['tenant'],
+    queryFn: () => fetchTenantSettings(client),
+    refetchOnWindowFocus: true,
+  });
+  const { data: wa } = useQuery({
+    queryKey: ['wa-session'],
+    queryFn: () => fetchWaSessionStatus(client),
+    refetchInterval: 20000,
+    refetchOnWindowFocus: true,
+  });
 
   const waOffline = wa?.status === 'disconnected' || wa?.status === 'banned';
   const aiOn = tenant ? !tenant.ai_globally_paused : true;

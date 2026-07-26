@@ -6,7 +6,11 @@ import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   createException,
+  createRule,
+  deleteException,
+  deleteRule,
   fetchAvailability,
+  updateRule,
   type AvailabilityException,
   type WeeklyRule,
 } from '../api/availability';
@@ -16,12 +20,12 @@ import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
 
-// Availability (isHours), matched 1:1 to the posé reference screenshot: a
-// read-only WEEKLY HOURS block (one row per day → time-range pills, or an
-// italic "Closed"), then an EXCEPTIONS block of closed-date cards and a
-// single dashed "+ Exceptions" affordance. Adding an exception is revealed
-// inline on tap so the default state matches the design exactly, while the
-// create path (real availability_exceptions) stays wired. SPEC.md 3.2/10.5.
+// Availability (isHours), in the posé dark visual language: a WEEKLY HOURS
+// block (one row per day → time-range pills, or an italic "Closed") and an
+// EXCEPTIONS block of closed-date cards plus a dashed "+ Exceptions"
+// affordance. The read-only layout matches the reference screenshot; every
+// row/card is now also an inline editor (revealed on tap, same pattern as
+// AddException) wired to the real availability API. SPEC.md 3.2/10.5.
 const L = {
   set_hours: 'Availability',
   hours_weekly: 'Weekly hours',
@@ -56,6 +60,22 @@ function exceptionSpan(from: string, to: string): string {
   if (Number.isNaN(a) || Number.isNaN(b)) return '';
   const days = Math.round((b - a) / 86_400_000) + 1;
   return days <= 1 ? '1 day' : `${days} days`;
+}
+
+// Times move between the API ("09:00:00") and the editor ("09:00"). toHHMM
+// trims for display; toApiTime validates a user-typed value and pads it back
+// to the API's HH:MM:SS shape, returning null when it is not a real time.
+function toHHMM(time: string): string {
+  return time.slice(0, 5);
+}
+
+function toApiTime(value: string): string | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return `${String(hours).padStart(2, '0')}:${match[2]}:00`;
 }
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'Hours'>;
@@ -95,7 +115,13 @@ export function HoursScreen() {
           <View style={{ paddingHorizontal: 18 }}>
             {WEEKDAY_LABELS.map((label, weekday) => (
               <Entrance key={weekday} delay={40 + weekday * 35}>
-                <WeekdayRow label={label} rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)} />
+                <WeekdayRow
+                  label={label}
+                  weekday={weekday}
+                  rules={data.weekly_rules.filter((rule) => rule.weekday === weekday)}
+                  client={client}
+                  onChanged={invalidate}
+                />
               </Entrance>
             ))}
           </View>
@@ -106,7 +132,7 @@ export function HoursScreen() {
           <View style={{ paddingHorizontal: 18, gap: 9 }}>
             {data.exceptions.map((exception, index) => (
               <Entrance key={exception.exception_id} delay={40 + (WEEKDAY_LABELS.length + index) * 35}>
-                <ExceptionRow exception={exception} />
+                <ExceptionRow exception={exception} client={client} onChanged={invalidate} />
               </Entrance>
             ))}
             <Entrance delay={40 + (WEEKDAY_LABELS.length + data.exceptions.length) * 35}>
@@ -119,38 +145,198 @@ export function HoursScreen() {
   );
 }
 
-// One weekday: an 88px label and its interval pills (or an italic "Closed"
-// when no rule covers the day). Read-only, matching the reference.
-function WeekdayRow({ label, rules }: { label: string; rules: WeeklyRule[] }) {
+type Draft = { rule_id?: string; start: string; end: string };
+
+// One weekday: collapsed it is the read-only reference row (88px label +
+// interval pills, or an italic "Closed"). Tapping it reveals an inline
+// editor where each interval is a pair of HH:MM inputs (add / remove more
+// than one), Save diffs the drafts against the existing rules
+// (create/update/delete), and clearing every interval sets the day Closed.
+function WeekdayRow({
+  label,
+  weekday,
+  rules,
+  client,
+  onChanged,
+}: {
+  label: string;
+  weekday: number;
+  rules: WeeklyRule[];
+  client: ReturnType<typeof useApiClient>;
+  onChanged: () => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function open() {
+    setDrafts(rules.map((rule) => ({ rule_id: rule.rule_id, start: toHHMM(rule.start_time), end: toHHMM(rule.end_time) })));
+    setError(null);
+    setIsOpen(true);
+  }
+
+  function setDraft(index: number, patch: Partial<Draft>) {
+    setDrafts((current) => current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
+  }
+
+  async function handleSave() {
+    // Normalise + validate every interval before touching the API.
+    const normalised: { rule_id?: string; start_time: string; end_time: string }[] = [];
+    for (const draft of drafts) {
+      const start = toApiTime(draft.start);
+      const end = toApiTime(draft.end);
+      if (!start || !end) {
+        setError('Use a valid 24h time like 09:00.');
+        return;
+      }
+      if (start >= end) {
+        setError('Each interval must close after it opens.');
+        return;
+      }
+      normalised.push({ rule_id: draft.rule_id, start_time: start, end_time: end });
+    }
+
+    setIsSaving(true);
+    setError(null);
+    try {
+      const keptIds = new Set(normalised.map((n) => n.rule_id).filter(Boolean));
+      for (const rule of rules) {
+        if (!keptIds.has(rule.rule_id)) await deleteRule(client, rule.rule_id);
+      }
+      for (const item of normalised) {
+        if (item.rule_id) {
+          await updateRule(client, item.rule_id, { start_time: item.start_time, end_time: item.end_time });
+        } else {
+          await createRule(client, { weekday, start_time: item.start_time, end_time: item.end_time });
+        }
+      }
+      setIsOpen(false);
+      onChanged();
+    } catch {
+      setError('Could not save these hours. Try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  if (!isOpen) {
+    return (
+      <PressableScale
+        onPress={open}
+        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line }}
+      >
+        <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 4 }}>{label}</Text>
+        <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          {rules.length === 0 ? (
+            <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{L.closed_day}</Text>
+          ) : (
+            rules.map((rule) => (
+              <View
+                key={rule.rule_id}
+                style={{ backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, borderRadius: 9, paddingVertical: 6, paddingHorizontal: 11 }}
+              >
+                <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.tx }}>
+                  {toHHMM(rule.start_time)} – {toHHMM(rule.end_time)}
+                </Text>
+              </View>
+            ))
+          )}
+        </View>
+        <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.t3, paddingTop: 5 }}>Edit</Text>
+      </PressableScale>
+    );
+  }
+
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 4 }}>{label}</Text>
-      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-        {rules.length === 0 ? (
-          <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{L.closed_day}</Text>
-        ) : (
-          rules.map((rule) => (
-            <View
-              key={rule.rule_id}
-              style={{ backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2, borderRadius: 9, paddingVertical: 6, paddingHorizontal: 11 }}
+    <View style={{ paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 9 }}>
+      <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{label}</Text>
+
+      {drafts.length === 0 ? (
+        <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3 }}>{L.closed_day}</Text>
+      ) : (
+        drafts.map((draft, index) => (
+          <View key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TextInput
+              style={{ ...fieldStyle, flex: 1 }}
+              placeholder="09:00"
+              placeholderTextColor={colors.t3}
+              value={draft.start}
+              onChangeText={(text) => setDraft(index, { start: text })}
+              autoCapitalize="none"
+              keyboardType="numbers-and-punctuation"
+              accessibilityLabel={`${label} interval ${index + 1} start`}
+            />
+            <Text style={{ fontSize: 14, fontFamily: fonts.body, color: colors.t3 }}>–</Text>
+            <TextInput
+              style={{ ...fieldStyle, flex: 1 }}
+              placeholder="17:00"
+              placeholderTextColor={colors.t3}
+              value={draft.end}
+              onChangeText={(text) => setDraft(index, { end: text })}
+              autoCapitalize="none"
+              keyboardType="numbers-and-punctuation"
+              accessibilityLabel={`${label} interval ${index + 1} end`}
+            />
+            <PressableScale
+              onPress={() => setDrafts((current) => current.filter((_, i) => i !== index))}
+              accessibilityLabel={`Remove ${label} interval ${index + 1}`}
+              style={{ width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
             >
-              <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-                {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)}
-              </Text>
-            </View>
-          ))
-        )}
+              <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
+            </PressableScale>
+          </View>
+        ))
+      )}
+
+      <PressableScale
+        onPress={() => setDrafts((current) => [...current, { start: '', end: '' }])}
+        style={{ paddingVertical: 9, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
+      >
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add interval</Text>
+      </PressableScale>
+
+      {error && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>{error}</Text>}
+
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <PressableScale onPress={() => setIsOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+        </PressableScale>
+        <PressableScale onPress={() => void handleSave()} disabled={isSaving} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{drafts.length === 0 ? 'Set closed' : 'Save'}</Text>
+        </PressableScale>
       </View>
     </View>
   );
 }
 
 // A closed-date card: date range as the title (the API has no holiday
-// name), inclusive span beneath, and a CLOSED / Modified badge on the right.
-function ExceptionRow({ exception }: { exception: AvailabilityException }) {
+// name), inclusive span beneath, a CLOSED / Modified badge, and a delete
+// control that removes the underlying availability_exception.
+function ExceptionRow({
+  exception,
+  client,
+  onChanged,
+}: {
+  exception: AvailabilityException;
+  client: ReturnType<typeof useApiClient>;
+  onChanged: () => void;
+}) {
   const closed = exception.kind === 'closed';
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  async function handleDelete() {
+    setIsDeleting(true);
+    try {
+      await deleteException(client, exception.exception_id);
+      onChanged();
+    } catch {
+      setIsDeleting(false);
+    }
+  }
+
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
       <View style={{ flex: 1 }}>
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
           {exceptionRange(exception.date_from, exception.date_to)}
@@ -175,6 +361,14 @@ function ExceptionRow({ exception }: { exception: AvailabilityException }) {
       >
         {closed ? L.closed_day : 'Modified'}
       </Text>
+      <PressableScale
+        onPress={() => void handleDelete()}
+        disabled={isDeleting}
+        accessibilityLabel={`Delete exception ${exceptionRange(exception.date_from, exception.date_to)}`}
+        style={{ width: 32, height: 32, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
+      </PressableScale>
     </View>
   );
 }

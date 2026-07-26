@@ -13,7 +13,12 @@ directly (SPEC.md section 8.2), so it hands these to agent_runner:
   `call` event we did not answer. Recorded as a system messages row so
   the conversation can render a missed-call card.
 
-Both assume the caller already holds tenant_scope(conn, tenant_id), like
+- **Owner-sent** (`from_me=True`): a message the owner typed to a customer
+  from their OWN WhatsApp app (not through posé). Recorded as author=
+  'provider' with NO AI reply. posé's own sends are also fromMe and echo
+  back on this path, so they are deduped (see record_owner_sent_message).
+
+All assume the caller already holds tenant_scope(conn, tenant_id), like
 the rest of the inbound path.
 """
 from __future__ import annotations
@@ -26,6 +31,12 @@ import psycopg
 from .inbound import resolve_conversation
 
 MISSED_CALL_MARKER = "missed_call"
+
+# How far back a not-yet-id'd agent send counts as the origin of a fromMe
+# echo (see record_owner_sent_message dedup). Wide enough to cover the SQS
+# round-trip of the send-result queue, narrow enough that a genuine owner
+# message repeating recent agent text is not mistaken for the echo.
+_OWNER_SEND_ECHO_WINDOW = "10 minutes"
 
 
 def capture_inbound_reaction(conn: psycopg.Connection, tenant_id: str, message: dict[str, Any]) -> dict[str, Any]:
@@ -89,3 +100,64 @@ def record_missed_call(conn: psycopg.Connection, tenant_id: str, message: dict[s
         )
         return {"status": "missed_call_recorded", "conversation_id": str(conversation_id), "inserted": True}
     return {"status": "missed_call_duplicate", "conversation_id": str(conversation_id), "inserted": False}
+
+
+def record_owner_sent_message(conn: psycopg.Connection, tenant_id: str, message: dict[str, Any]) -> dict[str, Any]:
+    """Record a message the owner sent to a customer from their own WhatsApp
+    app (envelope from_me=True) as author='provider'. No AI reply runs for it.
+
+    Dedup - posé's OWN sends are also fromMe and echo back on this same path,
+    so they must not double-insert. Two guards, matched before inserting:
+
+    1. Steady state: a row already carries this wa_message_id. That is either
+       a posé send whose send-result queue already stamped the id onto its
+       'agent' row, or a duplicate delivery of this very echo. The partial
+       UNIQUE(tenant_id, wa_message_id) index also backs this via ON CONFLICT.
+
+    2. The race: the fromMe echo can arrive BEFORE the send-result queue fills
+       in the agent row's wa_message_id (it is NULL in that window). The echo
+       would then slip past guard 1 and, worse, later collide when send-result
+       tries to set that same id on the agent row. So we also skip when a
+       recent 'agent' row has identical content and no wa_message_id yet. Once
+       send-result stamps the id (seconds later) guard 1 takes over, so this
+       content match only bites inside the brief pre-id window.
+
+    Anything not matched is a genuine owner message and is inserted. The
+    partial index means ON CONFLICT must name its predicate to infer it.
+    """
+    from_phone_number = message["from_phone_number"]
+    wa_message_id = message.get("wa_message_id")
+    content = message.get("content") or ""
+    kind = message.get("kind", "text")
+    media_s3_key = message.get("media_s3_key")
+    sent_at = datetime.fromisoformat(message["sent_at"])
+
+    conversation_id = resolve_conversation(conn, tenant_id, from_phone_number)
+
+    duplicate = conn.execute(
+        "SELECT 1 FROM messages WHERE tenant_id = %s AND ("
+        "  (wa_message_id IS NOT NULL AND wa_message_id = %s)"
+        "  OR (author = 'agent' AND content = %s AND wa_message_id IS NULL "
+        f"      AND sent_at > now() - interval '{_OWNER_SEND_ECHO_WINDOW}')"
+        ") LIMIT 1",
+        (tenant_id, wa_message_id, content),
+    ).fetchone()
+    if duplicate is not None:
+        return {"status": "owner_sent_duplicate", "conversation_id": str(conversation_id), "inserted": False}
+
+    inserted = conn.execute(
+        "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
+        "VALUES (gen_random_uuid(), %s, %s, %s, 'provider', %s, %s, %s, %s) "
+        "ON CONFLICT (tenant_id, wa_message_id) WHERE wa_message_id IS NOT NULL DO NOTHING",
+        (tenant_id, conversation_id, wa_message_id, kind, content, media_s3_key, sent_at),
+    )
+    if inserted.rowcount > 0:
+        # The owner is active here, so this is not an unread customer message -
+        # bump recency only, never unread_count.
+        conn.execute(
+            "UPDATE conversations SET last_message_at = GREATEST(last_message_at, %s) "
+            "WHERE tenant_id = %s AND id = %s",
+            (sent_at, tenant_id, conversation_id),
+        )
+        return {"status": "owner_sent_recorded", "conversation_id": str(conversation_id), "inserted": True}
+    return {"status": "owner_sent_duplicate", "conversation_id": str(conversation_id), "inserted": False}

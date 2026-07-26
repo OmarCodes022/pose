@@ -170,3 +170,40 @@ def handle_update_service_request(conn: psycopg.Connection, event: dict[str, Any
         service = fetch_service(conn, tenant_id, service_id)
 
     return {"statusCode": 200, "body": json.dumps(service)}
+
+
+def handle_delete_service_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    """Delete a service outright. Existing bookings keep their own snapshot;
+    this only removes it from the offerable list."""
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _SERVICE_DETAIL_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    service_id = match.group("service_id")
+    with tenant_scope(conn, tenant_id):
+        # bookings.service_id is a NOT NULL FK, so a service with any booking
+        # history cannot be hard-deleted. Tell the client to deactivate instead
+        # (set active=false) rather than raising an opaque FK error.
+        has_bookings = conn.execute(
+            "SELECT 1 FROM bookings WHERE tenant_id = %s AND service_id = %s LIMIT 1",
+            (tenant_id, service_id),
+        ).fetchone()
+        if has_bookings is not None:
+            return {
+                "statusCode": 409,
+                "body": json.dumps({"error": "service has bookings; deactivate it instead of deleting"}),
+            }
+        row = conn.execute(
+            "DELETE FROM services WHERE tenant_id = %s AND id = %s RETURNING id",
+            (tenant_id, service_id),
+        ).fetchone()
+        if row is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    return {"statusCode": 204, "body": ""}

@@ -52,6 +52,7 @@ from .draft_routes import QueueSender, handle_draft_action_request
 from .export_routes import handle_data_deletion_request, handle_export_request
 from .flow_routes import (
     handle_create_flow_step_request,
+    handle_delete_flow_step_request,
     handle_list_flow_steps_request,
     handle_update_flow_step_request,
 )
@@ -62,6 +63,7 @@ from .notify import NotifSender
 from .onboarding_routes import handle_create_tenant_request
 from .service_routes import (
     handle_create_service_request,
+    handle_delete_service_request,
     handle_list_services_request,
     handle_update_service_request,
 )
@@ -143,6 +145,8 @@ def route_request(
         return handle_create_service_request(conn, event)
     if method == "PATCH" and path.startswith("/services/"):
         return handle_update_service_request(conn, event)
+    if method == "DELETE" and path.startswith("/services/"):
+        return handle_delete_service_request(conn, event)
     if path == "/bookings" and method == "GET":
         return handle_list_bookings_request(conn, event)
     if path == "/bookings" and method == "POST":
@@ -175,6 +179,8 @@ def route_request(
         return handle_create_flow_step_request(conn, event)
     if method == "PATCH" and path.startswith("/flow-steps/"):
         return handle_update_flow_step_request(conn, event)
+    if method == "DELETE" and path.startswith("/flow-steps/"):
+        return handle_delete_flow_step_request(conn, event)
     if path == "/export" and method == "GET":
         return handle_export_request(conn, event)
     if path == "/data-deletion" and method == "POST":

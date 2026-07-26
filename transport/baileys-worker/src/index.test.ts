@@ -99,6 +99,40 @@ describe('makeInboundForwarder', () => {
     expect(published[0]?.kind).toBe('reaction');
     expect(published[0]?.content).toBe('');
   });
+
+  it('flags an owner-sent (fromMe) message with from_me=true on the envelope', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-owner',
+      fromPhoneNumber: '+33600000001',
+      kind: 'text',
+      text: 'je vous rappelle',
+      sentAt: '2026-01-01T00:00:00Z',
+      fromMe: true,
+    });
+    expect(published[0]?.from_me).toBe(true);
+  });
+
+  it('leaves from_me unset for an ordinary customer message', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa1',
+      fromPhoneNumber: '+33600000001',
+      kind: 'text',
+      text: 'salut',
+      sentAt: '2026-01-01T00:00:00Z',
+      fromMe: false,
+    });
+    expect(published[0]?.from_me).toBeUndefined();
+  });
 });
 
 describe('makeConnectionStatusHandler', () => {

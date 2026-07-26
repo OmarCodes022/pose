@@ -135,7 +135,7 @@ describe('BaileysTransport.sendTyping', () => {
 });
 
 describe('BaileysTransport inbound messages', () => {
-  it('translates a text message and ignores our own echoed messages', async () => {
+  it('translates an inbound customer text message and flags it not-fromMe', async () => {
     const { socket, transport } = setup();
     const received: InboundMessage[] = [];
     transport.onInboundMessage(async (m) => {
@@ -149,9 +149,30 @@ describe('BaileysTransport inbound messages', () => {
           message: { conversation: 'dispo demain?' },
           messageTimestamp: 1700000000,
         },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ fromPhoneNumber: '+33600000002', kind: 'text', text: 'dispo demain?', fromMe: false });
+  });
+
+  it('forwards an owner-sent (fromMe) text message flagged fromMe, keyed by the recipient number', async () => {
+    // The owner replied to a customer from their own WhatsApp app. remoteJid
+    // is the RECIPIENT (the customer), so it resolves to the conversation the
+    // owner is talking in. fromMe=true tells agent_runner to store it as
+    // author='provider' and skip the AI (and dedupe posé's own echoes).
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
         {
-          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa2', fromMe: true },
-          message: { conversation: 'echo of our own reply' },
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-owner', fromMe: true },
+          message: { conversation: 'je vous rappelle demain' },
           messageTimestamp: 1700000001,
         },
       ],
@@ -159,7 +180,41 @@ describe('BaileysTransport inbound messages', () => {
     await flushMicrotasks();
 
     expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({ fromPhoneNumber: '+33600000002', kind: 'text', text: 'dispo demain?' });
+    expect(received[0]).toMatchObject({
+      fromPhoneNumber: '+33600000002',
+      kind: 'text',
+      text: 'je vous rappelle demain',
+      waMessageId: 'wa-owner',
+      fromMe: true,
+    });
+  });
+
+  it('forwards an owner-sent (fromMe) media message flagged fromMe', async () => {
+    const downloadMedia: DownloadMedia = async () => ({ bytes: Buffer.from('owner-bytes'), contentType: 'image/jpeg' });
+    const { socket, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-owner-img', fromMe: true },
+          message: { imageMessage: { mimetype: 'image/jpeg', caption: 'voici' } },
+          messageTimestamp: 1700000002,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: 'image',
+      text: 'voici',
+      mediaS3Key: 'tenants/tenant-1/inbound/wa-owner-img',
+      fromMe: true,
+    });
   });
 
   it('resolves a @lid sender to its real phone number via remoteJidAlt', async () => {

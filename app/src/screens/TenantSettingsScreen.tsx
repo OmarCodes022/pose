@@ -99,8 +99,11 @@ function BehaviorForm({
   client: ReturnType<typeof useApiClient>;
   onSaved: () => void;
 }) {
-  const [tone, setTone] = useState(settings.ai_personality?.tone);
-  const [length, setLength] = useState(settings.ai_personality?.length);
+  // Default to the design's shown baseline (Warm + Short) when the tenant has
+  // never set these, so the pickers aren't blank. Any later interaction
+  // persists the full personality (including these defaults) via persist().
+  const [tone, setTone] = useState(settings.ai_personality?.tone ?? 'warm');
+  const [length, setLength] = useState(settings.ai_personality?.length ?? 'short');
   const [tutoiement, setTutoiement] = useState(settings.ai_personality?.tutoiement ?? false);
   const [emoji, setEmoji] = useState(settings.ai_personality?.emoji ?? false);
 

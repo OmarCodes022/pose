@@ -50,6 +50,10 @@ export async function createService(client: ApiClient, input: ServiceCreateInput
   return client.post<Service>('/services', input);
 }
 
+export async function deleteService(client: ApiClient, serviceId: string): Promise<void> {
+  return client.delete(`/services/${serviceId}`);
+}
+
 export async function updateService(client: ApiClient, serviceId: string, input: ServiceUpdateInput): Promise<Service> {
   return client.patch<Service>(`/services/${serviceId}`, input);
 }

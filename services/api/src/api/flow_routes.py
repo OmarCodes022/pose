@@ -134,3 +134,27 @@ def handle_update_flow_step_request(conn: psycopg.Connection, event: dict[str, A
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
 
     return {"statusCode": 200, "body": json.dumps(_serialize_step(*row))}
+
+
+def handle_delete_flow_step_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
+    """Delete a conversation-flow step outright (not just disable it)."""
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _STEP_DETAIL_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    step_id = match.group("step_id")
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute(
+            "DELETE FROM flow_steps WHERE tenant_id = %s AND id = %s RETURNING id",
+            (tenant_id, step_id),
+        ).fetchone()
+        if row is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    return {"statusCode": 204, "body": ""}
