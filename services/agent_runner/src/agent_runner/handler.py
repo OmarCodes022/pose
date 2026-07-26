@@ -76,7 +76,7 @@ def _process_record(record: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]
     body = json.loads(record["body"])
     source_arn = record.get("eventSourceARN", "")
     if "draft-actions" in source_arn:
-        return process_draft_action(deps.conn, deps.converse_client, body)
+        return process_draft_action(deps.conn, deps.converse_client, body, deps.outbound_sender)
     if "send-result" in source_arn:
         return process_send_result(deps.conn, body)
     return process_message(body, deps)

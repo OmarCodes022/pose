@@ -73,6 +73,51 @@ def test_missing_required_steps_are_surfaced():
     assert "datetime" in flow_text
 
 
+def _provider_block(blocks):
+    return next(b["text"] for b in blocks if "Provider:" in b.get("text", ""))
+
+
+def test_public_address_is_included_in_context():
+    provider = ProviderProfile(
+        business_name="Chez Aicha", owner_name=None, tone_instructions=None, languages=["fr"], default_language="fr",
+        address_visibility="public", business_address="12 rue de la Paix, Paris", access_info="Code porte 1234, 2e etage",
+    )
+    services = ServiceSummary(services_text="none", horaires_text="none")
+    flow = FlowState(flow_definition_text="none", current_step=None)
+    customer = CustomerSheet(name=None, notes=None, tags=[], booking_highlights="none", no_show_count=0)
+    text = _provider_block(assemble_system_blocks(provider, services, flow, customer, active_language="fr"))
+    assert "12 rue de la Paix, Paris" in text
+    assert "Code porte 1234, 2e etage" in text
+    assert "may share the business address" in text
+
+
+def test_private_address_is_withheld_from_context():
+    provider = ProviderProfile(
+        business_name="Chez Aicha", owner_name=None, tone_instructions=None, languages=["fr"], default_language="fr",
+        address_visibility="private", business_address="12 rue de la Paix, Paris", access_info="Code porte 1234",
+    )
+    services = ServiceSummary(services_text="none", horaires_text="none")
+    flow = FlowState(flow_definition_text="none", current_step=None)
+    customer = CustomerSheet(name=None, notes=None, tags=[], booking_highlights="none", no_show_count=0)
+    text = _provider_block(assemble_system_blocks(provider, services, flow, customer, active_language="fr"))
+    assert "12 rue de la Paix" not in text
+    assert "1234" not in text
+    assert "Do NOT share" in text
+    assert "automatically once their booking is confirmed" in text
+
+
+def test_public_mode_with_no_address_still_withholds():
+    provider = ProviderProfile(
+        business_name="Chez Aicha", owner_name=None, tone_instructions=None, languages=["fr"], default_language="fr",
+        address_visibility="public", business_address=None,
+    )
+    services = ServiceSummary(services_text="none", horaires_text="none")
+    flow = FlowState(flow_definition_text="none", current_step=None)
+    customer = CustomerSheet(name=None, notes=None, tags=[], booking_highlights="none", no_show_count=0)
+    text = _provider_block(assemble_system_blocks(provider, services, flow, customer, active_language="fr"))
+    assert "Do NOT share" in text
+
+
 def test_conversation_summary_omitted_when_absent():
     provider = ProviderProfile(
         business_name="Chez Aicha", owner_name=None, tone_instructions=None, languages=["fr"], default_language="fr"

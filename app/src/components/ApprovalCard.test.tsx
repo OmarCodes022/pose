@@ -1,17 +1,63 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
 import type { PendingDraft } from '../api/conversationDetail';
 import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } from '../api/draftActions';
+import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { ApprovalCard } from './ApprovalCard';
 
 jest.mock('../api/draftActions');
+jest.mock('../api/tenant');
 jest.mock('../api/useApiClient');
 
 const onActionComplete = jest.fn();
 
+let activeQueryClient: QueryClient | undefined;
+
+function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
+  return {
+    business_name: 'Chez Test',
+    owner_name: null,
+    role: null,
+    city: null,
+    app_locale: 'fr',
+    languages: ['fr'],
+    default_language: 'fr',
+    timezone: 'Europe/Paris',
+    confirmation_window_min: 45,
+    approval_timeout_min: 15,
+    approval_timeout_behavior: 'hold',
+    overbook_ratio: 2,
+    quiet_hours: null,
+    ai_personality: null,
+    ai_globally_paused: false,
+    business_address: '12 rue des Lilas',
+    access_info: null,
+    share_address_on_confirm: false,
+    address_visibility: 'private',
+    ...overrides,
+  };
+}
+
+// ApprovalCard reads tenant settings via useQuery, so every render needs a
+// QueryClientProvider. Default the tenant to private-with-address (the case
+// that shows the auto-share note); individual tests override as needed.
+function renderCard(ui: ReactElement) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  activeQueryClient = queryClient;
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
+
 beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
+  (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings());
+});
+
+afterEach(() => {
+  activeQueryClient?.clear();
+  activeQueryClient = undefined;
 });
 
 function pendingDecisionDraft(overrides: Partial<PendingDraft> = {}): PendingDraft {
@@ -27,7 +73,7 @@ function pendingDecisionDraft(overrides: Partial<PendingDraft> = {}): PendingDra
 
 describe('ApprovalCard - state A (pending decision)', () => {
   it('renders Approve/Reject/Propose buttons and not an editable text field', async () => {
-    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     expect(screen.getByText('Approve')).toBeTruthy();
     expect(screen.getByText('Reject')).toBeTruthy();
@@ -36,7 +82,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
   });
 
   it('renders the customer-says block with the name and message when provided', async () => {
-    await render(
+    await renderCard(
       <ApprovalCard
         conversationId="c1"
         draft={pendingDecisionDraft()}
@@ -51,14 +97,14 @@ describe('ApprovalCard - state A (pending decision)', () => {
   });
 
   it('omits the customer-says block when no customer message is passed', async () => {
-    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     expect(screen.queryByText(/wrote$/)).toBeNull();
   });
 
   it('tapping Approve calls approveDraft with the right arguments and then onActionComplete', async () => {
     (approveDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'approve' });
-    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     await act(async () => {
       fireEvent.press(screen.getByText('Approve'));
@@ -70,7 +116,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
 
   it('tapping Reject calls rejectDraft correctly', async () => {
     (rejectDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'reject' });
-    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     await act(async () => {
       fireEvent.press(screen.getByText('Reject'));
@@ -82,7 +128,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
 
   it('tapping Propose new time reveals the datetime input and Send proposal calls proposeDraft with the typed value', async () => {
     (proposeDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'propose' });
-    await render(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     expect(screen.queryByPlaceholderText('New time, e.g. today 16:30')).toBeNull();
 
@@ -117,7 +163,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
   }
 
   it('renders an editable text field pre-filled with draft.text and not the decision buttons', async () => {
-    await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
     expect(screen.getByDisplayValue(chosenDraft().text)).toBeTruthy();
     expect(screen.queryByText('Approve')).toBeNull();
@@ -126,7 +172,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
 
   it('editing the text field then tapping Send calls sendDraft with the edited text', async () => {
     (sendDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'send' });
-    await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
     const input = screen.getByDisplayValue(chosenDraft().text);
     await act(async () => {
@@ -143,7 +189,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
 
   it('tapping Regenerate with a typed instruction calls regenerateDraft with that instruction', async () => {
     (regenerateDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'regenerate' });
-    await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
     const instructionInput = screen.getByPlaceholderText('Tell the AI how to adjust…');
     await act(async () => {
@@ -160,7 +206,7 @@ describe('ApprovalCard - state B (path already chosen)', () => {
 
   it('shows an error message and does not call onActionComplete when the action promise rejects', async () => {
     (sendDraft as jest.Mock).mockRejectedValue(new Error('network error'));
-    await render(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={chosenDraft()} onActionComplete={onActionComplete} />);
 
     await act(async () => {
       fireEvent.press(screen.getByText('Send reply'));
@@ -177,10 +223,38 @@ describe('ApprovalCard - state B (path already chosen)', () => {
       booking_id: null,
       text: 'Please confirm your preferred language.',
     });
-    await render(<ApprovalCard conversationId="c1" draft={draft} onActionComplete={onActionComplete} />);
+    await renderCard(<ApprovalCard conversationId="c1" draft={draft} onActionComplete={onActionComplete} />);
 
     expect(screen.getByDisplayValue(draft.text)).toBeTruthy();
     expect(screen.queryByText('Approve')).toBeNull();
     expect(screen.getByText('Send reply')).toBeTruthy();
+  });
+});
+
+const NOTE = 'Address is shared automatically once you approve';
+
+describe('ApprovalCard - address auto-share note', () => {
+  it('shows the note in private mode with a business_address on a pending-decision card', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'private', business_address: '12 rue des Lilas' }));
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    await waitFor(() => expect(screen.getByText(NOTE)).toBeTruthy());
+  });
+
+  it('hides the note in public mode', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'public', business_address: '12 rue des Lilas' }));
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    // Let the tenant query resolve, then assert the note never appears.
+    await waitFor(() => expect(screen.getByText('Approve')).toBeTruthy());
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('hides the note when there is no business_address, even in private mode', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'private', business_address: null }));
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    await waitFor(() => expect(screen.getByText('Approve')).toBeTruthy());
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });

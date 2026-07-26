@@ -34,10 +34,14 @@ _PATCHABLE_FIELDS = {
     "ai_globally_paused",
     "business_address",
     "access_info",
+    # Superseded by address_visibility (migration 0013) but left patchable
+    # so nothing that still writes it breaks; it no longer drives behavior.
     "share_address_on_confirm",
+    "address_visibility",
 }
 _JSONB_FIELDS = {"languages", "quiet_hours", "ai_personality"}
 _APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
+_ADDRESS_VISIBILITIES = {"private", "public"}
 
 
 def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any] | None:
@@ -45,7 +49,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "SELECT business_name, owner_name, role, city, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
         "quiet_hours, ai_personality, ai_globally_paused, "
-        "business_address, access_info, share_address_on_confirm FROM tenants WHERE id = %s",
+        "business_address, access_info, share_address_on_confirm, address_visibility FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
     if row is None:
@@ -69,6 +73,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         business_address,
         access_info,
         share_address_on_confirm,
+        address_visibility,
     ) = row
     return {
         "business_name": business_name,
@@ -89,6 +94,7 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "business_address": business_address,
         "access_info": access_info,
         "share_address_on_confirm": share_address_on_confirm,
+        "address_visibility": address_visibility,
     }
 
 
@@ -119,6 +125,8 @@ def handle_update_tenant_request(conn: psycopg.Connection, event: dict[str, Any]
         return {"statusCode": 400, "body": json.dumps({"error": "no updatable fields provided"})}
     if "approval_timeout_behavior" in updates and updates["approval_timeout_behavior"] not in _APPROVAL_TIMEOUT_BEHAVIORS:
         return {"statusCode": 400, "body": json.dumps({"error": "approval_timeout_behavior must be 'hold' or 'auto_approve'"})}
+    if "address_visibility" in updates and updates["address_visibility"] not in _ADDRESS_VISIBILITIES:
+        return {"statusCode": 400, "body": json.dumps({"error": "address_visibility must be 'private' or 'public'"})}
 
     assignments = ", ".join(f"{field} = %s" for field in updates)
     values = [Jsonb(value) if field in _JSONB_FIELDS else value for field, value in updates.items()]

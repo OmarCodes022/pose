@@ -22,6 +22,7 @@ describe('fetchTenantSettings', () => {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -51,6 +52,7 @@ describe('fetchTenantSettings', () => {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     };
     const client: ApiClient = { get: jest.fn().mockResolvedValue(settings), post: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -82,6 +84,7 @@ describe('updateTenantSettings', () => {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 
@@ -121,6 +124,7 @@ describe('updateTenantSettings', () => {
     business_address: null,
     access_info: null,
     share_address_on_confirm: false,
+    address_visibility: 'private',
     };
     const client: ApiClient = { get: jest.fn(), post: jest.fn(), patch: jest.fn().mockResolvedValue(settings), delete: jest.fn() };
 

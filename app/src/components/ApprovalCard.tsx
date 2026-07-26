@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import type { PendingDraft } from '../api/conversationDetail';
 import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } from '../api/draftActions';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn, PressableScale, PulseView } from './anim';
 import { colors, fonts, radius } from '../theme';
@@ -29,12 +31,18 @@ const L = {
   regen_ph: 'Tell the AI how to adjust…',
   regen: 'Regenerate',
   send: 'Send reply',
+  address_auto: 'Address is shared automatically once you approve',
 } as const;
 
 const LABEL = { fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase' as const, color: colors.t3 };
 
 export function ApprovalCard({ conversationId, draft, customerMessage, customerName, onActionComplete }: ApprovalCardProps) {
   const client = useApiClient();
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
+  // The "shared automatically" note only holds in private mode with an
+  // address on file: public mode never attaches the address to a
+  // confirmation, and with no address there is nothing to send.
+  const showAddressNote = (tenant?.address_visibility ?? 'private') === 'private' && !!tenant?.business_address;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [showProposeInput, setShowProposeInput] = useState(false);
@@ -188,6 +196,9 @@ export function ApprovalCard({ conversationId, draft, customerMessage, customerN
                   <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.send_proposal}</Text>
                 </PressableScale>
               </View>
+            )}
+            {showAddressNote && (
+              <Text style={{ fontSize: 12, color: colors.t3, fontFamily: fonts.body, textAlign: 'center' }}>{L.address_auto}</Text>
             )}
           </>
         ) : (
