@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../api/client';
 import type { ConversationMessage } from '../api/conversationDetail';
 import { searchCustomers, type CustomerSearchResult } from '../api/customer';
@@ -253,7 +253,10 @@ export function EditMessageSheet({
   }
 
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 41, justifyContent: 'flex-end' }}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 41, justifyContent: 'flex-end' }}
+    >
       <Backdrop onPress={onClose} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
         <Grabber />
@@ -282,7 +285,7 @@ export function EditMessageSheet({
           </PressableScale>
         </View>
       </SheetUp>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -357,7 +360,10 @@ export function ForwardSheet({
   }
 
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 42, justifyContent: 'flex-end' }}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 42, justifyContent: 'flex-end' }}
+    >
       <Backdrop onPress={onClose} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
         <Grabber />
@@ -407,6 +413,6 @@ export function ForwardSheet({
           <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
         </Pressable>
       </SheetUp>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
