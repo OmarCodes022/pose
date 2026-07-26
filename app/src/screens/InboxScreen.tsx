@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchConversations, type AiStatus, type ConversationSummary } from '../api/conversations';
+import { fetchConversations, type AiStatus, type ConversationSummary, type MessageKind } from '../api/conversations';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
@@ -55,6 +55,35 @@ const AI_STATUS_COLOR: Record<AiStatus, string> = {
 // whose AI is paused is the closest signal: the AI has stepped back and
 // the owner's action is pending. See DESIGN_TODO_inbox.md.
 const needsYou = (c: ConversationSummary) => c.ai_status === 'paused';
+
+// Inbox preview labels for a non-text last message.
+const MEDIA_PREVIEW_LABEL: Record<'image' | 'audio' | 'document' | 'location', string> = {
+  image: '📷 Photo',
+  audio: '🎤 Voice note',
+  document: '📄 Document',
+  location: '📍 Location',
+};
+
+// The list-preview text for a conversation row. When the last message is a
+// known non-text kind we show a labelled preview ("📷 Photo", …). The
+// backend /conversations summary does NOT yet return the last message's
+// kind (list_conversations selects only content), so `last_message_kind` is
+// usually absent; when it is, a non-text message with no text caption falls
+// back to a generic "📎 Attachment" rather than a blank row.
+function lastMessagePreview(c: ConversationSummary): string {
+  // A real text caption is the most informative preview (a captioned photo
+  // reads better as its caption than as "📷 Photo").
+  const preview = c.last_message_preview?.trim();
+  if (preview) return preview;
+  const kind: MessageKind | null | undefined = c.last_message_kind;
+  if (kind && kind in MEDIA_PREVIEW_LABEL) {
+    return MEDIA_PREVIEW_LABEL[kind as keyof typeof MEDIA_PREVIEW_LABEL];
+  }
+  // Empty text / system messages read as blank; anything else with no
+  // caption is a media message the summary can't yet label precisely.
+  if (kind === 'text' || kind === 'system') return '';
+  return '📎 Attachment';
+}
 
 type InboxNav = NativeStackNavigationProp<InboxStackParamList, 'InboxList'>;
 type Filter = 'all' | 'unread' | 'needs';
@@ -315,7 +344,7 @@ function ConversationRow({ item, onPress }: { item: ConversationSummary; onPress
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{item.last_message_preview ?? ''}</Text>
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>{lastMessagePreview(item)}</Text>
           {needs && (
             <View style={{ paddingVertical: 3, paddingHorizontal: 7, borderRadius: 7, backgroundColor: colors.amberDim }}>
               <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.42, textTransform: 'uppercase', color: colors.amber }}>{L.approve}</Text>
