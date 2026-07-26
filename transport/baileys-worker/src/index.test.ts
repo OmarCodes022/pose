@@ -54,19 +54,50 @@ describe('makeInboundForwarder', () => {
     expect(published[0]?.media_s3_key).toBe('tenants/t1/inbound/wa1');
   });
 
-  it('does not forward reactions, which are not yet classified as a real kind', async () => {
+  it('forwards a customer reaction as kind=reaction with the emoji and the reaction/target ids', async () => {
     const published: InboundEnvelope[] = [];
     const forward = makeInboundForwarder(async (message) => {
       published.push(message);
     });
     await forward({
       tenantId: 't1',
-      waMessageId: 'wa1',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
       fromPhoneNumber: '+33600000001',
       kind: 'reaction',
+      text: '❤️',
       sentAt: '2026-01-01T00:00:00Z',
     });
-    expect(published).toEqual([]);
+    expect(published).toEqual([
+      {
+        tenant_id: 't1',
+        from_phone_number: '+33600000001',
+        wa_message_id: 'wa-target',
+        kind: 'reaction',
+        content: '❤️',
+        media_s3_key: undefined,
+        reaction_wa_message_id: 'wa-reaction',
+        sent_at: '2026-01-01T00:00:00Z',
+      },
+    ]);
+  });
+
+  it('forwards a reaction removal as an empty-string content', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
+      fromPhoneNumber: '+33600000001',
+      kind: 'reaction',
+      text: '',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]?.kind).toBe('reaction');
+    expect(published[0]?.content).toBe('');
   });
 });
 

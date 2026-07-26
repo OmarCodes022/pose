@@ -249,6 +249,101 @@ describe('BaileysTransport inbound messages', () => {
     expect(received).toHaveLength(0);
   });
 
+  it('classifies an inbound customer reaction, keying it to the TARGET message id', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: {
+            reactionMessage: { key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-target', fromMe: true }, text: '❤️', senderTimestampMs: 1700000000000 },
+          },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: 'reaction',
+      waMessageId: 'wa-target',
+      reactionWaMessageId: 'wa-reaction',
+      fromPhoneNumber: '+33600000002',
+      text: '❤️',
+      sentAt: '2023-11-14T22:13:20.000Z',
+    });
+  });
+
+  it('treats an empty reaction text as a removal and still forwards it', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'reaction', waMessageId: 'wa-target', text: '' });
+  });
+
+  it('ignores our own reactions (fromMe) so only customer reactions are captured', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: true },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '👍' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received).toHaveLength(0);
+  });
+
+  it('falls back to the message timestamp when the reaction has no senderTimestampMs', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-reaction', fromMe: false },
+          message: { reactionMessage: { key: { id: 'wa-target' }, text: '🙏' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]?.sentAt).toBe('2023-11-14T22:13:20.000Z');
+  });
+
   it('ignores messages with no recognizable content', async () => {
     const { socket, transport } = setup();
     const received: InboundMessage[] = [];
