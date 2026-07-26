@@ -2,20 +2,23 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createService, fetchServices, updateService, type Service, type ServiceLabel } from '../api/services';
+import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { Header } from './ServicesScreen';
 
-// Service create/edit form, ported from the posé prototype (isServiceEdit
-// screen): field-boxed name/description, a duration/buffer/price row, an
-// AI-instructions box, an Active toggle, and a Save button. SPEC.md 10.5
-// keeps per-language labels, so the single design label block becomes one
-// row per language. No serviceId in route params = create; one = edit.
+// Service create/edit form, ported 1:1 from the posé prototype (isServiceEdit
+// screen): a NAME & DESCRIPTION block with a per-language [FR] badge, a single
+// Duration / Buffer / Price row, an AI-instructions box, an Active toggle and
+// a sage Save button (plus a Save action in the header). SPEC.md 10.5 keeps
+// per-language labels: the badge cycles the tenant's configured languages
+// (real services.labels + tenant.languages), editing one language at a time.
+// No serviceId in route params = create; one = edit.
 const L = {
   svc_new: 'New service',
   svc_edit: 'Edit service',
@@ -28,33 +31,36 @@ const L = {
   save: 'Save',
 } as const;
 
-interface LabelRow {
-  key: number;
-  lang: string;
-  name: string;
-  desc: string;
+type Label = { name: string; desc: string };
+
+// Which languages the badge cycles: the tenant's configured set, plus any
+// language the service already has a label for (so existing data is never
+// hidden), with the tenant default first. Falls back to the service's own
+// languages, then 'fr', so the form always has at least one language.
+function resolveLanguages(tenant: TenantSettings | undefined, existing: Service | undefined): string[] {
+  const merged: string[] = [];
+  for (const lang of tenant?.languages ?? []) if (!merged.includes(lang)) merged.push(lang);
+  for (const lang of existing ? Object.keys(existing.labels) : []) if (!merged.includes(lang)) merged.push(lang);
+  if (merged.length === 0) merged.push(tenant?.default_language ?? 'fr');
+  const def = tenant?.default_language;
+  if (def && merged.includes(def)) return [def, ...merged.filter((lang) => lang !== def)];
+  return merged;
 }
 
-let nextRowKey = 0;
-
-function labelRowsFromService(service: Service | undefined): LabelRow[] {
-  if (!service || Object.keys(service.labels).length === 0) {
-    return [{ key: nextRowKey++, lang: '', name: '', desc: '' }];
+function labelMapFromService(langs: string[], existing: Service | undefined): Record<string, Label> {
+  const map: Record<string, Label> = {};
+  for (const lang of langs) {
+    const label = existing?.labels[lang];
+    map[lang] = { name: label?.name ?? '', desc: label?.desc ?? '' };
   }
-  return Object.entries(service.labels).map(([lang, label]) => ({
-    key: nextRowKey++,
-    lang,
-    name: label.name ?? '',
-    desc: label.desc ?? '',
-  }));
+  return map;
 }
 
-function labelsFromRows(rows: LabelRow[]): Record<string, ServiceLabel> {
+function labelsFromMap(map: Record<string, Label>): Record<string, ServiceLabel> {
   const labels: Record<string, ServiceLabel> = {};
-  for (const row of rows) {
-    const lang = row.lang.trim();
-    if (!lang) continue;
-    labels[lang] = { name: row.name.trim(), desc: row.desc.trim() };
+  for (const [lang, label] of Object.entries(map)) {
+    if (!label.name.trim()) continue;
+    labels[lang] = { name: label.name.trim(), desc: label.desc.trim() };
   }
   return labels;
 }
@@ -67,14 +73,19 @@ export function ServiceEditScreen() {
   const client = useApiClient();
   const queryClient = useQueryClient();
 
-  const { data: services, isLoading } = useQuery({
+  const { data: services, isLoading: servicesLoading } = useQuery({
     queryKey: ['services', 'all'],
     queryFn: () => fetchServices(client, true),
   });
+  const { data: tenant, isLoading: tenantLoading } = useQuery({
+    queryKey: ['tenant'],
+    queryFn: () => fetchTenantSettings(client),
+  });
 
   const existing = serviceId ? services?.find((service) => service.service_id === serviceId) : undefined;
+  const isLoading = servicesLoading || tenantLoading;
 
-  if (serviceId && isLoading) {
+  if (isLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.s0, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator color={colors.sage} />
@@ -82,7 +93,7 @@ export function ServiceEditScreen() {
     );
   }
 
-  if (serviceId && !isLoading && !existing) {
+  if (serviceId && !existing) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.s0 }}>
         <Header title={L.svc_edit} onBack={() => navigation.goBack()} insetTop={insets.top} />
@@ -96,6 +107,7 @@ export function ServiceEditScreen() {
   return (
     <ServiceForm
       existing={existing}
+      languages={resolveLanguages(tenant, existing)}
       client={client}
       insets={insets}
       onBack={() => navigation.goBack()}
@@ -109,50 +121,54 @@ export function ServiceEditScreen() {
 
 function ServiceForm({
   existing,
+  languages,
   client,
   insets,
   onBack,
   onSaved,
 }: {
   existing: Service | undefined;
+  languages: string[];
   client: ReturnType<typeof useApiClient>;
   insets: { top: number; bottom: number };
   onBack: () => void;
   onSaved: () => void;
 }) {
-  const [rows, setRows] = useState<LabelRow[]>(() => labelRowsFromService(existing));
+  const [labelMap, setLabelMap] = useState<Record<string, Label>>(() => labelMapFromService(languages, existing));
+  const [langIndex, setLangIndex] = useState(0);
   const [durationMin, setDurationMin] = useState(existing ? String(existing.duration_min) : '');
   const [bufferMin, setBufferMin] = useState(existing ? String(existing.buffer_min) : '0');
-  const [priceMin, setPriceMin] = useState(existing?.price_min !== null && existing?.price_min !== undefined ? String(existing.price_min) : '');
-  const [priceMax, setPriceMax] = useState(existing?.price_max !== null && existing?.price_max !== undefined ? String(existing.price_max) : '');
+  const [priceMin, setPriceMin] = useState(
+    existing?.price_min !== null && existing?.price_min !== undefined ? String(existing.price_min) : '',
+  );
   const [aiNotes, setAiNotes] = useState(existing?.ai_notes ?? '');
   const [active, setActive] = useState(existing?.active ?? true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
 
-  function updateRow(key: number, field: keyof Omit<LabelRow, 'key'>, value: string) {
-    setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
+  const currentLang = languages[langIndex] ?? languages[0];
+  const currentLabel = labelMap[currentLang] ?? { name: '', desc: '' };
+
+  function updateLabel(field: keyof Label, value: string) {
+    setLabelMap((current) => ({ ...current, [currentLang]: { ...current[currentLang], [field]: value } }));
   }
 
-  function addRow() {
-    setRows((current) => [...current, { key: nextRowKey++, lang: '', name: '', desc: '' }]);
-  }
-
-  function removeRow(key: number) {
-    setRows((current) => current.filter((row) => row.key !== key));
+  function cycleLanguage() {
+    if (languages.length < 2) return;
+    setLangIndex((index) => (index + 1) % languages.length);
   }
 
   async function handleSave() {
     setIsSubmitting(true);
     setHasError(false);
     try {
-      const labels = labelsFromRows(rows);
+      // price_max is not surfaced in this form (the design has a single price
+      // field); on update we omit it so any existing range is preserved.
       const fields = {
-        labels,
+        labels: labelsFromMap(labelMap),
         duration_min: Number(durationMin),
         buffer_min: bufferMin ? Number(bufferMin) : 0,
         price_min: priceMin ? Number(priceMin) : undefined,
-        price_max: priceMax ? Number(priceMax) : undefined,
         ai_notes: aiNotes.trim() || undefined,
       };
       if (existing) {
@@ -168,7 +184,10 @@ function ServiceForm({
     }
   }
 
-  const canSave = durationMin.trim().length > 0 && rows.some((row) => row.lang.trim() && row.name.trim()) && !isSubmitting;
+  const canSave =
+    durationMin.trim().length > 0 &&
+    Object.values(labelMap).some((label) => label.name.trim().length > 0) &&
+    !isSubmitting;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -178,7 +197,13 @@ function ServiceForm({
           onBack={onBack}
           insetTop={insets.top}
           right={
-            <PressableScale testID="save-service-header" onPress={() => void handleSave()} disabled={!canSave} baseOpacity={canSave ? 1 : 0.999} style={{ paddingVertical: 6, paddingHorizontal: 8 }}>
+            <PressableScale
+              testID="save-service-header"
+              onPress={() => void handleSave()}
+              disabled={!canSave}
+              baseOpacity={canSave ? 1 : 0.999}
+              style={{ paddingVertical: 6, paddingHorizontal: 8 }}
+            >
               <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSave ? colors.sage : colors.t3 }}>{L.save}</Text>
             </PressableScale>
           }
@@ -186,101 +211,79 @@ function ServiceForm({
       </Entrance>
       <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
         <Entrance style={{ gap: 16 }} delay={60}>
-        {/* Name & description — one row per language (SPEC.md 10.5) */}
-        <View style={{ gap: 8 }}>
-          <SectionLabel text={L.svc_labels} />
-          {rows.map((row) => (
-            <View key={row.key} style={{ gap: 7 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TextInput
-                  style={{ ...fieldStyle, width: 66, textAlign: 'center' }}
-                  placeholder="fr"
-                  placeholderTextColor={colors.t3}
-                  autoCapitalize="none"
-                  value={row.lang}
-                  onChangeText={(value) => updateRow(row.key, 'lang', value)}
-                />
-                <Pressable onPress={() => removeRow(row.key)} disabled={rows.length === 1} style={{ marginLeft: 'auto', paddingVertical: 6, paddingHorizontal: 8 }}>
-                  <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: rows.length === 1 ? colors.t3 : colors.danger }}>Remove</Text>
-                </Pressable>
-              </View>
-              <TextInput
-                style={fieldStyle}
-                placeholder="Name"
-                placeholderTextColor={colors.t3}
-                value={row.name}
-                onChangeText={(value) => updateRow(row.key, 'name', value)}
-              />
-              <TextInput
-                style={{ ...fieldStyle, fontSize: 13.5, lineHeight: 19, color: colors.t2 }}
-                placeholder="Description"
-                placeholderTextColor={colors.t3}
-                value={row.desc}
-                onChangeText={(value) => updateRow(row.key, 'desc', value)}
-              />
+          {/* Name & description — one language at a time, switched by the badge (SPEC.md 10.5) */}
+          <View style={{ gap: 7 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <SectionLabel text={L.svc_labels} />
+              <LanguageBadge lang={currentLang} onPress={cycleLanguage} switchable={languages.length > 1} />
             </View>
-          ))}
-          <PressableScale onPress={addRow} style={{ paddingVertical: 4, alignSelf: 'flex-start' }}>
-            <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.sage }}>+ Add language</Text>
-          </PressableScale>
-        </View>
+            <TextInput
+              style={fieldStyle}
+              placeholder="Name"
+              placeholderTextColor={colors.t3}
+              value={currentLabel.name}
+              onChangeText={(value) => updateLabel('name', value)}
+            />
+            <TextInput
+              style={{ ...fieldStyle, fontSize: 13.5, lineHeight: 19, color: colors.t2, minHeight: 52, textAlignVertical: 'top' }}
+              placeholder="Description"
+              placeholderTextColor={colors.t3}
+              multiline
+              value={currentLabel.desc}
+              onChangeText={(value) => updateLabel('desc', value)}
+            />
+          </View>
 
-        {/* Duration / Buffer / Price */}
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <SectionLabel text={L.svc_duration} />
-            <TextInput style={fieldStyle} placeholder="60" placeholderTextColor={colors.t3} keyboardType="number-pad" value={durationMin} onChangeText={setDurationMin} />
+          {/* Duration / Buffer / Price — one row of three (design isServiceEdit) */}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <SectionLabel text={L.svc_duration} />
+              <TextInput style={fieldStyle} placeholder="60" placeholderTextColor={colors.t3} keyboardType="number-pad" value={durationMin} onChangeText={setDurationMin} />
+            </View>
+            <View style={{ flex: 1, gap: 6 }}>
+              <SectionLabel text={L.svc_buffer} />
+              <TextInput style={fieldStyle} placeholder="0" placeholderTextColor={colors.t3} keyboardType="number-pad" value={bufferMin} onChangeText={setBufferMin} />
+            </View>
+            <View style={{ flex: 1, gap: 6 }}>
+              <SectionLabel text={L.svc_price} />
+              <TextInput style={fieldStyle} placeholder="70" placeholderTextColor={colors.t3} keyboardType="decimal-pad" value={priceMin} onChangeText={setPriceMin} />
+            </View>
           </View>
-          <View style={{ flex: 1, gap: 6 }}>
-            <SectionLabel text={L.svc_buffer} />
-            <TextInput style={fieldStyle} placeholder="0" placeholderTextColor={colors.t3} keyboardType="number-pad" value={bufferMin} onChangeText={setBufferMin} />
-          </View>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <SectionLabel text={L.svc_price} />
-            <TextInput style={fieldStyle} placeholder="40" placeholderTextColor={colors.t3} keyboardType="decimal-pad" value={priceMin} onChangeText={setPriceMin} />
-          </View>
-          <View style={{ flex: 1, gap: 6 }}>
-            <SectionLabel text="Price max (€)" />
-            <TextInput style={fieldStyle} placeholder="80" placeholderTextColor={colors.t3} keyboardType="decimal-pad" value={priceMax} onChangeText={setPriceMax} />
-          </View>
-        </View>
 
-        {/* AI instructions */}
-        <View style={{ gap: 6 }}>
-          <SectionLabel text={L.svc_ainotes} />
-          <TextInput
-            style={{ ...fieldStyle, minHeight: 52, fontSize: 13.5, lineHeight: 19, color: colors.t2, textAlignVertical: 'top' }}
-            multiline
-            placeholderTextColor={colors.t3}
-            value={aiNotes}
-            onChangeText={setAiNotes}
-          />
-        </View>
+          {/* AI instructions */}
+          <View style={{ gap: 6 }}>
+            <SectionLabel text={L.svc_ainotes} />
+            <TextInput
+              style={{ ...fieldStyle, minHeight: 52, fontSize: 13.5, lineHeight: 19, color: colors.t2, textAlignVertical: 'top' }}
+              multiline
+              placeholderTextColor={colors.t3}
+              value={aiNotes}
+              onChangeText={setAiNotes}
+            />
+          </View>
 
-        {/* Active toggle (edit only — a new service is active by default) */}
-        {existing && (
+          {/* Active toggle (edit only — a new service is active by default) */}
+          {existing && (
+            <PressableScale
+              onPress={() => setActive((v) => !v)}
+              activeScale={0.99}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
+            >
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.svc_active_toggle}</Text>
+              <Toggle on={active} />
+            </PressableScale>
+          )}
+
+          {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not save this service. Try again.</Text>}
+
           <PressableScale
-            onPress={() => setActive((v) => !v)}
-            activeScale={0.99}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
+            testID="save-service"
+            onPress={() => void handleSave()}
+            disabled={!canSave}
+            style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
           >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.svc_active_toggle}</Text>
-            <Toggle on={active} />
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
           </PressableScale>
-        )}
-
-        {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not save this service. Try again.</Text>}
-
-        <PressableScale
-          testID="save-service"
-          onPress={() => void handleSave()}
-          disabled={!canSave}
-          style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
-        >
-          <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
-        </PressableScale>
         </Entrance>
       </ScrollView>
     </View>
@@ -289,6 +292,31 @@ function ServiceForm({
 
 function SectionLabel({ text }: { text: string }) {
   return <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.55, textTransform: 'uppercase', color: colors.t3 }}>{text}</Text>;
+}
+
+// The design's language chip beside the section label: uppercase lang code in
+// clay on a clay-dim pill. Tapping it cycles to the next configured language
+// so each language's name/description can be edited (SPEC.md 10.5).
+function LanguageBadge({ lang, onPress, switchable }: { lang: string; onPress: () => void; switchable: boolean }) {
+  return (
+    <PressableScale testID="lang-badge" onPress={onPress} disabled={!switchable} activeScale={0.9}>
+      <Text
+        style={{
+          fontSize: 10,
+          fontFamily: fonts.bodyBold,
+          color: colors.clay,
+          backgroundColor: colors.clayDim,
+          paddingVertical: 2,
+          paddingHorizontal: 7,
+          borderRadius: 6,
+          overflow: 'hidden',
+          textTransform: 'uppercase',
+        }}
+      >
+        {lang}
+      </Text>
+    </PressableScale>
+  );
 }
 
 // The design's pill toggle: sage track + white knob when on, s3 + left knob

@@ -95,36 +95,56 @@ describe('DataPrivacyScreen', () => {
     await waitFor(() => expect(screen.getByText('Could not export your data. Try again.')).toBeTruthy());
   });
 
-  it('Delete everything is disabled until the typed text matches the business name exactly', async () => {
+  it('the type-to-confirm gate is hidden until Delete everything is tapped', async () => {
     await renderDataPrivacy();
 
     await waitFor(() => expect(screen.getByText('Delete everything')).toBeTruthy());
-    expect(screen.getByText('Delete everything')).toBeDisabled();
+    // The gate (input + confirm button) is not rendered up-front - matches reference.
+    expect(screen.queryByPlaceholderText('Business name')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Delete everything'));
+    });
+    expect(screen.getByPlaceholderText('Business name')).toBeTruthy();
+  });
+
+  it('the confirm button is disabled until the typed text matches the business name exactly', async () => {
+    await renderDataPrivacy();
+
+    await waitFor(() => expect(screen.getByText('Delete everything')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Delete everything'));
+    });
+    expect(screen.getByText('Delete everything permanently')).toBeDisabled();
 
     const input = screen.getByPlaceholderText('Business name');
     await act(async () => {
       fireEvent.changeText(input, 'wrong name');
     });
-    expect(screen.getByText('Delete everything')).toBeDisabled();
+    expect(screen.getByText('Delete everything permanently')).toBeDisabled();
 
     await act(async () => {
       fireEvent.changeText(input, 'Chez Test');
     });
-    await waitFor(() => expect(screen.getByText('Delete everything')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByText('Delete everything permanently')).not.toBeDisabled());
   });
 
-  it('tapping Delete everything with the matching name calls requestDataDeletion then signs out', async () => {
+  it('confirming deletion with the matching name calls requestDataDeletion then signs out', async () => {
     (requestDataDeletion as jest.Mock).mockResolvedValue(undefined);
 
     await renderDataPrivacy();
 
-    const input = await screen.findByPlaceholderText('Business name');
+    await waitFor(() => expect(screen.getByText('Delete everything')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Delete everything'));
+    });
+    const input = screen.getByPlaceholderText('Business name');
     await act(async () => {
       fireEvent.changeText(input, 'Chez Test');
     });
-    await waitFor(() => expect(screen.getByText('Delete everything')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByText('Delete everything permanently')).not.toBeDisabled());
     await act(async () => {
-      fireEvent.press(screen.getByText('Delete everything'));
+      fireEvent.press(screen.getByText('Delete everything permanently'));
     });
 
     await waitFor(() => expect(requestDataDeletion).toHaveBeenCalledWith(expect.anything(), 'Chez Test'));
@@ -136,13 +156,17 @@ describe('DataPrivacyScreen', () => {
 
     await renderDataPrivacy();
 
-    const input = await screen.findByPlaceholderText('Business name');
+    await waitFor(() => expect(screen.getByText('Delete everything')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Delete everything'));
+    });
+    const input = screen.getByPlaceholderText('Business name');
     await act(async () => {
       fireEvent.changeText(input, 'Chez Test');
     });
-    await waitFor(() => expect(screen.getByText('Delete everything')).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByText('Delete everything permanently')).not.toBeDisabled());
     await act(async () => {
-      fireEvent.press(screen.getByText('Delete everything'));
+      fireEvent.press(screen.getByText('Delete everything permanently'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not delete your data. Try again.')).toBeTruthy());

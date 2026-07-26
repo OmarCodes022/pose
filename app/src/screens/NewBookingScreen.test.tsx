@@ -70,18 +70,31 @@ describe('NewBookingScreen', () => {
     expect(screen.getByText('Change')).toBeTruthy();
   });
 
-  it('lists active services and selecting one shows it as chosen', async () => {
+  it('pre-selects the first service and opens a picker to change it', async () => {
+    (fetchServices as jest.Mock).mockResolvedValue([
+      { service_id: 's1', name: 'Haircut', duration_min: 30, buffer_min: 0 },
+      { service_id: 's2', name: 'Colour', duration_min: 60, buffer_min: 0 },
+    ]);
+
     await renderNewBooking();
 
+    // The first service is shown pre-filled in the field (design default).
     await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
+
+    // Tapping the field opens the picker listing every service.
     await act(async () => {
       fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
+    await waitFor(() => expect(screen.getByText('Colour · 60 min')).toBeTruthy());
 
-    await waitFor(() => expect(screen.getAllByText('Change').length).toBeGreaterThan(0));
+    // Picking another service updates the field and collapses the picker.
+    await act(async () => {
+      fireEvent.press(screen.getByText('Colour · 60 min'));
+    });
+    await waitFor(() => expect(screen.getByText('Colour · 60 min')).toBeTruthy());
   });
 
-  it('Create booking is disabled until both a customer and a service are selected', async () => {
+  it('Create booking is disabled until a customer is selected (service is pre-filled)', async () => {
     (searchCustomers as jest.Mock).mockResolvedValue([
       { customer_id: 'cust1', display_name: 'Jamal Benali', phone_number: '+15551234567' },
     ]);
@@ -89,6 +102,7 @@ describe('NewBookingScreen', () => {
     await renderNewBooking();
 
     await waitFor(() => expect(screen.getByText('Haircut · 30 min')).toBeTruthy());
+    // Service is already selected, so only the missing customer keeps it disabled.
     expect(screen.getByText('Create booking')).toBeDisabled();
 
     const searchInput = screen.getByPlaceholderText('Search by name or phone');
@@ -101,12 +115,6 @@ describe('NewBookingScreen', () => {
     await waitFor(() => expect(screen.getByText('Jamal Benali')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText('Jamal Benali'));
-    });
-
-    expect(screen.getByText('Create booking')).toBeDisabled();
-
-    await act(async () => {
-      fireEvent.press(screen.getByText('Haircut · 30 min'));
     });
 
     await waitFor(() => expect(screen.getByText('Create booking')).not.toBeDisabled());

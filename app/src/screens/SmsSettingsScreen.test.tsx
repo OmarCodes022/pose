@@ -22,4 +22,11 @@ describe('SmsSettingsScreen', () => {
     expect(screen.getByText('SMS line')).toBeTruthy();
     expect(screen.getByText('Not connected yet')).toBeTruthy();
   });
+
+  it('renders the SMS number row with an honest placeholder value', async () => {
+    await renderSms();
+
+    expect(screen.getByText('SMS number')).toBeTruthy();
+    expect(screen.getByText('Not set up')).toBeTruthy();
+  });
 });

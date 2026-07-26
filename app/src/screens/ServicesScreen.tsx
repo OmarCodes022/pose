@@ -1,7 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
@@ -162,7 +162,10 @@ export function Header({ title, onBack, insetTop, right }: { title: string; onBa
       }}
     >
       <PressableScale onPress={onBack} testID="header-back" activeScale={0.86} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{'‹'}</Text>
+        {/* Design uses a left arrow on Android, a chevron elsewhere (backIcon: android?'←':'‹'). */}
+        <Text style={{ fontSize: 27, color: colors.sage, marginTop: Platform.OS === 'android' ? -1 : -3 }}>
+          {Platform.OS === 'android' ? '←' : '‹'}
+        </Text>
       </PressableScale>
       <Text style={{ flex: 1, fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{title}</Text>
       {right}

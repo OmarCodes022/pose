@@ -65,47 +65,24 @@ describe('FlowEditorScreen', () => {
     expect(rendered.indexOf('Greeting')).toBeLessThan(rendered.indexOf('Schedule'));
   });
 
+  it('shows the REQUIRED / OPTIONAL tag per step', async () => {
+    (fetchFlowSteps as jest.Mock).mockResolvedValue([
+      step({ step_id: 's1', key: 'greeting', required: true, order: 1 }),
+      step({ step_id: 's2', key: 'collect_details', required: false, order: 2 }),
+    ]);
+
+    await renderFlowEditor();
+
+    await waitFor(() => expect(screen.getByText('Required')).toBeTruthy());
+    expect(screen.getByText('Optional')).toBeTruthy();
+  });
+
   it('shows an error state when the request fails', async () => {
     (fetchFlowSteps as jest.Mock).mockRejectedValue(new Error('network error'));
 
     await renderFlowEditor();
 
     await waitFor(() => expect(screen.getByText('Could not load the flow.')).toBeTruthy());
-  });
-
-  it('Move up is disabled for the first step and Move down is disabled for the last', async () => {
-    (fetchFlowSteps as jest.Mock).mockResolvedValue([
-      step({ step_id: 's1', key: 'greeting', order: 1 }),
-      step({ step_id: 's2', key: 'schedule', order: 2 }),
-    ]);
-
-    await renderFlowEditor();
-
-    await waitFor(() => expect(screen.getByText('Greeting')).toBeTruthy());
-    const moveUpButtons = screen.getAllByText('Move up');
-    const moveDownButtons = screen.getAllByText('Move down');
-    expect(moveUpButtons[0]).toBeDisabled();
-    expect(moveDownButtons[1]).toBeDisabled();
-  });
-
-  it('tapping Move down swaps order with the next step', async () => {
-    (fetchFlowSteps as jest.Mock).mockResolvedValue([
-      step({ step_id: 's1', key: 'greeting', order: 1 }),
-      step({ step_id: 's2', key: 'schedule', order: 2 }),
-    ]);
-    (updateFlowStep as jest.Mock).mockResolvedValue({});
-
-    await renderFlowEditor();
-
-    await waitFor(() => expect(screen.getAllByText('Move down')[0]).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(screen.getAllByText('Move down')[0]);
-    });
-
-    await waitFor(() => {
-      expect(updateFlowStep).toHaveBeenCalledWith(expect.anything(), 's1', { order: 2 });
-      expect(updateFlowStep).toHaveBeenCalledWith(expect.anything(), 's2', { order: 1 });
-    });
   });
 
   it('toggling a step disabled calls updateFlowStep with enabled false', async () => {
@@ -122,41 +99,17 @@ describe('FlowEditorScreen', () => {
     await waitFor(() => expect(updateFlowStep).toHaveBeenCalledWith(expect.anything(), 's1', { enabled: false }));
   });
 
-  it('editing a step and saving calls updateFlowStep with the edited goal', async () => {
-    (fetchFlowSteps as jest.Mock).mockResolvedValue([step()]);
-    (updateFlowStep as jest.Mock).mockResolvedValue({});
-
-    await renderFlowEditor();
-
-    await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(screen.getByText('Edit'));
-    });
-
-    const goalInput = screen.getByDisplayValue('Welcome the customer');
-    await act(async () => {
-      fireEvent.changeText(goalInput, 'Welcome warmly');
-    });
-    await act(async () => {
-      fireEvent.press(screen.getByText('Save'));
-    });
-
-    await waitFor(() =>
-      expect(updateFlowStep).toHaveBeenCalledWith(
-        expect.anything(),
-        's1',
-        expect.objectContaining({ goal: 'Welcome warmly', required: true }),
-      ),
-    );
-  });
-
-  it('adding a step calls createFlowStep with the typed key and goal', async () => {
+  it('revealing the + Add a step form and submitting calls createFlowStep', async () => {
     (fetchFlowSteps as jest.Mock).mockResolvedValue([]);
     (createFlowStep as jest.Mock).mockResolvedValue({});
 
     await renderFlowEditor();
 
-    await waitFor(() => expect(screen.getByPlaceholderText('step key')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('+ Add a step')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('+ Add a step'));
+    });
+
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('step key'), 'ask_pet_type');
     });
@@ -164,7 +117,7 @@ describe('FlowEditorScreen', () => {
       fireEvent.changeText(screen.getByPlaceholderText('Goal'), 'Ask about the pet');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('+ Add a step'));
+      fireEvent.press(screen.getByText('Add step'));
     });
 
     await waitFor(() =>
@@ -178,12 +131,15 @@ describe('FlowEditorScreen', () => {
 
     await renderFlowEditor();
 
-    await waitFor(() => expect(screen.getByPlaceholderText('step key')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('+ Add a step')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('+ Add a step'));
+    });
     await act(async () => {
       fireEvent.changeText(screen.getByPlaceholderText('step key'), 'ask_pet_type');
     });
     await act(async () => {
-      fireEvent.press(screen.getByText('+ Add a step'));
+      fireEvent.press(screen.getByText('Add step'));
     });
 
     await waitFor(() => expect(screen.getByText('Could not add this step. Try again.')).toBeTruthy());

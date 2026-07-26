@@ -25,11 +25,16 @@ function CustomerSheetRouteProbe({ route }: NativeStackScreenProps<CalendarStack
   );
 }
 
+function NewBookingRouteProbe({ route }: NativeStackScreenProps<CalendarStackParamList, 'NewBooking'>) {
+  return <Text>new-booking:{route.params.initialDate}</Text>;
+}
+
 function CalendarStackNavigator() {
   return (
     <CalendarStack.Navigator initialRouteName="BookingDetail">
       <CalendarStack.Screen name="BookingDetail" component={BookingDetailScreen} initialParams={{ bookingId: 'b1' }} />
       <CalendarStack.Screen name="CustomerSheet" component={CustomerSheetRouteProbe} />
+      <CalendarStack.Screen name="NewBooking" component={NewBookingRouteProbe} />
     </CalendarStack.Navigator>
   );
 }
@@ -147,9 +152,8 @@ describe('BookingDetailScreen', () => {
     expect(screen.queryByText('Cancel booking')).toBeNull();
   });
 
-  it('rescheduling submits the typed new starts_at', async () => {
+  it('Reschedule routes to the New booking flow seeded with the slot date', async () => {
     (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
-    (updateBooking as jest.Mock).mockResolvedValue(baseBooking({ starts_at: '2026-03-06T10:00:00Z' }));
 
     await renderBookingDetail();
 
@@ -158,16 +162,6 @@ describe('BookingDetailScreen', () => {
       fireEvent.press(screen.getByText('Reschedule'));
     });
 
-    const input = screen.getByPlaceholderText('2026-03-06T10:00:00+00:00');
-    await act(async () => {
-      fireEvent.changeText(input, '2026-03-06T10:00:00+00:00');
-    });
-    await act(async () => {
-      fireEvent.press(screen.getByText('Save new time'));
-    });
-
-    await waitFor(() =>
-      expect(updateBooking).toHaveBeenCalledWith(expect.anything(), 'b1', { starts_at: '2026-03-06T10:00:00+00:00' }),
-    );
+    await waitFor(() => expect(screen.getByText('new-booking:2026-03-05')).toBeTruthy());
   });
 });
