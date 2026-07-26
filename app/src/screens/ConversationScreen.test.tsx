@@ -561,7 +561,7 @@ describe('ConversationScreen', () => {
     expect(screen.queryByText('Resume AI')).toBeNull();
   });
 
-  it('previews an image message inline (with its caption) and opens it full on tap', async () => {
+  it('previews an image message inline (with its caption) and opens a full-screen in-app viewer on tap, never a browser', async () => {
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
@@ -592,12 +592,54 @@ describe('ConversationScreen', () => {
     expect(image.props.source).toEqual({ uri: 'https://example.test/photo.jpg' });
     expect(screen.getByText('regardez ca')).toBeTruthy();
     expect(screen.queryByText('[image attachment]')).toBeNull();
+    // No full-screen viewer until tapped.
+    expect(screen.queryByTestId('message-image-full')).toBeNull();
 
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Open photo'));
     });
-    expect(openUrlSpy).toHaveBeenCalledWith('https://example.test/photo.jpg');
+
+    // Tapping opens an in-app full-screen viewer (Modal), not a browser.
+    const full = await screen.findByTestId('message-image-full');
+    expect(full.props.source).toEqual({ uri: 'https://example.test/photo.jpg' });
+    expect(openUrlSpy).not.toHaveBeenCalled();
     openUrlSpy.mockRestore();
+  });
+
+  it('falls back to the 📷 Photo placeholder when the inline image fails to load (e.g. expired presign)', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        {
+          message_id: 'm1',
+          author: 'customer',
+          kind: 'image',
+          content: 'regardez ca',
+          sent_at: '2026-01-01T10:00:00Z',
+          wa_message_id: 'wa1',
+          deleted_at: null,
+          media_url: 'https://example.test/expired.jpg',
+        },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    const image = await screen.findByTestId('message-image');
+    // Simulate the <Image> failing to load the presigned URL.
+    await act(async () => {
+      fireEvent(image, 'error', { nativeEvent: { error: 'load failed' } });
+    });
+
+    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    // The broken image is gone; the caption still shows via the placeholder.
+    expect(screen.queryByTestId('message-image')).toBeNull();
+    expect(screen.getByText('regardez ca')).toBeTruthy();
   });
 
   it('shows a labelled placeholder when an image has no media_url yet', async () => {
