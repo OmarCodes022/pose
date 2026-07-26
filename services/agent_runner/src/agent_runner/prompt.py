@@ -38,6 +38,12 @@ class ProviderProfile:
     tone_instructions: str | None
     languages: list[str]
     default_language: str
+    # Address privacy (migration 0013). 'public' means the address is not
+    # sensitive and may be shared by the AI; 'private' means it is withheld
+    # from the AI and auto-sent to the customer only after they confirm.
+    address_visibility: str = "private"
+    business_address: str | None = None
+    access_info: str | None = None
 
 
 @dataclass
@@ -97,7 +103,28 @@ def _render_provider_profile(provider: ProviderProfile) -> str:
         lines.append(f"Tone instructions: {provider.tone_instructions}")
     lines.append(f"Whitelisted languages: {', '.join(provider.languages)}")
     lines.append(f"Default language: {provider.default_language}")
+    lines.extend(_render_address_lines(provider))
     return "\n".join(lines)
+
+
+def _render_address_lines(provider: ProviderProfile) -> list[str]:
+    """Address handling per privacy mode (migration 0013). In 'public'
+    mode the address is safe to share, so it goes into context; in
+    'private' mode it is withheld and the model is told it will be sent
+    automatically after the customer confirms, so it never volunteers it."""
+    if provider.address_visibility == "public" and provider.business_address:
+        lines = [f"Business address: {provider.business_address}"]
+        if provider.access_info:
+            lines.append(f"Access info: {provider.access_info}")
+        lines.append(
+            "You may share the business address and access info with the customer "
+            "when they ask or when it is relevant."
+        )
+        return lines
+    return [
+        "Do NOT share any business address or access instructions. They are "
+        "sent to the customer automatically once their booking is confirmed."
+    ]
 
 
 def _render_services(services: ServiceSummary) -> str:

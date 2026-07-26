@@ -53,11 +53,22 @@ def load_conversation_context(
         (customer_id, active_language, ai_status, current_step, completed_steps, captured_data, summary) = conv_row
 
         tenant_row = conn.execute(
-            "SELECT business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused "
+            "SELECT business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused, "
+            "address_visibility, business_address, access_info "
             "FROM tenants WHERE id = %s",
             (tenant_id,),
         ).fetchone()
-        (business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused) = tenant_row
+        (
+            business_name,
+            owner_name,
+            ai_personality,
+            languages,
+            default_language,
+            ai_globally_paused,
+            address_visibility,
+            business_address,
+            access_info,
+        ) = tenant_row
 
         if inbound_text is not None:
             gate = LanguageGate(whitelist=languages, default_language=default_language)
@@ -91,6 +102,9 @@ def load_conversation_context(
         tone_instructions=_render_personality(ai_personality),
         languages=languages,
         default_language=default_language,
+        address_visibility=address_visibility,
+        business_address=business_address,
+        access_info=access_info,
     )
     services = ServiceSummary(
         services_text=_render_services(services_rows, active_language),
