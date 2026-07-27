@@ -55,9 +55,13 @@ def send_address_followup_if_private(
 
     text = business_address if not access_info else f"{business_address}\n\n{access_info}"
     message_id = str(uuid.uuid4())
+    # kind='address' is a local-only marker (same pattern as the worker's
+    # kind='system' missed-call rows): WhatsApp still receives plain text via
+    # the outbound envelope, but the app can render the design's address card
+    # with its "sent automatically" tag instead of an anonymous text bubble.
     conn.execute(
         "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
-        "VALUES (%s, %s, %s, 'agent', 'text', %s, now())",
+        "VALUES (%s, %s, %s, 'agent', 'address', %s, now())",
         (message_id, tenant_id, str(conversation_id), text),
     )
     outbound_sender(tenant_id, str(conversation_id), message_id, text)

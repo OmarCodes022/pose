@@ -310,7 +310,26 @@ def test_fetch_conversation_detail_returns_messages_in_order_and_no_pending_draf
     assert detail["customer_name"] == "Jamal"
     assert detail["ai_status"] == "auto"
     assert [m["content"] for m in detail["messages"]] == ["salut", "bonjour !"]
+    assert [m["edited"] for m in detail["messages"]] == [False, False]
     assert detail["pending_draft"] is None
+
+
+def test_fetch_conversation_detail_exposes_edited_flag(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _insert_message(db_conn, tenant_id, conversation_id, "bonjour !", datetime.now(timezone.utc), author="provider")
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE messages SET edited = true WHERE conversation_id = %s AND tenant_id = %s",
+            (conversation_id, tenant_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_conversation_detail(db_conn, str(tenant_id), str(conversation_id))
+
+    assert [m["edited"] for m in detail["messages"]] == [True]
 
 
 def test_fetch_conversation_detail_exposes_status_quoted_and_reactions(db_conn):
