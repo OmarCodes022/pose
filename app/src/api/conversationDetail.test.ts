@@ -29,6 +29,8 @@ describe('fetchConversationDetail', () => {
         path_chosen: null,
         booking_id: null,
         text: 'Parfait, merci de votre confirmation !',
+        service_label: 'Massage suédois',
+        slot_time: '2026-01-01T15:00:00+00:00',
       },
       flow_progress: {
         current_step: 'schedule',

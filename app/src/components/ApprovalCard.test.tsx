@@ -1,14 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
+import { fetchBookingDetail, type BookingDetail } from '../api/bookings';
 import type { PendingDraft } from '../api/conversationDetail';
+import { fetchCustomerDetail, type CustomerDetail } from '../api/customer';
 import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } from '../api/draftActions';
+import { fetchServices, type Service } from '../api/services';
 import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { ApprovalCard } from './ApprovalCard';
 
 jest.mock('../api/draftActions');
 jest.mock('../api/tenant');
+jest.mock('../api/bookings');
+jest.mock('../api/services');
+jest.mock('../api/customer');
 jest.mock('../api/useApiClient');
 
 const onActionComplete = jest.fn();
@@ -40,9 +46,66 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
   };
 }
 
-// ApprovalCard reads tenant settings via useQuery, so every render needs a
-// QueryClientProvider. Default the tenant to private-with-address (the case
-// that shows the auto-share note); individual tests override as needed.
+// A slot today at 15:00 local time, so the When row reads "Today · 15:00".
+function todayAt(hours: number, minutes = 0): string {
+  const d = new Date();
+  d.setHours(hours, minutes, 0, 0);
+  return d.toISOString();
+}
+
+function bookingDetail(overrides: Partial<BookingDetail> = {}): BookingDetail {
+  return {
+    booking_id: 'b1',
+    customer_id: 'cust1',
+    customer_name: 'Jamal B.',
+    service_id: 's1',
+    service_name: 'Massage suédois',
+    starts_at: todayAt(15),
+    ends_at: todayAt(16),
+    state: 'awaiting_approval',
+    state_history: [],
+    conversation_id: 'c1',
+    ...overrides,
+  };
+}
+
+function service(overrides: Partial<Service> = {}): Service {
+  return {
+    service_id: 's1',
+    name: 'Massage suédois',
+    labels: { fr: { name: 'Massage suédois' } },
+    duration_min: 60,
+    buffer_min: 15,
+    price_min: 70,
+    price_max: null,
+    ai_notes: null,
+    active: true,
+    sort_order: 1,
+    ...overrides,
+  };
+}
+
+function customerDetail(overrides: Partial<CustomerDetail> = {}): CustomerDetail {
+  return {
+    customer_id: 'cust1',
+    display_name: 'Jamal B.',
+    phone_number: '+33600000023',
+    tags: ['Régulier', 'Pression forte'],
+    notes: null,
+    vip_note: null,
+    blocked: false,
+    no_show_count: 1,
+    expired_count: 0,
+    visit_count: 14,
+    bookings: [],
+    ...overrides,
+  };
+}
+
+// ApprovalCard reads tenant/booking/services/customer via useQuery, so every
+// render needs a QueryClientProvider. Defaults model the happy path: a
+// private tenant with an address, a booked slot today at 15:00 on a 60min
+// 70€ service, and a regular customer with one preference tag.
 function renderCard(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   activeQueryClient = queryClient;
@@ -53,6 +116,9 @@ beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn() });
   (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings());
+  (fetchBookingDetail as jest.Mock).mockResolvedValue(bookingDetail());
+  (fetchServices as jest.Mock).mockResolvedValue([service()]);
+  (fetchCustomerDetail as jest.Mock).mockResolvedValue(customerDetail());
 });
 
 afterEach(() => {
@@ -67,6 +133,8 @@ function pendingDecisionDraft(overrides: Partial<PendingDraft> = {}): PendingDra
     path_chosen: null,
     booking_id: 'b1',
     text: 'We can confirm your appointment for Monday at 3pm.',
+    service_label: 'Massage suédois',
+    slot_time: todayAt(15),
     ...overrides,
   };
 }
@@ -79,6 +147,25 @@ describe('ApprovalCard - state A (pending decision)', () => {
     expect(screen.getByText('Reject')).toBeTruthy();
     expect(screen.getByText('Propose another time')).toBeTruthy();
     expect(screen.queryByDisplayValue(pendingDecisionDraft().text)).toBeNull();
+  });
+
+  it('renders the header title and the service·time chip from the draft', async () => {
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    expect(screen.getByText('Confirmation request')).toBeTruthy();
+    expect(screen.getByText('Massage suédois · 15:00')).toBeTruthy();
+  });
+
+  it('omits the chip when the draft carries no service label', async () => {
+    await renderCard(
+      <ApprovalCard
+        conversationId="c1"
+        draft={pendingDecisionDraft({ service_label: null, booking_id: null, slot_time: null })}
+        onActionComplete={onActionComplete}
+      />,
+    );
+
+    expect(screen.queryByText(/· 15:00/)).toBeNull();
   });
 
   it('renders the customer-says block with the name and message when provided', async () => {
@@ -102,9 +189,12 @@ describe('ApprovalCard - state A (pending decision)', () => {
     expect(screen.queryByText(/wrote$/)).toBeNull();
   });
 
-  it('tapping Approve calls approveDraft with the right arguments and then onActionComplete', async () => {
+  it('tapping Approve calls approveDraft with the right arguments and then onActionComplete + onApproved', async () => {
     (approveDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'approve' });
-    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    const onApproved = jest.fn();
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} onApproved={onApproved} />,
+    );
 
     await act(async () => {
       fireEvent.press(screen.getByText('Approve'));
@@ -112,11 +202,31 @@ describe('ApprovalCard - state A (pending decision)', () => {
 
     await waitFor(() => expect(onActionComplete).toHaveBeenCalled());
     expect(approveDraft).toHaveBeenCalledWith(expect.anything(), 'c1', 'd1', 'b1');
+    expect(onApproved).toHaveBeenCalled();
   });
 
-  it('tapping Reject calls rejectDraft correctly', async () => {
+  it('does not fire onApproved when the approve call fails', async () => {
+    (approveDraft as jest.Mock).mockRejectedValue(new Error('network'));
+    const onApproved = jest.fn();
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} onApproved={onApproved} />,
+    );
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Approve'));
+    });
+
+    await waitFor(() => expect(screen.getByText('Could not complete this action. Try again.')).toBeTruthy());
+    expect(onApproved).not.toHaveBeenCalled();
+    expect(onActionComplete).not.toHaveBeenCalled();
+  });
+
+  it('tapping Reject calls rejectDraft correctly and never onApproved', async () => {
     (rejectDraft as jest.Mock).mockResolvedValue({ status: 'ok', action: 'reject' });
-    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+    const onApproved = jest.fn();
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} onApproved={onApproved} />,
+    );
 
     await act(async () => {
       fireEvent.press(screen.getByText('Reject'));
@@ -124,6 +234,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
 
     await waitFor(() => expect(onActionComplete).toHaveBeenCalled());
     expect(rejectDraft).toHaveBeenCalledWith(expect.anything(), 'c1', 'd1', 'b1');
+    expect(onApproved).not.toHaveBeenCalled();
   });
 
   it('tapping Propose new time reveals the datetime input and Send proposal calls proposeDraft with the typed value', async () => {
@@ -150,6 +261,85 @@ describe('ApprovalCard - state A (pending decision)', () => {
   });
 });
 
+describe('ApprovalCard - booking summary', () => {
+  it('renders Service/When/Price/Preferences rows from the booking, service and contact records', async () => {
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Massage suédois · 60 min')).toBeTruthy());
+    expect(screen.getByText('Booking summary')).toBeTruthy();
+    expect(screen.getByText('Today · 15:00')).toBeTruthy();
+    expect(screen.getByText('70 €')).toBeTruthy();
+    // The Régulier tag is filtered out of preferences.
+    expect(screen.getByText('Pression forte')).toBeTruthy();
+    expect(screen.queryByText(/Régulier/)).toBeNull();
+    expect(screen.queryByText('Missing')).toBeNull();
+    expect(screen.queryByText('Check')).toBeNull();
+  });
+
+  it('shows the amber MISSING tag with muted copy when the contact has no preferences', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(customerDetail({ tags: [] }));
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    // Wait for the booking + service queries too, so the only Missing left is
+    // the preferences row.
+    await waitFor(() => expect(screen.getByText('Massage suédois · 60 min')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('None recorded')).toBeTruthy());
+    expect(screen.getByText('Missing')).toBeTruthy();
+  });
+
+  it('shows MISSING on the Price row when the service has no price on file', async () => {
+    (fetchServices as jest.Mock).mockResolvedValue([service({ price_min: null, price_max: null })]);
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Not set')).toBeTruthy());
+    expect(screen.getAllByText('Missing').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('shows the amber CHECK tag on When for an evening-preference client booked on a daytime slot', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(customerDetail({ tags: ['Régulier', 'Préfère le soir'] }));
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Check')).toBeTruthy());
+  });
+
+  it('shows no CHECK when the evening-preference client got an evening slot', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(customerDetail({ tags: ['Préfère le soir'] }));
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(bookingDetail({ starts_at: todayAt(19), ends_at: todayAt(20) }));
+    await renderCard(
+      <ApprovalCard
+        conversationId="c1"
+        draft={pendingDecisionDraft({ slot_time: todayAt(19) })}
+        customerId="cust1"
+        onActionComplete={onActionComplete}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Today · 19:00')).toBeTruthy());
+    expect(screen.queryByText('Check')).toBeNull();
+  });
+
+  it('renders no summary block for a draft without a booking', async () => {
+    await renderCard(
+      <ApprovalCard
+        conversationId="c1"
+        draft={pendingDecisionDraft({ booking_id: null, path_chosen: null })}
+        customerId="cust1"
+        onActionComplete={onActionComplete}
+      />,
+    );
+
+    expect(screen.queryByText('Booking summary')).toBeNull();
+  });
+});
+
 describe('ApprovalCard - state B (path already chosen)', () => {
   function chosenDraft(overrides: Partial<PendingDraft> = {}): PendingDraft {
     return {
@@ -158,6 +348,8 @@ describe('ApprovalCard - state B (path already chosen)', () => {
       path_chosen: 'approve',
       booking_id: 'b1',
       text: 'Your appointment is confirmed for Monday at 3pm.',
+      service_label: 'Massage suédois',
+      slot_time: todayAt(15),
       ...overrides,
     };
   }
@@ -221,6 +413,8 @@ describe('ApprovalCard - state B (path already chosen)', () => {
       purpose: 'language_gate',
       path_chosen: null,
       booking_id: null,
+      service_label: null,
+      slot_time: null,
       text: 'Please confirm your preferred language.',
     });
     await renderCard(<ApprovalCard conversationId="c1" draft={draft} onActionComplete={onActionComplete} />);
