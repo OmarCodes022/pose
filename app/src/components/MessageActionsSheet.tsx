@@ -1,13 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../api/client';
 import type { ConversationMessage } from '../api/conversationDetail';
 import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { deleteMessage, editMessage } from '../api/messageActions';
 import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { PressableScale, SheetUp } from './anim';
-import { colors, fonts } from '../theme';
+import { Avatar } from './Avatar';
+import { colors, em, fonts } from '../theme';
 
 // The message-actions bottom sheet (design: conversation-02 msgMenu). Long
 // -pressing a bubble opens it. Chrome ported 1:1 from the prototype: a
@@ -28,8 +29,8 @@ const L = {
   save: 'Save',
   forward_title: 'Forward to',
   forward_search_ph: 'Search contacts',
-  forward_phone_ph: '+33 6 12 34 56 78',
-  forward_send: 'Forward',
+  forward_send: 'Send',
+  fwd_sent: 'Sent',
   forward_none: 'No contacts found',
   forward_error: 'Could not forward. Check the number and try again.',
 } as const;
@@ -155,7 +156,7 @@ export function MessageActionsSheet({
         <Grabber />
         {/* Reaction row - tapping an emoji reacts; tapping the active one removes it. */}
         {canReact && (
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 5, paddingHorizontal: 4, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 5, paddingTop: 2, paddingHorizontal: 4, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}>
             {REACTIONS.map((emoji) => {
               const active = emoji === myReaction;
               return (
@@ -170,7 +171,7 @@ export function MessageActionsSheet({
                     borderRadius: 23,
                     backgroundColor: active ? colors.sageDim : colors.s1,
                     borderWidth: 1,
-                    borderColor: active ? colors.sage : colors.line,
+                    borderColor: active ? 'rgba(168,198,160,0.45)' : colors.line,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
@@ -289,9 +290,12 @@ export function EditMessageSheet({
   );
 }
 
-// The forward target picker (reached from the actions sheet's Forward). Pick a
-// known contact from a live customer search, or type any E.164 number, then
-// hit the forward endpoint which resends the message content to that number.
+// The forward target picker (design: forwardOpen). A contact list where
+// every row carries its own Send button that flips to a sage-tinted Sent
+// once the forward lands - the sheet stays open so a message can go to
+// several contacts. There is no list-all customers endpoint, so rows come
+// from the live search (min 2 chars); a typed E.164 number is offered as
+// its own target row.
 export function ForwardSheet({
   message,
   conversationId,
@@ -308,7 +312,9 @@ export function ForwardSheet({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CustomerSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
+  // Numbers this message has already been forwarded to (design: forwardSent).
+  const [sentTo, setSentTo] = useState<Record<string, true>>({});
   const [hasError, setHasError] = useState(false);
 
   // Live contact search, debounced, once the query is specific enough. All
@@ -346,16 +352,17 @@ export function ForwardSheet({
   const canSendTyped = E164.test(typedNumber);
 
   async function handleForward(toPhoneNumber: string) {
-    setIsSubmitting(true);
+    if (sentTo[toPhoneNumber]) return;
+    setSendingTo(toPhoneNumber);
     setHasError(false);
     try {
       await forwardMessage(client, conversationId, message.message_id, toPhoneNumber);
+      setSentTo((prev) => ({ ...prev, [toPhoneNumber]: true }));
       onDone();
-      onClose();
     } catch {
       setHasError(true);
     } finally {
-      setIsSubmitting(false);
+      setSendingTo(null);
     }
   }
 
@@ -365,10 +372,33 @@ export function ForwardSheet({
       style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 42, justifyContent: 'flex-end' }}
     >
       <Backdrop onPress={onClose} />
-      <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
+      <SheetUp
+        style={{
+          backgroundColor: colors.s2,
+          borderTopLeftRadius: 22,
+          borderTopRightRadius: 22,
+          borderTopWidth: 1,
+          borderTopColor: colors.line2,
+          paddingTop: 8,
+          paddingBottom: 18,
+          maxHeight: '74%',
+        }}
+      >
         <Grabber />
-        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 9 }}>{L.forward_title}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 14 }}>
+        <Text
+          style={{
+            fontSize: 11,
+            fontFamily: fonts.bodyBold,
+            letterSpacing: em(11, 0.13),
+            textTransform: 'uppercase',
+            color: colors.t3,
+            paddingHorizontal: 20,
+            paddingBottom: 10,
+          }}
+        >
+          {L.forward_title}
+        </Text>
+        <View style={{ marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 14 }}>
           <TextInput
             style={{ flex: 1, minWidth: 0, paddingVertical: 12, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }}
             placeholder={L.forward_search_ph}
@@ -380,39 +410,78 @@ export function ForwardSheet({
           />
           {searching && <ActivityIndicator color={colors.sage} size="small" />}
         </View>
-        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body, marginTop: 8 }}>{L.forward_error}</Text>}
-        {canSendTyped && (
-          <PressableScale
-            onPress={() => void handleForward(typedNumber)}
-            disabled={isSubmitting}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingVertical: 13, paddingHorizontal: 14, borderRadius: 13, backgroundColor: colors.sage, opacity: isSubmitting ? 0.5 : 1 }}
-          >
-            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{typedNumber}</Text>
-            <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.forward_send}</Text>
-          </PressableScale>
-        )}
+        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body, marginTop: 8, paddingHorizontal: 20 }}>{L.forward_error}</Text>}
         <ScrollView style={{ maxHeight: 260, marginTop: 8 }} keyboardShouldPersistTaps="handled">
+          {canSendTyped && (
+            <ForwardRow
+              name={typedNumber}
+              sent={!!sentTo[typedNumber]}
+              busy={sendingTo === typedNumber}
+              onSend={() => void handleForward(typedNumber)}
+            />
+          )}
           {results.map((c) => (
-            <Pressable
+            <ForwardRow
               key={c.customer_id}
-              disabled={isSubmitting}
-              onPress={() => void handleForward(c.phone_number)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: colors.line }}
-            >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{c.display_name || c.phone_number}</Text>
-                {c.display_name ? <Text style={{ fontSize: 12, color: colors.t3, fontFamily: fonts.body }}>{c.phone_number}</Text> : null}
-              </View>
-            </Pressable>
+              name={c.display_name || c.phone_number}
+              subtitle={c.display_name ? c.phone_number : undefined}
+              sent={!!sentTo[c.phone_number]}
+              busy={sendingTo === c.phone_number}
+              onSend={() => void handleForward(c.phone_number)}
+            />
           ))}
           {!searching && query.trim().length >= 2 && results.length === 0 && !canSendTyped && (
             <Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.body, paddingVertical: 14, textAlign: 'center' }}>{L.forward_none}</Text>
           )}
         </ScrollView>
-        <Pressable onPress={onClose} style={{ marginTop: 6, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
+        <Pressable onPress={onClose} style={{ marginTop: 6, marginHorizontal: 16, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
           <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
         </Pressable>
       </SheetUp>
     </KeyboardAvoidingView>
+  );
+}
+
+// One forward target: 38px avatar, name, and the Send button that flips
+// to the sage-tinted Sent state once this target has received the message.
+function ForwardRow({
+  name,
+  subtitle,
+  sent,
+  busy,
+  onSend,
+}: {
+  name: string;
+  subtitle?: string;
+  sent: boolean;
+  busy: boolean;
+  onSend: () => void;
+}) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 20 }}>
+      <Avatar name={name} size={38} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{name}</Text>
+        {subtitle ? <Text style={{ fontSize: 12, color: colors.t3, fontFamily: fonts.body }}>{subtitle}</Text> : null}
+      </View>
+      <PressableScale
+        onPress={onSend}
+        disabled={busy || sent}
+        accessibilityLabel={sent ? `Sent to ${name}` : `Send to ${name}`}
+        style={{
+          paddingVertical: 7,
+          paddingHorizontal: 15,
+          borderRadius: 10,
+          backgroundColor: sent ? colors.sageDim : colors.sage,
+          borderWidth: 1,
+          borderColor: sent ? 'rgba(168,198,160,0.45)' : colors.sage,
+          opacity: busy ? 0.5 : 1,
+        }}
+      >
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: sent ? colors.sage : colors.bg }}>
+          {sent ? L.fwd_sent : L.forward_send}
+        </Text>
+      </PressableScale>
+    </View>
   );
 }
