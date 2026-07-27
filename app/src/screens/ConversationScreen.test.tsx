@@ -3,10 +3,12 @@ import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
+import { AudioModule, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { Linking, Text } from 'react-native';
 import type { ConversationDetail } from '../api/conversationDetail';
 import { fetchConversationDetail } from '../api/conversationDetail';
+import { fetchServices } from '../api/services';
 import { fetchTenantSettings } from '../api/tenant';
 import { searchCustomers } from '../api/customer';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
@@ -21,6 +23,7 @@ import { ConversationScreen } from './ConversationScreen';
 jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
 jest.mock('../api/tenant');
+jest.mock('../api/services');
 jest.mock('../api/takeover');
 jest.mock('../api/read');
 jest.mock('../api/messageActions');
@@ -30,14 +33,50 @@ jest.mock('../api/media');
 jest.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: jest.fn(),
   launchImageLibraryAsync: jest.fn(),
+  requestCameraPermissionsAsync: jest.fn(),
+  launchCameraAsync: jest.fn(),
 }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(() => Promise.resolve()) }));
+// The screen renders the composer's recorder and the voice-note player, so
+// this file needs the full expo-audio surface (the global setup mock only
+// provides useAudioPlayer).
+const mockAudioPlayer = { play: jest.fn(), pause: jest.fn(), seekTo: jest.fn() };
+const mockAudioRecorder = { prepareToRecordAsync: jest.fn(async () => {}), record: jest.fn(), stop: jest.fn(async () => {}), uri: null };
+jest.mock('expo-audio', () => ({
+  useAudioPlayer: jest.fn(() => mockAudioPlayer),
+  useAudioPlayerStatus: jest.fn(() => ({ playing: false, duration: 8, didJustFinish: false })),
+  useAudioRecorder: jest.fn(() => mockAudioRecorder),
+  AudioModule: { requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })) },
+  setAudioModeAsync: jest.fn(async () => {}),
+  RecordingPresets: { HIGH_QUALITY: {} },
+}));
 
 // Jest hoists jest.mock() above imports, but allows referencing
 // identifiers prefixed with "mock" across that boundary - avoids the
 // inline require() that a factory-scoped component would otherwise need.
-function mockApprovalCard({ draft }: { draft: { text: string } }) {
-  return <Text testID="approval-card">{draft.text}</Text>;
+function mockApprovalCard({
+  draft,
+  onActionComplete,
+  onApproved,
+}: {
+  draft: { text: string };
+  onActionComplete: () => void;
+  onApproved?: () => void;
+}) {
+  return (
+    <>
+      <Text testID="approval-card">{draft.text}</Text>
+      <Text
+        testID="approval-stub-approve"
+        onPress={() => {
+          onApproved?.();
+          onActionComplete();
+        }}
+      >
+        stub-approve
+      </Text>
+    </>
+  );
 }
 jest.mock('../components/ApprovalCard', () => ({ ApprovalCard: mockApprovalCard }));
 
@@ -61,6 +100,18 @@ beforeEach(() => {
   // Mark-on-open fires on every conversation open; default it to a resolved
   // no-op so tests that don't care about it don't hit an unhandled rejection.
   (markConversationRead as jest.Mock).mockResolvedValue(undefined);
+  // The blocked-AI gate reads tenant + services; default to a healthy setup
+  // (address on file, one active service) so only the blocked tests trip it.
+  (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, business_address: '12 rue des Lilas', address_visibility: 'private' });
+  (fetchServices as jest.Mock).mockResolvedValue([{ service_id: 's1', active: true }]);
+  // resetAllMocks wipes the expo-audio factory implementations; re-prime them.
+  (useAudioPlayer as jest.Mock).mockReturnValue(mockAudioPlayer);
+  (useAudioPlayerStatus as jest.Mock).mockReturnValue({ playing: false, duration: 8, didJustFinish: false });
+  (useAudioRecorder as jest.Mock).mockReturnValue(mockAudioRecorder);
+  (AudioModule.requestRecordingPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true });
+  (setAudioModeAsync as jest.Mock).mockResolvedValue(undefined);
+  mockAudioRecorder.prepareToRecordAsync.mockResolvedValue(undefined);
+  mockAudioRecorder.stop.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -127,7 +178,7 @@ describe('ConversationScreen', () => {
   });
 
   it('hides the typing indicator and shows AI-off when the global kill switch is on', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: true });
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: true, business_address: '12 rue des Lilas' });
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -193,7 +244,7 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('PHOTO')).toBeTruthy());
     expect(screen.queryByText('[image attachment]')).toBeNull();
   });
 
@@ -424,7 +475,7 @@ describe('ConversationScreen', () => {
     expect(screen.getByText('✓')).toBeTruthy();
   });
 
-  it('shows Message deleted for a soft-deleted own message instead of its content', async () => {
+  it('shows the dashed tombstone copy for a soft-deleted own message instead of its content', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -439,8 +490,11 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Message deleted')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('You deleted this message')).toBeTruthy());
     expect(screen.queryByText('oops')).toBeNull();
+    // A tombstone carries no author label or ticks.
+    expect(screen.queryByText('posé AI')).toBeNull();
+    expect(screen.queryByText('✓✓')).toBeNull();
   });
 
   it('editing an own message calls editMessage with the new text and exits edit mode', async () => {
@@ -616,7 +670,7 @@ describe('ConversationScreen', () => {
     openUrlSpy.mockRestore();
   });
 
-  it('falls back to the 📷 Photo placeholder when the inline image fails to load (e.g. expired presign)', async () => {
+  it('falls back to the PHOTO placeholder when the inline image fails to load (e.g. expired presign)', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -646,7 +700,7 @@ describe('ConversationScreen', () => {
       fireEvent(image, 'error', { nativeEvent: { error: 'load failed' } });
     });
 
-    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('PHOTO')).toBeTruthy());
     // The broken image is gone; the caption still shows via the placeholder.
     expect(screen.queryByTestId('message-image')).toBeNull();
     expect(screen.getByText('regardez ca')).toBeTruthy();
@@ -667,7 +721,7 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('PHOTO')).toBeTruthy());
     expect(screen.queryByTestId('message-image')).toBeNull();
   });
 
@@ -688,10 +742,10 @@ describe('ConversationScreen', () => {
 
     await waitFor(() => expect(screen.getByText('🎤 Voice note')).toBeTruthy());
     // No play control without a file.
-    expect(screen.queryByText('Play')).toBeNull();
+    expect(screen.queryByLabelText('Play voice note')).toBeNull();
   });
 
-  it('renders an audio message with a play/pause player', async () => {
+  it('renders an audio message as a voice note with a real play control and its duration', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -706,12 +760,17 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Voice note')).toBeTruthy());
-    expect(screen.getByText('Play')).toBeTruthy();
-    expect(screen.getByText('Pause')).toBeTruthy();
+    // The 8s duration from the player status renders as 0:08.
+    await waitFor(() => expect(screen.getByLabelText('Play voice note')).toBeTruthy());
+    expect(screen.getByText('0:08')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Play voice note'));
+    });
+    expect(mockAudioPlayer.play).toHaveBeenCalled();
   });
 
-  it('renders a document message as a button that opens the file', async () => {
+  it('renders a document message as a PDF card that opens the file', async () => {
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
@@ -728,8 +787,10 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('contrat.pdf')).toBeTruthy());
+    // The card carries the folded-corner PDF thumb.
+    expect(screen.getByText('PDF')).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByText('contrat.pdf'));
+      fireEvent.press(screen.getByLabelText('Open contrat.pdf'));
     });
 
     expect(openUrlSpy).toHaveBeenCalledWith('https://example.test/contrat.pdf');
@@ -757,14 +818,84 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
+    // + opens the attach sheet; Photo runs the real image pipeline.
     await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Attach'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Photo'));
     });
 
     await waitFor(() => expect(requestMediaUploadUrl).toHaveBeenCalledWith(expect.anything(), 'c1', 'image/jpeg'));
     expect(uploadMediaFile).toHaveBeenCalledWith('https://example.test/upload', 'file:///tmp/photo.jpg', 'image/jpeg');
     expect(sendManualImageMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'tenants/t1/outbound/img1', '');
+  });
+
+  it('shows the four attach options and takes a camera shot through the same upload pipeline', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (ImagePicker.requestCameraPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true });
+    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///tmp/shot.jpg', mimeType: 'image/jpeg' }],
+    });
+    (requestMediaUploadUrl as jest.Mock).mockResolvedValue({ media_s3_key: 'tenants/t1/outbound/img2', upload_url: 'https://example.test/upload' });
+    (uploadMediaFile as jest.Mock).mockResolvedValue(undefined);
+    (sendManualImageMessage as jest.Mock).mockResolvedValue({ message_id: 'm1' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Attach'));
+    });
+
+    // The sheet offers the design's four tinted options.
+    expect(screen.getByText('Photo')).toBeTruthy();
+    expect(screen.getByText('Camera')).toBeTruthy();
+    expect(screen.getByText('Document')).toBeTruthy();
+    expect(screen.getByText('Location')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Camera'));
+    });
+
+    await waitFor(() => expect(sendManualImageMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'tenants/t1/outbound/img2', ''));
+  });
+
+  it('surfaces the transport gap instead of faking a send for Document and Location attachments', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Attach'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Document'));
+    });
+
+    await waitFor(() => expect(screen.getByText("Documents can't be sent yet.")).toBeTruthy());
+    // Nothing was uploaded or sent.
+    expect(requestMediaUploadUrl).not.toHaveBeenCalled();
+    expect(sendManualMessage).not.toHaveBeenCalled();
   });
 
   it('does not upload anything when the user cancels the image picker', async () => {
@@ -785,6 +916,9 @@ describe('ConversationScreen', () => {
     await waitFor(() => expect(screen.getByLabelText('Attach')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Attach'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Photo'));
     });
 
     expect(requestMediaUploadUrl).not.toHaveBeenCalled();
@@ -885,7 +1019,7 @@ describe('ConversationScreen', () => {
 
     await waitFor(() => expect(screen.getByText('48.8566, 2.3522')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(screen.getByText('48.8566, 2.3522'));
+      fireEvent.press(screen.getByLabelText('Open location'));
     });
     expect(openUrlSpy).toHaveBeenCalledWith('https://maps.google.com/?q=48.8566,2.3522');
     openUrlSpy.mockRestore();
@@ -995,13 +1129,14 @@ describe('ConversationScreen', () => {
     await act(async () => {
       fireEvent.changeText(search, '+33611223344');
     });
-    // A valid E.164 entry offers a direct forward button showing the number.
-    await waitFor(() => expect(screen.getByText('Forward')).toBeTruthy());
+    // A valid E.164 entry offers its own target row with a Send button.
     await act(async () => {
-      fireEvent.press(screen.getByText('+33611223344'));
+      fireEvent.press(await screen.findByLabelText('Send to +33611223344'));
     });
 
     await waitFor(() => expect(forwardMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '+33611223344'));
+    // The sheet stays open and the row flips to Sent (design: forwardSent).
+    expect(screen.getByText('Sent')).toBeTruthy();
   });
 
   it('forwarding a message to a searched contact calls forwardMessage with their number', async () => {
@@ -1033,12 +1168,13 @@ describe('ConversationScreen', () => {
     await act(async () => {
       fireEvent.changeText(search, 'Sof');
     });
-    const contact = await screen.findByText('Sofia');
+    await screen.findByText('Sofia');
     await act(async () => {
-      fireEvent.press(contact);
+      fireEvent.press(screen.getByLabelText('Send to Sofia'));
     });
 
     await waitFor(() => expect(forwardMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '+33600000025'));
+    expect(screen.getByText('Sent')).toBeTruthy();
   });
 
   it('marks the conversation read on open and invalidates the conversations list', async () => {
@@ -1077,10 +1213,52 @@ describe('ConversationScreen', () => {
     });
 
     // Two unread means the last two inbound (customer) messages are unread, so
-    // the divider anchors on the oldest of those (m3).
+    // the divider anchors on the oldest of those (m3), and the label carries
+    // the count (design: "{n} new messages").
     await renderConversation('c1', 'Jamal', 2);
 
-    await waitFor(() => expect(screen.getByText('Unread messages')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('2 new messages')).toBeTruthy());
+  });
+
+  it('uses the singular divider label for exactly one unread message', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [
+        { message_id: 'm1', author: 'agent', kind: 'text', content: 'bonjour', sent_at: '2026-01-01T10:00:00Z' },
+        { message_id: 'm2', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:01:00Z' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation('c1', 'Jamal', 1);
+
+    await waitFor(() => expect(screen.getByText('1 new message')).toBeTruthy());
+  });
+
+  it('shows no divider when the badge count exceeds the inbound messages on hand', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [
+        // Only one inbound message but a badge of 3: the prototype hides the
+        // divider rather than anchoring it on the wrong message.
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:00:00Z' },
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour', sent_at: '2026-01-01T10:01:00Z' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation('c1', 'Jamal', 3);
+
+    await waitFor(() => expect(screen.getByText('salut')).toBeTruthy());
+    expect(screen.queryByText(/new message/)).toBeNull();
   });
 
   it('shows no unread divider when the conversation has no unread messages', async () => {
@@ -1097,19 +1275,16 @@ describe('ConversationScreen', () => {
     await renderConversation('c1', 'Jamal', 0);
 
     await waitFor(() => expect(screen.getByText('salut')).toBeTruthy());
-    expect(screen.queryByText('Unread messages')).toBeNull();
+    expect(screen.queryByText(/new message/)).toBeNull();
   });
 
-  it('prints the time footer only at the end of a run of same-author messages', async () => {
+  it('prints a time under every bubble (the design shows no run grouping)', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
       customer_name: 'Jamal',
       ai_status: 'manual',
       messages: [
-        // Two consecutive customer messages one minute apart: only the last of
-        // the run shows a time. The following agent message is a new run, so the
-        // second customer message (run boundary) also shows a time.
         { message_id: 'm1', author: 'customer', kind: 'text', content: 'un', sent_at: '2026-01-01T10:00:00Z' },
         { message_id: 'm2', author: 'customer', kind: 'text', content: 'deux', sent_at: '2026-01-01T10:01:00Z' },
         { message_id: 'm3', author: 'agent', kind: 'text', content: 'trois', sent_at: '2026-01-01T10:02:00Z' },
@@ -1121,9 +1296,249 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('un')).toBeTruthy());
-    // Three messages, but m1 is mid-run so its time is grouped away: exactly two
-    // HH:MM footers (m2 the customer-run end, m3 the last message).
     const times = screen.queryAllByText(/^\d{2}:\d{2}$/);
-    expect(times).toHaveLength(2);
+    expect(times).toHaveLength(3);
+  });
+
+  it('shows the danger strip and suppresses typing/flow when the AI is blocked (no address)', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, business_address: null });
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'bonjour ?', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: { draft_id: 'd1', purpose: 'confirm_approve', path_chosen: null, booking_id: 'b1', text: 'Parfait !', service_label: null, slot_time: null },
+      flow_progress: {
+        current_step: 'schedule',
+        completed_steps: ['greeting'],
+        steps: [
+          { key: 'greeting', required: true },
+          { key: 'schedule', required: true },
+        ],
+      },
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('AI unavailable · you reply manually')).toBeTruthy());
+    // Everything derives from the one blocked boolean: no typing bubble, no
+    // flow chips, no approval card, no Take over.
+    expect(screen.queryByText('writing a reply…')).toBeNull();
+    expect(screen.queryByText('Greeting')).toBeNull();
+    expect(screen.queryByTestId('approval-card')).toBeNull();
+    expect(screen.queryByText('Take over')).toBeNull();
+  });
+
+  it('shows the danger strip when the AI is blocked by having no services', async () => {
+    (fetchServices as jest.Mock).mockResolvedValue([]);
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('AI unavailable · you reply manually')).toBeTruthy());
+  });
+
+  it('hides the flow chips when the provider has taken over (manual)', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+      flow_progress: {
+        current_step: 'schedule',
+        completed_steps: ['greeting'],
+        steps: [
+          { key: 'greeting', required: true },
+          { key: 'schedule', required: true },
+        ],
+      },
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText("You've taken over")).toBeTruthy());
+    expect(screen.queryByText('Greeting')).toBeNull();
+  });
+
+  it('hides the flow chips when no booking is in progress (no current step)', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: {
+        current_step: null,
+        completed_steps: [],
+        steps: [
+          { key: 'greeting', required: true },
+          { key: 'schedule', required: true },
+        ],
+      },
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('AI is replying')).toBeTruthy());
+    expect(screen.queryByText('Greeting')).toBeNull();
+  });
+
+  it('shows the mic when the input is empty and the send arrow once there is text', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Record voice note')).toBeTruthy());
+    expect(screen.queryByLabelText('Send')).toBeNull();
+
+    const input = screen.getByPlaceholderText('Message… (typing takes over)');
+    await act(async () => {
+      fireEvent.changeText(input, 'hello');
+    });
+
+    expect(screen.getByLabelText('Send')).toBeTruthy();
+    expect(screen.queryByLabelText('Record voice note')).toBeNull();
+  });
+
+  it('records a voice note and surfaces the send transport gap instead of faking a sent bubble', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Record voice note')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Record voice note'));
+    });
+
+    // The recording row replaces the compose row: cancel, timer, send.
+    await waitFor(() => expect(screen.getByLabelText('Cancel recording')).toBeTruthy());
+    expect(screen.getByText('0:00')).toBeTruthy();
+    expect(mockAudioRecorder.record).toHaveBeenCalled();
+    expect(screen.queryByPlaceholderText('Message… (typing takes over)')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Send voice note'));
+    });
+
+    await waitFor(() => expect(screen.getByText("Voice notes can't be sent yet.")).toBeTruthy());
+    expect(mockAudioRecorder.stop).toHaveBeenCalled();
+    // The composer is back; nothing was sent to the API.
+    expect(screen.getByPlaceholderText('Message… (typing takes over)')).toBeTruthy();
+    expect(sendManualMessage).not.toHaveBeenCalled();
+  });
+
+  it('cancelling a recording returns to the composer without a notice', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Record voice note')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Record voice note'));
+    });
+    await waitFor(() => expect(screen.getByLabelText('Cancel recording')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Cancel recording'));
+    });
+
+    await waitFor(() => expect(screen.getByPlaceholderText('Message… (typing takes over)')).toBeTruthy());
+    expect(screen.queryByText("Voice notes can't be sent yet.")).toBeNull();
+  });
+
+  it('shows the confirmed pill after an approval once the draft clears', async () => {
+    const withDraft = {
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'paused',
+      messages: [],
+      pending_draft: { draft_id: 'd1', purpose: 'confirm_approve', path_chosen: null, booking_id: 'b1', text: 'Parfait !', service_label: null, slot_time: null },
+      flow_progress: NO_FLOW_PROGRESS,
+    };
+    const withoutDraft = { ...withDraft, ai_status: 'auto', pending_draft: null };
+    (fetchConversationDetail as jest.Mock).mockResolvedValueOnce(withDraft).mockResolvedValue(withoutDraft);
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByTestId('approval-card')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('approval-stub-approve'));
+    });
+
+    // The approve invalidates the query; the refetch has no pending draft, so
+    // the card is replaced by the centred confirmed pill.
+    await waitFor(() => expect(screen.getByText('Booking confirmed · reply sent')).toBeTruthy());
+    expect(screen.queryByTestId('approval-card')).toBeNull();
+  });
+
+  it('marks a message with the edited tag after editing it in this session', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'bonjour !', sent_at: '2026-01-01T10:01:00Z', wa_message_id: 'wa2', deleted_at: null },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    (editMessage as jest.Mock).mockResolvedValue({ status: 'edited' });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('bonjour !')).toBeTruthy());
+    expect(screen.queryByText('· edited')).toBeNull();
+
+    await act(async () => {
+      fireEvent(screen.getByTestId('message-m2'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Edit'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByDisplayValue('bonjour !'), 'bonjour, corrige !');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+    });
+
+    await waitFor(() => expect(screen.getByText('· edited')).toBeTruthy());
   });
 });
