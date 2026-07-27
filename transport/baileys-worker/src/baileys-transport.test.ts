@@ -44,6 +44,11 @@ class FakeBaileysSocket implements BaileysSocketLike {
     this.presenceUpdates.push({ type, jid });
   }
 
+  readReceipts: { remoteJid: string; id: string; participant: string | undefined }[][] = [];
+  async readMessages(keys: { remoteJid: string; id: string; participant: string | undefined }[]) {
+    this.readReceipts.push(keys);
+  }
+
   async requestPairingCode(phoneNumber: string): Promise<string> {
     this.pairingCodeRequests.push(phoneNumber);
     return this.pairingCodeResponse;
@@ -722,6 +727,26 @@ describe('BaileysTransport.forwardMessage', () => {
     mediaStore.downloadResponses.set('tenants/tenant-1/outbound/img1', bytes);
     await transport.forwardMessage('+33612345678', { kind: 'image', text: 'photo', mediaS3Key: 'tenants/tenant-1/outbound/img1' });
     expect(socket.sentMessages).toEqual([{ jid: '33612345678@s.whatsapp.net', content: { image: bytes, caption: 'photo' } }]);
+  });
+});
+
+describe('BaileysTransport.markMessagesRead', () => {
+  it('acks the inbound messages, resolving the chat jid, with participant undefined for a 1:1 chat', async () => {
+    const { socket, transport, logs } = setup();
+    await transport.markMessagesRead('tenant-1', 'c1', ['wa-in-1', 'wa-in-2']);
+    expect(socket.readReceipts).toEqual([
+      [
+        { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-in-1', participant: undefined },
+        { remoteJid: '33600000001@s.whatsapp.net', id: 'wa-in-2', participant: undefined },
+      ],
+    ]);
+    expect(logs).toContainEqual({ msg: 'read receipt', fields: { conversation_id: 'c1', jid: '33600000001@s.whatsapp.net', count: 2 } });
+  });
+
+  it('does nothing (no jid resolution, no socket call) for an empty batch', async () => {
+    const { socket, transport } = setup();
+    await transport.markMessagesRead('tenant-1', 'c1', []);
+    expect(socket.readReceipts).toEqual([]);
   });
 });
 
