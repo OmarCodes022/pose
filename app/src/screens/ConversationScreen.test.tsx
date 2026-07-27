@@ -13,6 +13,7 @@ import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { deleteMessage, editMessage } from '../api/messageActions';
 import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
+import { markConversationRead } from '../api/read';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
 import { ConversationScreen } from './ConversationScreen';
@@ -21,6 +22,7 @@ jest.mock('../api/useApiClient');
 jest.mock('../api/conversationDetail');
 jest.mock('../api/tenant');
 jest.mock('../api/takeover');
+jest.mock('../api/read');
 jest.mock('../api/messageActions');
 jest.mock('../api/messageExtras');
 jest.mock('../api/customer');
@@ -56,6 +58,9 @@ function CustomerSheetRouteProbe({ route }: NativeStackScreenProps<InboxStackPar
 beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() });
+  // Mark-on-open fires on every conversation open; default it to a resolved
+  // no-op so tests that don't care about it don't hit an unhandled rejection.
+  (markConversationRead as jest.Mock).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -63,9 +68,14 @@ afterEach(() => {
   activeQueryClient = undefined;
 });
 
-function renderConversation(conversationId = 'c1', customerName = 'Jamal') {
+function renderConversation(conversationId = 'c1', customerName = 'Jamal', seedUnread?: number) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   activeQueryClient = queryClient;
+  // The screen sources the unread count from the inbox list's query cache, so
+  // seed it the way a real inbox->conversation navigation would have.
+  if (seedUnread !== undefined) {
+    queryClient.setQueryData(['conversations'], [{ conversation_id: conversationId, unread_count: seedUnread }]);
+  }
   return render(
     <QueryClientProvider client={queryClient}>
       <NavigationContainer>
@@ -1029,5 +1039,91 @@ describe('ConversationScreen', () => {
     });
 
     await waitFor(() => expect(forwardMessage).toHaveBeenCalledWith(expect.anything(), 'c1', 'm2', '+33600000025'));
+  });
+
+  it('marks the conversation read on open and invalidates the conversations list', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+    const invalidateSpy = jest.spyOn(QueryClient.prototype, 'invalidateQueries');
+
+    await renderConversation();
+
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledWith(expect.anything(), 'c1'));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversations'] }));
+    invalidateSpy.mockRestore();
+  });
+
+  it('shows an "unread messages" divider when the conversation has unread messages', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'un', sent_at: '2026-01-01T10:00:00Z' },
+        { message_id: 'm2', author: 'agent', kind: 'text', content: 'deux', sent_at: '2026-01-01T10:01:00Z' },
+        { message_id: 'm3', author: 'customer', kind: 'text', content: 'trois', sent_at: '2026-01-01T10:02:00Z' },
+        { message_id: 'm4', author: 'customer', kind: 'text', content: 'quatre', sent_at: '2026-01-01T10:03:00Z' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    // Two unread means the last two inbound (customer) messages are unread, so
+    // the divider anchors on the oldest of those (m3).
+    await renderConversation('c1', 'Jamal', 2);
+
+    await waitFor(() => expect(screen.getByText('Unread messages')).toBeTruthy());
+  });
+
+  it('shows no unread divider when the conversation has no unread messages', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [{ message_id: 'm1', author: 'customer', kind: 'text', content: 'salut', sent_at: '2026-01-01T10:00:00Z' }],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation('c1', 'Jamal', 0);
+
+    await waitFor(() => expect(screen.getByText('salut')).toBeTruthy());
+    expect(screen.queryByText('Unread messages')).toBeNull();
+  });
+
+  it('prints the time footer only at the end of a run of same-author messages', async () => {
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'manual',
+      messages: [
+        // Two consecutive customer messages one minute apart: only the last of
+        // the run shows a time. The following agent message is a new run, so the
+        // second customer message (run boundary) also shows a time.
+        { message_id: 'm1', author: 'customer', kind: 'text', content: 'un', sent_at: '2026-01-01T10:00:00Z' },
+        { message_id: 'm2', author: 'customer', kind: 'text', content: 'deux', sent_at: '2026-01-01T10:01:00Z' },
+        { message_id: 'm3', author: 'agent', kind: 'text', content: 'trois', sent_at: '2026-01-01T10:02:00Z' },
+      ],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('un')).toBeTruthy());
+    // Three messages, but m1 is mid-run so its time is grouped away: exactly two
+    // HH:MM footers (m2 the customer-run end, m3 the last message).
+    const times = screen.queryAllByText(/^\d{2}:\d{2}$/);
+    expect(times).toHaveLength(2);
   });
 });
