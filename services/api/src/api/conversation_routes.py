@@ -22,12 +22,36 @@ _CONVERSATION_DETAIL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>
 PresignGet = Callable[[str], str]
 
 
+def tenant_ai_blocked(conn: psycopg.Connection, tenant_id: str) -> bool:
+    """The posé blocked-AI gate: without at least one active service or
+    without a business address the AI cannot run at all, and every
+    approval surface must go quiet together (design README, "The
+    blocked-AI gate"). Derived, never stored, so it can't go stale.
+    """
+    row = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM services s WHERE s.tenant_id = t.id AND s.active), "
+        "btrim(coalesce(t.business_address, '')) <> '' "
+        "FROM tenants t WHERE t.id = %s",
+        (tenant_id,),
+    ).fetchone()
+    if row is None:
+        return True
+    has_active_service, has_address = row
+    return not (has_active_service and has_address)
+
+
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
+    ai_blocked = tenant_ai_blocked(conn, tenant_id)
     rows = conn.execute(
         "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, "
         "c.phone_number, c.tags, "
         "lm.content AS last_message_preview, lm.kind AS last_message_kind, "
-        "conv.last_message_at, conv.unread_count, conv.ai_status "
+        "conv.last_message_at, conv.unread_count, conv.ai_status, "
+        "conv.pinned, conv.muted, conv.archived, conv.unread_marked, "
+        "EXISTS ("
+        "  SELECT 1 FROM drafts d WHERE d.tenant_id = conv.tenant_id AND d.conversation_id = conv.id "
+        "  AND d.status = 'pending_approval'"
+        ") AS has_pending_draft "
         "FROM conversations conv "
         "JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "LEFT JOIN LATERAL ("
@@ -52,8 +76,34 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
             "last_message_at": last_message_at.isoformat() if last_message_at else None,
             "unread_count": unread_count,
             "ai_status": ai_status,
+            # Inbox row overrides (pin/mute/archive/mark-unread), all
+            # provider-side flags the app filters and sorts by.
+            "pinned": pinned,
+            "muted": muted,
+            "archived": archived,
+            "unread_marked": unread_marked,
+            # A pending AI draft awaiting the provider - but a blocked tenant
+            # (no active service or no address) reads false on every row, so
+            # the APPROVE badges, count and "For you" filter all go quiet
+            # together instead of claiming an approval the AI can't act on.
+            "needs_approval": has_pending_draft and not ai_blocked,
         }
-        for conversation_id, customer_name, phone_number, tags, last_message_preview, last_message_kind, last_message_at, unread_count, ai_status in rows
+        for (
+            conversation_id,
+            customer_name,
+            phone_number,
+            tags,
+            last_message_preview,
+            last_message_kind,
+            last_message_at,
+            unread_count,
+            ai_status,
+            pinned,
+            muted,
+            archived,
+            unread_marked,
+            has_pending_draft,
+        ) in rows
     ]
 
 

@@ -1,13 +1,18 @@
+import json
 import uuid
 
+import pytest
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
+from api.auth import RequestError
 from api.conversation_actions import (
     handle_mark_read_request,
     handle_resume_request,
     handle_send_manual_message_request,
     handle_takeover_request,
+    handle_update_conversation_request,
+    parse_conversation_flags,
 )
 
 
@@ -403,3 +408,179 @@ def test_send_manual_message_429_once_the_rate_limit_is_exceeded(db_conn):
     )
 
     assert result["statusCode"] == 429
+
+
+def _flags(conn, tenant_id, conversation_id):
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute(
+            "SELECT pinned, muted, archived, unread_marked FROM conversations WHERE id = %s", (conversation_id,)
+        ).fetchone()
+    return row
+
+
+def test_update_conversation_sets_the_patched_flags(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"pinned": true, "unread_marked": true}')
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body == {"pinned": True, "muted": False, "archived": False, "unread_marked": True}
+    assert _flags(db_conn, tenant_id, conversation_id) == (True, False, False, True)
+
+
+def test_update_conversation_partial_patch_leaves_the_other_flags(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"muted": true}')
+    )
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"archived": true}')
+    )
+
+    assert result["statusCode"] == 200
+    assert _flags(db_conn, tenant_id, conversation_id) == (False, True, True, False)
+
+
+def test_update_conversation_can_clear_a_flag(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"pinned": true}')
+    )
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"pinned": false}')
+    )
+
+    assert result["statusCode"] == 200
+    assert _flags(db_conn, tenant_id, conversation_id) == (False, False, False, False)
+
+
+def test_update_conversation_writes_an_audit_row_with_before_and_after(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"archived": true}')
+    )
+
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT actor, action, entity, entity_id, before, after FROM audit_log WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+    actor, action, entity, entity_id, before, after = row
+    assert actor == "provider"
+    assert action == "conversation_flags_updated"
+    assert entity == "conversation"
+    assert str(entity_id) == str(conversation_id)
+    # only the patched field is recorded, before/after style
+    assert before == {"archived": False}
+    assert after == {"archived": True}
+
+
+def test_update_conversation_404_for_unknown_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{uuid.uuid4()}", body='{"pinned": true}')
+    )
+
+    assert result["statusCode"] == 404
+
+
+def test_update_conversation_404_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{other_conversation_id}", body='{"pinned": true}')
+    )
+
+    assert result["statusCode"] == 404
+    assert _flags(db_conn, other_tenant_id, other_conversation_id) == (False, False, False, False)
+
+
+def test_update_conversation_rejects_empty_body(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_update_conversation_request(db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body="{}"))
+
+    assert result["statusCode"] == 400
+
+
+def test_update_conversation_rejects_a_non_boolean_flag(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body='{"pinned": "yes"}')
+    )
+
+    assert result["statusCode"] == 400
+    assert _flags(db_conn, tenant_id, conversation_id) == (False, False, False, False)
+
+
+def test_update_conversation_rejects_invalid_json(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+
+    result = handle_update_conversation_request(
+        db_conn, _event(cognito_sub, f"/conversations/{conversation_id}", body="{not json")
+    )
+
+    assert result["statusCode"] == 400
+
+
+# parse_conversation_flags is a pure function - these run without a database.
+
+
+def test_parse_conversation_flags_accepts_any_subset():
+    assert parse_conversation_flags({"pinned": True}) == {"pinned": True}
+    assert parse_conversation_flags({"muted": False, "archived": True, "unread_marked": False}) == {
+        "muted": False,
+        "archived": True,
+        "unread_marked": False,
+    }
+
+
+def test_parse_conversation_flags_ignores_unknown_fields():
+    assert parse_conversation_flags({"pinned": True, "starred": True}) == {"pinned": True}
+
+
+def test_parse_conversation_flags_rejects_a_non_boolean_value():
+    with pytest.raises(RequestError) as exc_info:
+        parse_conversation_flags({"muted": 1})
+    assert exc_info.value.status_code == 400
+
+
+def test_parse_conversation_flags_rejects_a_body_with_no_flags():
+    with pytest.raises(RequestError) as exc_info:
+        parse_conversation_flags({"starred": True})
+    assert exc_info.value.status_code == 400
