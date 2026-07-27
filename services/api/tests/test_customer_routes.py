@@ -107,6 +107,8 @@ def test_fetch_customer_detail_exposes_created_at_and_active_language(db_conn):
     assert detail["created_at"] is not None
     # most-recent conversation drives the locale prefix, not the tenant default
     assert detail["active_language"] == "en"
+    # its id rides along for the contact sheet's Open chat
+    assert detail["conversation_id"] is not None
 
 
 def test_fetch_customer_detail_active_language_falls_back_to_tenant_default(db_conn):

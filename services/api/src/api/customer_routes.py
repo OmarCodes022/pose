@@ -76,12 +76,15 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
     # active_language column); surface the most recent conversation's so the
     # design's "FR ·" locale prefix has a source. Falls back to the tenant
     # default for a contact with no conversation yet.
+    # id rides along so the contact sheet's "Open chat" can reach the thread
+    # from stacks that did not start at the inbox (e.g. calendar).
     lang_row = conn.execute(
-        "SELECT active_language FROM conversations WHERE tenant_id = %s AND customer_id = %s "
+        "SELECT active_language, id FROM conversations WHERE tenant_id = %s AND customer_id = %s "
         "ORDER BY last_message_at DESC NULLS LAST, created_at DESC LIMIT 1",
         (tenant_id, customer_id),
     ).fetchone()
     active_language = lang_row[0] if lang_row else default_language
+    conversation_id = str(lang_row[1]) if lang_row else None
 
     booking_rows = conn.execute(
         "SELECT b.id, s.labels, s.price_min, s.price_max, b.starts_at, b.ends_at, b.state "
@@ -111,6 +114,7 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         "display_name": display_name,
         "phone_number": phone_number,
         "active_language": active_language,
+        "conversation_id": conversation_id,
         "tags": list(tags or []),
         "notes": notes,
         "vip_note": vip_note,
