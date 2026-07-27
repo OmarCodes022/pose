@@ -58,6 +58,11 @@ def test_private_approved_confirmation_sends_address_followup(db_conn):
     assert sent[0][3] == "12 rue de la Paix\n\nCode 1234"
     contents = [r[0] for r in _messages(db_conn, tenant_id, conversation_id)]
     assert "12 rue de la Paix\n\nCode 1234" in contents
+    with tenant_scope(db_conn, tenant_id):
+        kind = db_conn.execute(
+            "SELECT kind FROM messages WHERE id = %s AND tenant_id = %s", (message_id, tenant_id)
+        ).fetchone()[0]
+    assert kind == "address"
 
 
 def test_private_without_access_info_sends_only_address(db_conn):
