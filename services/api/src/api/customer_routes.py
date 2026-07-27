@@ -20,6 +20,31 @@ _CUSTOMER_DETAIL_PATTERN = re.compile(r"^/customers/(?P<customer_id>[^/]+)$")
 
 _PATCHABLE_FIELDS = {"display_name", "tags", "notes", "vip_note", "blocked"}
 
+# Sanity caps for the contact sheet's editable tag chips - generous for a
+# hand-typed label, tight enough that a runaway client can't bloat rows.
+_MAX_TAGS = 20
+_MAX_TAG_LENGTH = 40
+
+
+def normalize_tags(value: Any) -> list[str]:
+    """Contact-sheet tags: strings only, trimmed, empties dropped, first
+    occurrence wins on duplicates, capped in count and length. Raises
+    RequestError(400) on anything that is not a list of strings.
+    """
+    if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
+        raise RequestError(400, "tags must be a list of strings")
+    normalized: list[str] = []
+    for tag in value:
+        tag = tag.strip()
+        if not tag or tag in normalized:
+            continue
+        if len(tag) > _MAX_TAG_LENGTH:
+            raise RequestError(400, f"tags must be at most {_MAX_TAG_LENGTH} characters")
+        normalized.append(tag)
+    if len(normalized) > _MAX_TAGS:
+        raise RequestError(400, f"at most {_MAX_TAGS} tags allowed")
+    return normalized
+
 
 def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id: str) -> dict[str, Any] | None:
     customer_row = conn.execute(
@@ -173,6 +198,13 @@ def handle_update_customer_request(conn: psycopg.Connection, event: dict[str, An
     updates = {field: body[field] for field in _PATCHABLE_FIELDS if field in body}
     if not updates:
         return {"statusCode": 400, "body": json.dumps({"error": "no updatable fields provided"})}
+    if "tags" in updates:
+        try:
+            updates["tags"] = normalize_tags(updates["tags"])
+        except RequestError as exc:
+            return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+    if "notes" in updates and not isinstance(updates["notes"], str):
+        return {"statusCode": 400, "body": json.dumps({"error": "notes must be a string"})}
 
     customer_id = match.group("customer_id")
     assignments = ", ".join(f"{field} = %s" for field in updates)

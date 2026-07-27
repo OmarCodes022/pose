@@ -238,3 +238,61 @@ def test_handle_update_tenant_request_toggles_ai_globally_paused(db_conn):
     assert result["statusCode"] == 200
     body = json.loads(result["body"])
     assert body["ai_globally_paused"] is True
+
+
+def test_fetch_tenant_settings_defaults_tone_and_msg_len(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        settings = fetch_tenant_settings(db_conn, str(tenant_id))
+
+    # the posé prototype's initial state: tone 'warm', msgLen 'short'
+    assert settings["tone"] == "warm"
+    assert settings["msg_len"] == "short"
+
+
+def test_handle_update_tenant_request_updates_tone_and_msg_len(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(
+        db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"tone": "direct", "msg_len": "detailed"}))
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["tone"] == "direct"
+    assert body["msg_len"] == "detailed"
+
+
+def test_handle_update_tenant_request_accepts_each_tone_and_msg_len_value(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    for tone in ("warm", "neutral", "direct"):
+        result = handle_update_tenant_request(db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"tone": tone})))
+        assert result["statusCode"] == 200
+    for msg_len in ("short", "medium", "detailed"):
+        result = handle_update_tenant_request(
+            db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"msg_len": msg_len}))
+        )
+        assert result["statusCode"] == 200
+
+
+def test_handle_update_tenant_request_rejects_invalid_tone(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"tone": "shouty"})))
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_tenant_request_rejects_invalid_msg_len(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+
+    result = handle_update_tenant_request(db_conn, _event(cognito_sub, method="PATCH", body=json.dumps({"msg_len": "novel"})))
+
+    assert result["statusCode"] == 400

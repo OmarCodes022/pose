@@ -43,6 +43,7 @@ from .conversation_actions import (
     handle_resume_request,
     handle_send_manual_message_request,
     handle_takeover_request,
+    handle_update_conversation_request,
 )
 from .conversation_routes import PresignGet, handle_get_conversation_request, handle_list_conversations_request
 from .customer_routes import (
@@ -135,6 +136,10 @@ def route_request(
         return handle_edit_message_request(conn, outbound_sender, notif_sender, event)
     if method == "DELETE" and "/messages/" in path:
         return handle_delete_message_request(conn, outbound_sender, notif_sender, event)
+    # After the message PATCH above, so /conversations/{id}/messages/{mid}
+    # never lands here; the handler re-matches the bare /conversations/{id}.
+    if method == "PATCH" and path.startswith("/conversations/"):
+        return handle_update_conversation_request(conn, event)
     if method == "GET" and path.startswith("/conversations/"):
         return handle_get_conversation_request(conn, event, presign_get)
     if path == "/customers" and method == "GET":

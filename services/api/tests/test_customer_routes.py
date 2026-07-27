@@ -2,14 +2,17 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
+from api.auth import RequestError
 from api.customer_routes import (
     fetch_customer_detail,
     handle_get_customer_request,
     handle_search_customers_request,
     handle_update_customer_request,
+    normalize_tags,
     search_customers,
 )
 
@@ -249,6 +252,126 @@ def test_handle_update_customer_request_404_for_another_tenant_customer(db_conn)
     )
 
     assert result["statusCode"] == 404
+
+
+def test_handle_update_customer_request_updates_notes(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal", notes="old note")
+
+    result = handle_update_customer_request(
+        db_conn, _event(cognito_sub, f"/customers/{customer_id}", method="PATCH", body='{"notes": "prefers evenings"}')
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["notes"] == "prefers evenings"
+
+
+def test_handle_update_customer_request_normalizes_tags(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+
+    result = handle_update_customer_request(
+        db_conn,
+        _event(
+            cognito_sub,
+            f"/customers/{customer_id}",
+            method="PATCH",
+            body='{"tags": ["  vip ", "vip", "", "   ", "regular"]}',
+        ),
+    )
+
+    assert result["statusCode"] == 200
+    body = json.loads(result["body"])
+    assert body["tags"] == ["vip", "regular"]
+
+
+def test_handle_update_customer_request_rejects_non_list_tags(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+
+    result = handle_update_customer_request(
+        db_conn, _event(cognito_sub, f"/customers/{customer_id}", method="PATCH", body='{"tags": "vip"}')
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_customer_request_rejects_non_string_tag_entries(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+
+    result = handle_update_customer_request(
+        db_conn, _event(cognito_sub, f"/customers/{customer_id}", method="PATCH", body='{"tags": ["vip", 7]}')
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_customer_request_rejects_overlong_tag(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+
+    overlong = "x" * 41
+    result = handle_update_customer_request(
+        db_conn, _event(cognito_sub, f"/customers/{customer_id}", method="PATCH", body=json.dumps({"tags": [overlong]}))
+    )
+
+    assert result["statusCode"] == 400
+
+
+def test_handle_update_customer_request_rejects_non_string_notes(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, customer_id, "Jamal")
+
+    result = handle_update_customer_request(
+        db_conn, _event(cognito_sub, f"/customers/{customer_id}", method="PATCH", body='{"notes": 42}')
+    )
+
+    assert result["statusCode"] == 400
+
+
+# normalize_tags is a pure function - these run without a database.
+
+
+def test_normalize_tags_trims_dedups_and_drops_empties():
+    assert normalize_tags(["  vip ", "vip", "", "   ", "regular"]) == ["vip", "regular"]
+
+
+def test_normalize_tags_rejects_non_string_entries():
+    with pytest.raises(RequestError) as exc_info:
+        normalize_tags(["vip", 7])
+    assert exc_info.value.status_code == 400
+
+
+def test_normalize_tags_rejects_a_bare_string():
+    with pytest.raises(RequestError) as exc_info:
+        normalize_tags("vip")
+    assert exc_info.value.status_code == 400
+
+
+def test_normalize_tags_rejects_an_overlong_tag():
+    with pytest.raises(RequestError) as exc_info:
+        normalize_tags(["x" * 41])
+    assert exc_info.value.status_code == 400
+
+
+def test_normalize_tags_caps_the_tag_count():
+    with pytest.raises(RequestError) as exc_info:
+        normalize_tags([f"tag-{i}" for i in range(21)])
+    assert exc_info.value.status_code == 400
 
 
 def test_search_customers_matches_display_name(db_conn):

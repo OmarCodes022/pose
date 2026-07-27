@@ -10,18 +10,28 @@ from api.conversation_routes import (
     handle_get_conversation_request,
     handle_list_conversations_request,
     list_conversations,
+    tenant_ai_blocked,
 )
 
 
-def _seed_tenant(conn, tenant_id):
+def _seed_tenant(conn, tenant_id, business_address=None):
     cognito_sub = f"sub-{uuid.uuid4()}"
     with tenant_scope(conn, tenant_id):
         conn.execute(
-            "INSERT INTO tenants (id, business_name, languages, default_language, timezone, cognito_sub) "
-            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s)",
-            (tenant_id, Jsonb(["fr"]), cognito_sub),
+            "INSERT INTO tenants (id, business_name, languages, default_language, timezone, cognito_sub, "
+            "business_address) VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s, %s)",
+            (tenant_id, Jsonb(["fr"]), cognito_sub, business_address),
         )
     return cognito_sub
+
+
+def _seed_service(conn, tenant_id, active=True):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO services (id, tenant_id, labels, duration_min, active) "
+            "VALUES (gen_random_uuid(), %s, %s, 60, %s)",
+            (tenant_id, Jsonb({"fr": {"name": "Massage"}}), active),
+        )
 
 
 def _seed_conversation(conn, tenant_id, conversation_id, customer_name, unread_count=0, ai_status="auto", last_message_at=None):
@@ -165,6 +175,123 @@ def test_handle_list_conversations_request_rejects_unauthenticated(db_conn):
 def test_handle_list_conversations_request_rejects_unlinked_user(db_conn):
     result = handle_list_conversations_request(db_conn, _event("no-such-sub"))
     assert result["statusCode"] == 403
+
+
+def test_list_conversations_flags_default_false(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    _seed_conversation(db_conn, tenant_id, uuid.uuid4(), "Jamal")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    row = result[0]
+    assert row["pinned"] is False
+    assert row["muted"] is False
+    assert row["archived"] is False
+    assert row["unread_marked"] is False
+    assert row["needs_approval"] is False
+
+
+def test_list_conversations_returns_the_stored_flags(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE conversations SET pinned = true, muted = true, archived = true, unread_marked = true "
+            "WHERE id = %s",
+            (conversation_id,),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    row = result[0]
+    assert row["pinned"] is True
+    assert row["muted"] is True
+    assert row["archived"] is True
+    assert row["unread_marked"] is True
+
+
+def test_list_conversations_needs_approval_with_pending_draft_when_ai_ready(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id, business_address="12 rue de la Paix, Paris")
+    _seed_service(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    quiet_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, quiet_id, "Camille")
+    _seed_draft(db_conn, tenant_id, conversation_id, "Parfait, je confirme !")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    by_name = {row["customer_name"]: row for row in result}
+    assert by_name["Jamal"]["needs_approval"] is True
+    # only the conversation with the pending draft flags, not its neighbors
+    assert by_name["Camille"]["needs_approval"] is False
+
+
+def test_list_conversations_needs_approval_ignores_resolved_drafts(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id, business_address="12 rue de la Paix, Paris")
+    _seed_service(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _seed_draft(db_conn, tenant_id, conversation_id, "deja envoye", status="sent")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["needs_approval"] is False
+
+
+def test_list_conversations_needs_approval_false_when_no_active_service(db_conn):
+    # The posé blocked-AI gate: a pending draft must NOT surface as
+    # needs_approval while the tenant has no active service.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id, business_address="12 rue de la Paix, Paris")
+    _seed_service(db_conn, tenant_id, active=False)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _seed_draft(db_conn, tenant_id, conversation_id, "Parfait, je confirme !")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["needs_approval"] is False
+
+
+def test_list_conversations_needs_approval_false_when_no_address(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)  # no business_address
+    _seed_service(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    _seed_draft(db_conn, tenant_id, conversation_id, "Parfait, je confirme !")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["needs_approval"] is False
+
+
+def test_tenant_ai_blocked_requires_an_active_service_and_an_address(db_conn):
+    ready_id, no_service_id, no_address_id, blank_address_id = (uuid.uuid4() for _ in range(4))
+    _seed_tenant(db_conn, ready_id, business_address="12 rue de la Paix, Paris")
+    _seed_service(db_conn, ready_id)
+    _seed_tenant(db_conn, no_service_id, business_address="12 rue de la Paix, Paris")
+    _seed_tenant(db_conn, no_address_id)
+    _seed_service(db_conn, no_address_id)
+    # whitespace-only counts as no address, not as configured
+    _seed_tenant(db_conn, blank_address_id, business_address="   ")
+    _seed_service(db_conn, blank_address_id)
+
+    for tenant_id, expected in [(ready_id, False), (no_service_id, True), (no_address_id, True), (blank_address_id, True)]:
+        with tenant_scope(db_conn, tenant_id):
+            assert tenant_ai_blocked(db_conn, str(tenant_id)) is expected
 
 
 def test_fetch_conversation_detail_returns_messages_in_order_and_no_pending_draft(db_conn):
