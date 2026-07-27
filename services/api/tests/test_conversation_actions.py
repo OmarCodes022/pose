@@ -4,6 +4,7 @@ from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
 from api.conversation_actions import (
+    handle_mark_read_request,
     handle_resume_request,
     handle_send_manual_message_request,
     handle_takeover_request,
@@ -111,6 +112,78 @@ def test_resume_sets_ai_status_auto(db_conn):
 
     assert result["statusCode"] == 200
     assert _ai_status(db_conn, tenant_id, conversation_id) == "auto"
+
+
+def _unread_count(conn, tenant_id, conversation_id):
+    with tenant_scope(conn, tenant_id):
+        row = conn.execute("SELECT unread_count FROM conversations WHERE id = %s", (conversation_id,)).fetchone()
+    return row[0]
+
+
+def _seed_inbound_message(conn, tenant_id, conversation_id, wa_message_id, sent_at_sql="now()"):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, wa_message_id, sent_at) "
+            f"VALUES (%s, %s, %s, 'customer', 'text', 'coucou', %s, {sent_at_sql})",
+            (uuid.uuid4(), tenant_id, conversation_id, wa_message_id),
+        )
+
+
+def test_mark_read_clears_unread_and_enqueues_a_read_receipt(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute("UPDATE conversations SET unread_count = 5 WHERE id = %s", (conversation_id,))
+    # Two inbound with wa ids (newest first order matters) plus one without.
+    _seed_inbound_message(db_conn, tenant_id, conversation_id, "wa-old", sent_at_sql="now() - interval '2 minutes'")
+    _seed_inbound_message(db_conn, tenant_id, conversation_id, "wa-new", sent_at_sql="now()")
+    _seed_inbound_message(db_conn, tenant_id, conversation_id, None)
+
+    sent = []
+    result = handle_mark_read_request(db_conn, sent.append, _event(cognito_sub, f"/conversations/{conversation_id}/read"))
+
+    assert result["statusCode"] == 200
+    assert result["body"] == '{"status": "read"}'
+    assert _unread_count(db_conn, tenant_id, conversation_id) == 0
+    assert len(sent) == 1
+    assert sent[0]["action"] == "read"
+    assert sent[0]["tenant_id"] == str(tenant_id)
+    assert sent[0]["conversation_id"] == str(conversation_id)
+    # Recent inbound (DESC by sent_at); the wa_message_id IS NULL row is excluded.
+    assert sent[0]["wa_message_ids"] == ["wa-new", "wa-old"]
+
+
+def test_mark_read_with_no_inbound_wa_ids_clears_unread_but_enqueues_nothing(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal")
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute("UPDATE conversations SET unread_count = 3 WHERE id = %s", (conversation_id,))
+
+    sent = []
+    result = handle_mark_read_request(db_conn, sent.append, _event(cognito_sub, f"/conversations/{conversation_id}/read"))
+
+    assert result["statusCode"] == 200
+    assert _unread_count(db_conn, tenant_id, conversation_id) == 0
+    assert sent == []
+
+
+def test_mark_read_404_for_another_tenant_conversation(db_conn):
+    tenant_id = uuid.uuid4()
+    other_tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    _seed_tenant(db_conn, other_tenant_id)
+    other_conversation_id = uuid.uuid4()
+    _seed_conversation(db_conn, other_tenant_id, other_conversation_id, "Not mine")
+
+    sent = []
+    result = handle_mark_read_request(db_conn, sent.append, _event(cognito_sub, f"/conversations/{other_conversation_id}/read"))
+
+    assert result["statusCode"] == 404
+    assert sent == []
 
 
 def test_send_manual_message_inserts_provider_message_and_pauses_ai(db_conn):
