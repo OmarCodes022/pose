@@ -38,6 +38,7 @@ from .booking_routes import (
 )
 from .conversation_actions import (
     OutboundSender,
+    handle_mark_read_request,
     handle_resume_request,
     handle_send_manual_message_request,
     handle_takeover_request,
@@ -117,6 +118,8 @@ def route_request(
         return handle_takeover_request(conn, notif_sender, event)
     if method == "POST" and path.endswith("/resume"):
         return handle_resume_request(conn, notif_sender, event)
+    if method == "POST" and path.endswith("/read"):
+        return handle_mark_read_request(conn, outbound_sender, event)
     if method == "POST" and path.endswith("/media-upload-url"):
         if presign_put is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
