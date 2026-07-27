@@ -799,6 +799,7 @@ Resources:
       GenerateSecret: false # public client (mobile app), PKCE for auth code flow
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH # email+password sign-in screen (no SRP lib in RN)
         - ALLOW_REFRESH_TOKEN_AUTH
       AllowedOAuthFlows: [code]
       AllowedOAuthFlowsUserPoolClient: true
