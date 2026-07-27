@@ -70,7 +70,10 @@ const valueStyle = { fontSize: 13.5, fontFamily: fonts.body, color: colors.t2 } 
 // right-aligned input styled to read like the design's static text, so it
 // stays editable without a boxed field.
 function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: string; value: number | undefined; onSave: (n: number) => void; last?: boolean }) {
-  const [text, setText] = useState('');
+  // Seed from the current value so a value already present on first render
+  // (react-query cache) shows immediately - otherwise it stayed blank because
+  // the sync below only fires when value CHANGES from its initial.
+  const [text, setText] = useState(value !== undefined ? String(value) : '');
   // Sync the loaded server value into local edit state without an effect
   // (the React "adjust state during render on prop change" pattern).
   const [lastValue, setLastValue] = useState(value);
