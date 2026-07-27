@@ -33,6 +33,12 @@ export interface PendingDraft {
   path_chosen: 'approve' | 'reject' | 'propose' | null;
   booking_id: string | null;
   text: string;
+  // The confirmation-request chip ("Suédois · 15:00"): the booked service's
+  // display name and the slot start (ISO), both nullable when the draft has
+  // no booking. Returned by the backend since the approval-card work; typed
+  // here so the card can render them.
+  service_label: string | null;
+  slot_time: string | null;
 }
 
 export interface FlowStepInfo {
