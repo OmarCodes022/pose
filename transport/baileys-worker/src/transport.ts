@@ -127,6 +127,9 @@ export interface Transport {
   ): Promise<{ waMessageId: string }>;
   // Forward content to an arbitrary destination number.
   forwardMessage(toPhoneNumber: string, content: ForwardContent): Promise<{ waMessageId: string }>;
+  // Send a read receipt for the customer's inbound messages (turns their
+  // ticks blue). waMessageIds are the TARGET inbound messages to acknowledge.
+  markMessagesRead(tenantId: string, conversationId: string, waMessageIds: string[]): Promise<void>;
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>): void;
   onConnectionEvent(handler: (event: ConnectionEvent) => Promise<void>): void;
   onQrCode(handler: (event: QrCodeEvent) => Promise<void>): void;
