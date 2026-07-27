@@ -1,12 +1,17 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient } from './client';
 
-// Matches services/api's customer_routes.py exactly.
+// Matches services/api's customer_routes.py exactly. Fields the deployed
+// backend may not return yet (price, language, created_at) are optional
+// so the client tolerates both API generations.
 export interface CustomerBooking {
   booking_id: string;
   service_name: string | null;
   starts_at: string;
   ends_at: string;
   state: string;
+  price_min?: number | null;
+  price_max?: number | null;
 }
 
 export interface CustomerDetail {
@@ -21,6 +26,8 @@ export interface CustomerDetail {
   expired_count: number;
   visit_count: number;
   bookings: CustomerBooking[];
+  active_language?: string | null;
+  created_at?: string | null;
 }
 
 export interface CustomerUpdate {
@@ -54,4 +61,27 @@ export async function searchCustomers(client: ApiClient, query: string): Promise
     `/customers?search=${encodeURIComponent(query)}`,
   );
   return customers;
+}
+
+// PATCH /customers/{id} accepts {tags: string[]} and {notes: string}
+// (plus blocked etc). Optimistic mutation: the ['customer', id] cache is
+// patched immediately so chips/notes/blocked update in place, rolled back
+// if the server rejects (a deployed backend that predates the contract is
+// expected to reject for now), and re-synced from the server either way.
+export function useUpdateCustomer(client: ApiClient, customerId: string) {
+  const queryClient = useQueryClient();
+  const queryKey = ['customer', customerId];
+  return useMutation({
+    mutationFn: (updates: CustomerUpdate) => updateCustomer(client, customerId, updates),
+    onMutate: async (updates: CustomerUpdate) => {
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<CustomerDetail>(queryKey);
+      if (previous) queryClient.setQueryData<CustomerDetail>(queryKey, { ...previous, ...updates });
+      return { previous };
+    },
+    onError: (_error, _updates, context) => {
+      if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  });
 }

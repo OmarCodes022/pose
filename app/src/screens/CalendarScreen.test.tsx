@@ -165,6 +165,36 @@ describe('CalendarScreen', () => {
     expect(nextWeekFrom).not.toBe(weekFrom);
   });
 
+  it('shows only the three prototype legend rows when nothing on screen is cancelled', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText(/^Confirmed - /)).toBeTruthy());
+    expect(screen.getByText(/^Tentative - /)).toBeTruthy();
+    expect(screen.getByText(/^Awaiting you - /)).toBeTruthy();
+    expect(screen.queryByText(/^Cancelled - /)).toBeNull();
+  });
+
+  it('adds the cancelled legend row when a cancelled block is on screen', async () => {
+    (fetchBookings as jest.Mock).mockResolvedValue([
+      {
+        booking_id: 'b9',
+        customer_id: 'cust1',
+        customer_name: 'Marco',
+        service_id: 's1',
+        service_name: 'Haircut',
+        starts_at: '2026-03-05T09:00:00Z',
+        ends_at: '2026-03-05T09:30:00Z',
+        state: 'cancelled',
+      },
+    ]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText(/^Cancelled - /)).toBeTruthy());
+  });
+
   it('tapping a day header in week view switches to day view for that date', async () => {
     (fetchBookings as jest.Mock).mockResolvedValue([]);
 

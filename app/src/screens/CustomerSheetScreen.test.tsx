@@ -2,18 +2,26 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 import type { CustomerDetail } from '../api/customer';
-import { fetchCustomerDetail, updateCustomer } from '../api/customer';
+import { fetchCustomerDetail } from '../api/customer';
 import { useApiClient } from '../api/useApiClient';
 import type { InboxStackParamList } from '../navigation/types';
 import { CustomerSheetScreen } from './CustomerSheetScreen';
 
 jest.mock('../api/useApiClient');
-jest.mock('../api/customer');
+// Partial mock: the fetch is stubbed per-test, but useUpdateCustomer (and
+// the updateCustomer it wraps) stay REAL so the optimistic cache write +
+// rollback path is exercised - persistence is asserted on client.patch.
+jest.mock('../api/customer', () => {
+  const actual = jest.requireActual<typeof import('../api/customer')>('../api/customer');
+  return { ...actual, fetchCustomerDetail: jest.fn() };
+});
 
 const Stack = createNativeStackNavigator<InboxStackParamList>();
 
 let activeQueryClient: QueryClient | undefined;
+let patchMock: jest.Mock;
 
 function baseCustomer(overrides: Partial<CustomerDetail> = {}): CustomerDetail {
   return {
@@ -28,13 +36,16 @@ function baseCustomer(overrides: Partial<CustomerDetail> = {}): CustomerDetail {
     expired_count: 0,
     visit_count: 5,
     bookings: [],
+    active_language: null,
+    created_at: null,
     ...overrides,
   };
 }
 
 beforeEach(() => {
   jest.resetAllMocks();
-  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn() });
+  patchMock = jest.fn().mockResolvedValue({});
+  (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: patchMock });
 });
 
 afterEach(() => {
@@ -43,7 +54,7 @@ afterEach(() => {
 });
 
 function renderCustomerSheet(customerId = 'cust1', customerName = 'Jamal') {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   activeQueryClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
@@ -87,16 +98,55 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('Could not load this customer.')).toBeTruthy());
   });
 
-  it('shows the booking stats mapped to the design buckets', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ no_show_count: 2, expired_count: 1, visit_count: 9 }));
+  it('shows the language + client-since meta line when the API provides them', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({ active_language: 'fr', created_at: '2023-03-10T00:00:00Z' }),
+    );
 
     await renderCustomerSheet();
 
-    // Done = visit_count, No-shows = no_show_count, Cancelled = expired_count, Total = sum.
-    await waitFor(() => expect(screen.getByText('9')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('customer-meta')).toBeTruthy());
+    expect(screen.getByTestId('customer-meta').props.children).toMatch(/^FR · client since /);
+  });
+
+  it('hides the meta line when the API has neither language nor created date', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
+    expect(screen.queryByTestId('customer-meta')).toBeNull();
+  });
+
+  it('derives the four stat tiles from the booking rows so they agree with the history list', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({
+        // Server counters deliberately disagree - the rows win.
+        no_show_count: 9,
+        expired_count: 9,
+        visit_count: 9,
+        bookings: [
+          { booking_id: 'b1', service_name: 'Suédois', starts_at: '2026-01-05T10:00:00Z', ends_at: '2026-01-05T11:00:00Z', state: 'completed' },
+          { booking_id: 'b2', service_name: 'Suédois', starts_at: '2026-02-05T10:00:00Z', ends_at: '2026-02-05T11:00:00Z', state: 'completed' },
+          { booking_id: 'b3', service_name: 'Suédois', starts_at: '2026-03-05T10:00:00Z', ends_at: '2026-03-05T11:00:00Z', state: 'no_show' },
+          { booking_id: 'b4', service_name: 'Suédois', starts_at: '2026-04-05T10:00:00Z', ends_at: '2026-04-05T11:00:00Z', state: 'cancelled' },
+          { booking_id: 'b5', service_name: 'Suédois', starts_at: '2036-05-05T10:00:00Z', ends_at: '2036-05-05T11:00:00Z', state: 'confirmed' },
+        ],
+      }),
+    );
+
+    await renderCustomerSheet();
+
+    // total 4 (done 2 + no-show 1 + cancelled 1; the upcoming row is not
+    // an outcome), matching the visible history rows.
+    await waitFor(() => expect(screen.getByText('4')).toBeTruthy());
     expect(screen.getByText('2')).toBeTruthy();
-    expect(screen.getByText('1')).toBeTruthy();
-    expect(screen.getByText('12')).toBeTruthy();
+    expect(screen.getAllByText('1')).toHaveLength(2);
+    expect(screen.getByText('Upcoming')).toBeTruthy();
+    expect(screen.getAllByText('Completed')).toHaveLength(2);
+    expect(screen.getByText('No-show')).toBeTruthy();
+    // 'Cancelled' is both the stat-tile label and the history pill.
+    expect(screen.getAllByText('Cancelled')).toHaveLength(2);
   });
 
   it('renders the empty booking history message when there are no bookings', async () => {
@@ -107,9 +157,12 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('No past visits yet')).toBeTruthy());
   });
 
-  it('adds a tag through the editor and persists it via updateCustomer', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip', 'evenings'] }));
+  it('adds a tag through the editor: the chip appears optimistically and the PATCH persists it', async () => {
+    // First fetch: original tags; the post-mutation re-sync returns the
+    // saved list so the chip stays after the cache settles.
+    (fetchCustomerDetail as jest.Mock)
+      .mockResolvedValueOnce(baseCustomer({ tags: ['vip'] }))
+      .mockResolvedValue(baseCustomer({ tags: ['vip', 'evenings'] }));
 
     await renderCustomerSheet();
 
@@ -121,14 +174,29 @@ describe('CustomerSheetScreen', () => {
       fireEvent.press(screen.getByTestId('tag-add'));
     });
 
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: ['vip', 'evenings'] }),
-    );
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { tags: ['vip', 'evenings'] }));
+    expect(screen.getByText('evenings')).toBeTruthy();
+    expect(screen.getByTestId('tag-input').props.value).toBe('');
+  });
+
+  it('commits a tag on submit (Enter) as well as on the + press', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: [] }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('tag-input'), 'mornings');
+    });
+    await act(async () => {
+      fireEvent(screen.getByTestId('tag-input'), 'submitEditing');
+    });
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { tags: ['mornings'] }));
   });
 
   it('removes a tag through the ✕ button and persists the shorter list', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ tags: [] }));
 
     await renderCustomerSheet();
 
@@ -137,12 +205,31 @@ describe('CustomerSheetScreen', () => {
       fireEvent.press(screen.getByTestId('tag-remove-vip'));
     });
 
-    await waitFor(() => expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { tags: [] }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { tags: [] }));
+  });
+
+  it('rolls the tag list back when the backend rejects the PATCH', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ tags: ['vip'] }));
+    patchMock.mockRejectedValue(new Error('422'));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('tag-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('tag-input'), 'evenings');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tag-add'));
+    });
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalled());
+    // Optimistic chip reverted; the original tag survives.
+    await waitFor(() => expect(screen.queryByText('evenings')).toBeNull());
+    expect(screen.getByText('vip')).toBeTruthy();
   });
 
   it('persists edited notes on blur', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'Prefers evenings' }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'Allergic to lavender' }));
 
     await renderCustomerSheet();
 
@@ -154,9 +241,25 @@ describe('CustomerSheetScreen', () => {
       fireEvent(screen.getByTestId('notes-input'), 'blur');
     });
 
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { notes: 'Allergic to lavender' }),
-    );
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { notes: 'Allergic to lavender' }));
+  });
+
+  it('snaps the notes draft back when the backend rejects the edit', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ notes: 'Prefers evenings' }));
+    patchMock.mockRejectedValue(new Error('422'));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('notes-input')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('notes-input'), 'Allergic to lavender');
+    });
+    await act(async () => {
+      fireEvent(screen.getByTestId('notes-input'), 'blur');
+    });
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('notes-input').props.value).toBe('Prefers evenings'));
   });
 
   it('surfaces the vip note in the role slot under the name', async () => {
@@ -167,9 +270,25 @@ describe('CustomerSheetScreen', () => {
     await waitFor(() => expect(screen.getByText('Regular · Paris 11e')).toBeTruthy());
   });
 
-  it('tapping Block calls updateCustomer with blocked true', async () => {
-    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ blocked: false }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ blocked: true }));
+  it('Call hands off to the OS dialer with a sanitized tel: URL', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ phone_number: '+1 555 123-4567' }));
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('Call')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Call'));
+    });
+
+    expect(openURL).toHaveBeenCalledWith('tel:+15551234567');
+    openURL.mockRestore();
+  });
+
+  it('tapping Block patches blocked true optimistically', async () => {
+    (fetchCustomerDetail as jest.Mock)
+      .mockResolvedValueOnce(baseCustomer({ blocked: false }))
+      .mockResolvedValue(baseCustomer({ blocked: true }));
 
     await renderCustomerSheet();
 
@@ -178,14 +297,15 @@ describe('CustomerSheetScreen', () => {
       fireEvent.press(screen.getByTestId('customer-block'));
     });
 
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { blocked: true }),
-    );
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { blocked: true }));
+    // The flip lands without a manual refresh (optimistic write, then the
+    // cache re-sync): banner + Unblock label appear.
+    await waitFor(() => expect(screen.getByText('Unblock')).toBeTruthy());
+    expect(screen.getByText(/While blocked/)).toBeTruthy();
   });
 
   it('shows the blocked note and Unblock action for a blocked customer, and unblocking clears it', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ blocked: true }));
-    (updateCustomer as jest.Mock).mockResolvedValue(baseCustomer({ blocked: false }));
 
     await renderCustomerSheet();
 
@@ -196,8 +316,6 @@ describe('CustomerSheetScreen', () => {
       fireEvent.press(screen.getByTestId('customer-block'));
     });
 
-    await waitFor(() =>
-      expect(updateCustomer).toHaveBeenCalledWith(expect.anything(), 'cust1', { blocked: false }),
-    );
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { blocked: false }));
   });
 });

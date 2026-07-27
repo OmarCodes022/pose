@@ -15,7 +15,16 @@ export function CalendarNavigator() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="CalendarList" component={CalendarScreen} options={{ title: 'Calendar' }} />
-      <Stack.Screen name="BookingDetail" component={BookingDetailScreen} options={{ title: 'Booking' }} />
+      {/* The design presents the booking as a bottom sheet OVER the
+          calendar (scrim + sheetUp), so the screen must not get an
+          opaque card of its own: transparentModal keeps the calendar
+          visible beneath, and the sheet's own .22s slide-up is the only
+          animation (prototype has no screen-level transition). */}
+      <Stack.Screen
+        name="BookingDetail"
+        component={BookingDetailScreen}
+        options={{ title: 'Booking', presentation: 'transparentModal', animation: 'none' }}
+      />
       <Stack.Screen name="NewBooking" component={NewBookingScreen} options={{ title: 'New booking' }} />
       <Stack.Screen name="CustomerSheet" component={CustomerSheetScreen} options={{ title: 'Customer' }} />
     </Stack.Navigator>
