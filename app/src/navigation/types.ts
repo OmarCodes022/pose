@@ -1,5 +1,22 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
+// Signed-out flow: Welcome (Login) -> Sign in with email + password.
+export type AuthStackParamList = {
+  Login: undefined;
+  SignIn: undefined;
+};
+
+// Signed-in-but-no-tenant flow: the 8-step onboarding wizard, plus the
+// real Services / Hours screens its Customize buttons hand off to (going
+// back returns to the same wizard step - the screen instance stays
+// mounted underneath).
+export type OnboardingStackParamList = {
+  Onboarding: undefined;
+  Services: undefined;
+  ServiceEdit: { serviceId: string } | undefined;
+  Hours: undefined;
+};
+
 export type InboxStackParamList = {
   InboxList: undefined;
   NewChat: undefined;
