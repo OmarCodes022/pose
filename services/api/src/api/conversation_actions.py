@@ -26,6 +26,12 @@ OutboundSender = Callable[[dict[str, Any]], None]
 _TAKEOVER_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/takeover$")
 _RESUME_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/resume$")
 _SEND_MESSAGE_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/messages$")
+_MARK_READ_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)/read$")
+
+# How many recent inbound messages to acknowledge with a read receipt. A chat
+# the operator just opened only needs the tail marked read (WhatsApp reads the
+# whole thread up to the newest ack anyway), and this bounds the envelope size.
+_READ_RECEIPT_LIMIT = 20
 
 
 def _set_ai_status(conn: psycopg.Connection, tenant_id: str, conversation_id: str, new_status: str) -> bool:
@@ -81,6 +87,50 @@ def handle_takeover_request(conn: psycopg.Connection, notif_sender: NotifSender,
 
 def handle_resume_request(conn: psycopg.Connection, notif_sender: NotifSender, event: dict[str, Any]) -> dict[str, Any]:
     return _handle_status_change(conn, notif_sender, event, _RESUME_PATTERN, "auto")
+
+
+def handle_mark_read_request(conn: psycopg.Connection, sender: OutboundSender, event: dict[str, Any]) -> dict[str, Any]:
+    """POST /conversations/{id}/read: the operator opened the chat in posé.
+    Clear the unread badge and send a WhatsApp read receipt for the customer's
+    recent inbound messages (turns their ticks blue). The receipt rides the
+    same outbound queue the react/forward handlers use.
+    """
+    path = event.get("path") or event.get("rawPath") or ""
+    match = _MARK_READ_PATTERN.match(path)
+    if match is None:
+        return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return {"statusCode": exc.status_code, "body": json.dumps({"error": exc.message})}
+
+    conversation_id = match.group("conversation_id")
+    with tenant_scope(conn, tenant_id):
+        updated = conn.execute(
+            "UPDATE conversations SET unread_count = 0 WHERE tenant_id = %s AND id = %s RETURNING id",
+            (tenant_id, conversation_id),
+        ).fetchone()
+        if updated is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+
+        rows = conn.execute(
+            "SELECT wa_message_id FROM messages WHERE tenant_id = %s AND conversation_id = %s "
+            "AND author = 'customer' AND wa_message_id IS NOT NULL ORDER BY sent_at DESC LIMIT %s",
+            (tenant_id, conversation_id, _READ_RECEIPT_LIMIT),
+        ).fetchall()
+
+    wa_message_ids = [row[0] for row in rows]
+    if wa_message_ids:
+        sender(
+            {
+                "action": "read",
+                "tenant_id": tenant_id,
+                "conversation_id": conversation_id,
+                "wa_message_ids": wa_message_ids,
+            }
+        )
+    return {"statusCode": 200, "body": json.dumps({"status": "read"})}
 
 
 def handle_send_manual_message_request(

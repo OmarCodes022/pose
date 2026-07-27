@@ -345,6 +345,7 @@ describe('makeOutboundDispatchHandler', () => {
     const sentMessages: OutboundMessage[] = [];
     const reactions: { tenantId: string; conversationId: string; waMessageId: string; emoji: string; targetFromMe: boolean }[] = [];
     const forwards: { toPhoneNumber: string; content: ForwardContent }[] = [];
+    const reads: { tenantId: string; conversationId: string; waMessageIds: string[] }[] = [];
     const handle = makeOutboundDispatchHandler(
       async (tenantId, conversationId) => {
         calls.push(`typing:${tenantId}:${conversationId}`);
@@ -370,12 +371,16 @@ describe('makeOutboundDispatchHandler', () => {
         forwards.push({ toPhoneNumber, content });
         return { waMessageId: 'forward-wa1' };
       },
+      async (tenantId, conversationId, waMessageIds) => {
+        calls.push(`read:${conversationId}:${waMessageIds.join(',')}`);
+        reads.push({ tenantId, conversationId, waMessageIds });
+      },
       async (result) => {
         sendResults.push(result);
       },
       { sleep: async () => {}, random: () => 0 },
     );
-    return { calls, sendResults, sentMessages, reactions, forwards, handle };
+    return { calls, sendResults, sentMessages, reactions, forwards, reads, handle };
   }
 
   it('sends typing then the message for a send envelope, and publishes the send result', async () => {
@@ -476,6 +481,21 @@ describe('makeOutboundDispatchHandler', () => {
     await handle(envelope);
     expect(calls).toEqual(['forward:+33600000009:text:à transférer']);
     expect(forwards).toEqual([{ toPhoneNumber: '+33600000009', content: { kind: 'text', text: 'à transférer', mediaS3Key: undefined, latitude: undefined, longitude: undefined } }]);
+    expect(sendResults).toEqual([]);
+  });
+
+  it('marks messages read for a read envelope, without pacing and without a send-result', async () => {
+    const { calls, sendResults, reads, handle } = setup();
+    const envelope: OutboundEnvelope = {
+      action: 'read',
+      tenant_id: 't1',
+      conversation_id: 'c1',
+      wa_message_ids: ['wa-in-1', 'wa-in-2'],
+    };
+    await handle(envelope);
+    expect(calls).toEqual(['read:c1:wa-in-1,wa-in-2']);
+    expect(reads).toEqual([{ tenantId: 't1', conversationId: 'c1', waMessageIds: ['wa-in-1', 'wa-in-2'] }]);
+    // No send-result: a read receipt has no messages row of our own.
     expect(sendResults).toEqual([]);
   });
 

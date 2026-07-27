@@ -3,11 +3,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAudioPlayer } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import { Fragment, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Platform, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
+import type { ConversationSummary } from '../api/conversations';
+import { markConversationRead } from '../api/read';
 import { fetchTenantSettings } from '../api/tenant';
 import { requestMediaUploadUrl, uploadMediaFile } from '../api/media';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
@@ -97,6 +99,22 @@ function formatMessageTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+}
+
+// A run of messages ends (and its time footer shows) when the next message is
+// from a different author or arrives more than this long after. WhatsApp uses a
+// similar ~5-minute grouping window.
+const RUN_GAP_MS = 5 * 60 * 1000;
+
+// The very first unread message, WhatsApp-style: the unread ones are the last
+// `unreadCount` inbound (customer) messages, so the oldest of those is where the
+// "unread messages" divider sits. Returns null when nothing is unread.
+function firstUnreadMessageId(messages: ConversationMessage[], unreadCount: number): string | null {
+  if (unreadCount <= 0) return null;
+  const inbound = messages.filter((m) => m.author === 'customer');
+  if (inbound.length === 0) return null;
+  const first = inbound[Math.max(0, inbound.length - unreadCount)];
+  return first?.message_id ?? null;
 }
 
 // A one-line summary of a message, used by the reply-quote preview (composer)
@@ -277,6 +295,27 @@ export function ConversationScreen() {
 
   const keyboardVisible = useKeyboardVisible();
 
+  // The unread count is owned by the inbox list; read it once from that query's
+  // cache so opening a thread can jump to the first unread message. Captured at
+  // mount so marking-read (which clears the badge) doesn't retroactively change
+  // where we scrolled to.
+  const [initialUnread] = useState(() => {
+    const list = queryClient.getQueryData<ConversationSummary[]>(['conversations']);
+    return list?.find((c) => c.conversation_id === conversationId)?.unread_count ?? 0;
+  });
+
+  // Initial-scroll + follow-on-poll machinery. `scrollRef` drives the ScrollView;
+  // `didInitialScroll` guards the one-time open scroll; `unreadDividerY` is the
+  // divider's y once laid out; `nearBottom` tracks whether the user is pinned to
+  // the latest so new polled messages only auto-follow when they haven't scrolled
+  // up. `prevCount` remembers the message count between polls.
+  const scrollRef = useRef<ScrollView>(null);
+  const didInitialScroll = useRef(false);
+  const unreadDividerY = useRef<number | null>(null);
+  const nearBottom = useRef(true);
+  const prevCount = useRef(0);
+  const markedRef = useRef<string | null>(null);
+
   const queryKey = ['conversation', conversationId];
   const { data, isLoading, isError } = useQuery({
     queryKey,
@@ -292,6 +331,35 @@ export function ConversationScreen() {
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client), refetchOnWindowFocus: true });
   const aiGloballyPaused = tenant?.ai_globally_paused ?? false;
   const customerId = data?.customer_id;
+  const messageCount = data?.messages.length ?? 0;
+
+  // Mark the thread read once its data has loaded, then refresh the inbox so its
+  // unread badge and "Unread" filter clear immediately (WhatsApp mark-on-open).
+  // Guarded per conversationId so re-renders/polls don't re-POST.
+  useEffect(() => {
+    if (!data) return;
+    if (markedRef.current === conversationId) return;
+    markedRef.current = conversationId;
+    void markConversationRead(client, conversationId)
+      .then(() => queryClient.invalidateQueries({ queryKey: ['conversations'] }))
+      .catch(() => {
+        // A failed mark-read is non-fatal: the next open retries.
+      });
+  }, [data, conversationId, client, queryClient]);
+
+  // When new messages arrive via the poll, follow them to the bottom only if the
+  // user is already near it; if they've scrolled up (e.g. reading history), leave
+  // their position untouched. Skips the first data render so the open scroll wins.
+  useEffect(() => {
+    if (!didInitialScroll.current) {
+      prevCount.current = messageCount;
+      return;
+    }
+    if (messageCount > prevCount.current && nearBottom.current) {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }
+    prevCount.current = messageCount;
+  }, [messageCount]);
 
   const header = (
     <ConversationHeader
@@ -335,6 +403,35 @@ export function ConversationScreen() {
 
   const q = searchQuery.trim().toLowerCase();
   const visibleMessages = q ? data.messages.filter((m) => (m.content ?? '').toLowerCase().includes(q)) : data.messages;
+  // The first unread message (WhatsApp-style divider anchor). Suppressed while
+  // searching, where dividers are hidden and the list is a filtered subset.
+  const firstUnreadId = searchOpen ? null : firstUnreadMessageId(data.messages, initialUnread);
+
+  // On first content layout, jump to the first unread message (divider at the
+  // top of the viewport) if there is one, otherwise to the newest message. The
+  // divider may lay out before or after the content-size callback, so both paths
+  // perform the scroll, whichever runs first wins via `didInitialScroll`.
+  const runInitialScroll = () => {
+    if (didInitialScroll.current) return;
+    if (firstUnreadId) {
+      if (unreadDividerY.current == null) return; // wait for the divider's layout
+      scrollRef.current?.scrollTo({ y: Math.max(0, unreadDividerY.current - 8), animated: false });
+      nearBottom.current = false;
+    } else {
+      scrollRef.current?.scrollToEnd({ animated: false });
+      nearBottom.current = true;
+    }
+    didInitialScroll.current = true;
+  };
+  const onUnreadDividerLayout = (e: LayoutChangeEvent) => {
+    unreadDividerY.current = e.nativeEvent.layout.y;
+    runInitialScroll();
+  };
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+  };
+
   // Reply-quotes reference the quoted message by its WhatsApp id; resolve to
   // the message in this thread so we can render a preview of what was quoted.
   const byWaId = new Map<string, ConversationMessage>();
@@ -362,7 +459,14 @@ export function ConversationScreen() {
       {header}
       <FlowProgress steps={data.flow_progress.steps} currentStep={data.flow_progress.current_step} completedSteps={data.flow_progress.completed_steps} />
       <AiStatusBar conversationId={conversationId} aiStatus={data.ai_status} globallyPaused={aiGloballyPaused} client={client} onChanged={invalidate} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}>
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 14, gap: 13 }}
+        onContentSizeChange={runInitialScroll}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+      >
         {visibleMessages.map((message, i) => {
           // A centered date pill precedes the first message of each new
           // calendar day (suppressed while searching, per design).
@@ -371,13 +475,21 @@ export function ConversationScreen() {
           // renders as a centered card (design: conversation-01).
           const isMissedCall = message.kind === 'system' && message.content === 'missed_call';
           const quoted = message.quoted_wa_message_id ? byWaId.get(message.quoted_wa_message_id) : undefined;
+          // The time footer prints only at the end of a run: the next message is
+          // from another author, arrives >5min later, or this is the last message.
+          const next = visibleMessages[i + 1];
+          const showTime =
+            !next ||
+            next.author !== message.author ||
+            new Date(next.sent_at).getTime() - new Date(message.sent_at).getTime() > RUN_GAP_MS;
           return (
             <Fragment key={message.message_id}>
               {showDay && <DateDivider label={dayLabel(message.sent_at)} />}
+              {firstUnreadId === message.message_id && <UnreadDivider onLayout={onUnreadDividerLayout} />}
               {isMissedCall ? (
                 <MissedCallCard sentAt={message.sent_at} />
               ) : (
-                <MessageBubble index={i} message={message} quoted={quoted} onOpenMenu={setMenuFor} />
+                <MessageBubble index={i} message={message} quoted={quoted} showTime={showTime} onOpenMenu={setMenuFor} />
               )}
             </Fragment>
           );
@@ -443,6 +555,19 @@ function DateDivider({ label }: { label: string }) {
   return (
     <View style={{ alignSelf: 'center', backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingVertical: 4, paddingHorizontal: 12 }}>
       <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.4, color: colors.t3 }}>{label}</Text>
+    </View>
+  );
+}
+
+// A full-width "unread messages" marker (WhatsApp-style), rendered just above
+// the first unread message so opening a thread lands there. onLayout reports its
+// y so the screen can scroll it to the top of the viewport.
+function UnreadDivider({ onLayout }: { onLayout: (e: LayoutChangeEvent) => void }) {
+  return (
+    <View onLayout={onLayout} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+      <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: colors.sage }}>Unread messages</Text>
+      <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
     </View>
   );
 }
@@ -710,7 +835,7 @@ function ComposeBar({
   );
 }
 
-function MessageBubble({ message, index, quoted, onOpenMenu }: { message: ConversationMessage; index: number; quoted?: ConversationMessage; onOpenMenu: (message: ConversationMessage) => void }) {
+function MessageBubble({ message, index, quoted, showTime, onOpenMenu }: { message: ConversationMessage; index: number; quoted?: ConversationMessage; showTime: boolean; onOpenMenu: (message: ConversationMessage) => void }) {
   const b = BUBBLE[message.author];
   const rightSide = b.align === 'flex-end';
   const isOwn = message.author !== 'customer';
@@ -760,16 +885,21 @@ function MessageBubble({ message, index, quoted, onOpenMenu }: { message: Conver
         )}
       </Pressable>
       {!deleted && <ReactionBadges reactions={message.reactions} align={b.align} />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
-        <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
-        {isOwn && !deleted && (
-          ticks.text === 'Failed' ? (
-            <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: ticks.color, marginLeft: 1 }}>{ticks.text}</Text>
-          ) : (
-            <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: ticks.color, lineHeight: 11, marginLeft: 1 }}>{ticks.text}</Text>
-          )
-        )}
-      </View>
+      {/* The time prints only at the end of a run (grouped, WhatsApp-style), but
+          delivery ticks stay on every own message, so the footer also shows for a
+          mid-run own message to carry its ticks. */}
+      {(showTime || (isOwn && !deleted)) && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
+          {showTime && <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>}
+          {isOwn && !deleted && (
+            ticks.text === 'Failed' ? (
+              <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: ticks.color, marginLeft: 1 }}>{ticks.text}</Text>
+            ) : (
+              <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: ticks.color, lineHeight: 11, marginLeft: 1 }}>{ticks.text}</Text>
+            )
+          )}
+        </View>
+      )}
     </FadeSlideIn>
   );
 }

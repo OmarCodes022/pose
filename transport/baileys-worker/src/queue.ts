@@ -128,12 +128,25 @@ export interface DeleteOutboundEnvelope {
   wa_message_id: string;
 }
 
+// B1 read receipt: the operator opened the chat in posé, so acknowledge the
+// customer's recent inbound messages on WhatsApp - this is what turns their
+// ticks blue. Carries the TARGET inbound wa ids to mark read; there is no
+// message row of our own here (nothing to send), so no message_id and no
+// send-result.
+export interface ReadOutboundEnvelope {
+  action: 'read';
+  tenant_id: string;
+  conversation_id: string;
+  wa_message_ids: string[];
+}
+
 export type OutboundEnvelope =
   | SendOutboundEnvelope
   | EditOutboundEnvelope
   | DeleteOutboundEnvelope
   | ReactOutboundEnvelope
-  | ForwardOutboundEnvelope;
+  | ForwardOutboundEnvelope
+  | ReadOutboundEnvelope;
 
 export interface SendResultEnvelope {
   tenant_id: string;

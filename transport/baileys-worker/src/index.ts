@@ -167,10 +167,18 @@ export function makeOutboundDispatchHandler(
     targetFromMe: boolean,
   ) => Promise<{ waMessageId: string }>,
   forwardMessage: (toPhoneNumber: string, content: ForwardContent) => Promise<{ waMessageId: string }>,
+  markMessagesRead: (tenantId: string, conversationId: string, waMessageIds: string[]) => Promise<void>,
   publishSendResult: (result: SendResultEnvelope) => Promise<void>,
   dispatchOptions: DispatchOptions = {},
 ): (envelope: OutboundEnvelope) => Promise<void> {
   return async (envelope) => {
+    if (envelope.action === 'read') {
+      // A read receipt is not a message send: no dispatch pacing and no
+      // publishSendResult (there is no messages row of our own here - these
+      // are the customer's inbound ids we are acknowledging).
+      await markMessagesRead(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_ids);
+      return;
+    }
     if (envelope.action === 'edit') {
       await editMessage(envelope.tenant_id, envelope.conversation_id, envelope.wa_message_id, envelope.text);
       return;
@@ -397,6 +405,7 @@ async function main(log: Logger): Promise<void> {
     (t, c, waMessageId) => transport!.deleteMessage(t, c, waMessageId),
     (t, c, waMessageId, emoji, targetFromMe) => transport!.reactToMessage(t, c, waMessageId, emoji, targetFromMe),
     (toPhoneNumber, content) => transport!.forwardMessage(toPhoneNumber, content),
+    (t, c, waMessageIds) => transport!.markMessagesRead(t, c, waMessageIds),
     (result) => queue.publishSendResult(result),
   );
 
