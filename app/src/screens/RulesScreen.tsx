@@ -1,13 +1,13 @@
-import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
-import { Entrance, PressableScale } from '../components/anim';
+import { Entrance } from '../components/anim';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { colors, fonts, radius } from '../theme';
-import { Header } from './ServicesScreen';
 
 // Booking rules (isRules), matched to the reference: a single rounded card
 // of rows — confirmation window, approval timeout, an "If you don't answer
@@ -28,7 +28,6 @@ const L = {
 } as const;
 
 export function RulesScreen() {
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -42,13 +41,13 @@ export function RulesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <Header title={L.title} onBack={() => navigation.goBack()} insetTop={insets.top} />
+        <ScreenHeader title={L.title} />
       </Entrance>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
         <Entrance>
           <View style={{ marginHorizontal: 18, marginTop: 16, marginBottom: 8, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-            <NumberRow label={L.conf_window} unit="min" value={data?.confirmation_window_min} onSave={(n) => save({ confirmation_window_min: n })} />
-            <NumberRow label={L.appr_timeout} unit="min" value={data?.approval_timeout_min} onSave={(n) => save({ approval_timeout_min: n })} />
+            <NumberRow label={L.conf_window} unit=" min" value={data?.confirmation_window_min} onSave={(n) => save({ confirmation_window_min: n })} />
+            <NumberRow label={L.appr_timeout} unit=" min" value={data?.approval_timeout_min} onSave={(n) => save({ approval_timeout_min: n })} />
             <BehaviorRow value={data?.approval_timeout_behavior} onSave={(b) => save({ approval_timeout_behavior: b })} />
             <NumberRow label={L.overbook} unit="×" value={data?.overbook_ratio} onSave={(n) => save({ overbook_ratio: n })} />
             <QuietHoursRow start={data?.quiet_hours?.start ?? ''} end={data?.quiet_hours?.end ?? ''} onSave={(start, end) => save({ quiet_hours: start && end ? { start, end } : null })} last />
@@ -68,7 +67,9 @@ const valueStyle = { fontSize: 13.5, fontFamily: fonts.body, color: colors.t2 } 
 
 // A single-line "label … value unit" row. The value is a borderless,
 // right-aligned input styled to read like the design's static text, so it
-// stays editable without a boxed field.
+// stays editable without a boxed field. `unit` is appended verbatim - the
+// design writes "45 min" (spaced) but "2×" (unspaced), so callers pass
+// the space when the design shows one.
 function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: string; value: number | undefined; onSave: (n: number) => void; last?: boolean }) {
   // Seed from the current value so a value already present on first render
   // (react-query cache) shows immediately - otherwise it stayed blank because
@@ -96,7 +97,7 @@ function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: 
               if (!Number.isNaN(n) && n !== value) onSave(n);
             }}
           />
-          <Text style={valueStyle}> {unit}</Text>
+          <Text style={valueStyle}>{unit}</Text>
         </View>
       </View>
     </RowShell>
@@ -108,28 +109,13 @@ const BEHAVIOR_OPTS = [
   { value: 'auto_approve', label: L.beh_auto },
 ] as const;
 
-// The design's timeout-behaviour picker: a field-coloured track whose
-// active segment is a cream (--tx) fill with near-black text — distinct
-// from the shared sage SegmentedControl, so it is drawn inline here.
+// The design's timeout-behaviour picker: the shared track-variant
+// segmented control (field-coloured track, cream active fill).
 function BehaviorRow({ value, onSave }: { value: 'hold' | 'auto_approve' | undefined; onSave: (b: 'hold' | 'auto_approve') => void }) {
   return (
     <RowShell>
       <Text style={[labelStyle, { marginBottom: 9 }]}>{L.timeout_beh}</Text>
-      <View style={{ flexDirection: 'row', backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: radius.lg, padding: 3, gap: 2 }}>
-        {BEHAVIOR_OPTS.map((opt) => {
-          const active = opt.value === value;
-          return (
-            <PressableScale
-              key={opt.value}
-              testID={`timeout-behavior-${opt.value}`}
-              onPress={() => onSave(opt.value)}
-              style={{ flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center', backgroundColor: active ? colors.tx : 'transparent' }}
-            >
-              <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: active ? colors.bg : colors.t2 }}>{opt.label}</Text>
-            </PressableScale>
-          );
-        })}
-      </View>
+      <SegmentedControl testIDPrefix="timeout-behavior" variant="track" options={BEHAVIOR_OPTS} value={value} onChange={onSave} />
     </RowShell>
   );
 }

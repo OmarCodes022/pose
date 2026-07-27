@@ -34,13 +34,13 @@ export function SmsSettingsScreen() {
             </View>
           </View>
           <Text style={{ fontFamily: fonts.serifMedium, fontSize: 24, marginTop: 16, color: colors.tx }}>{L.headline}</Text>
-          <Text style={{ fontSize: 13, color: colors.t3, marginTop: 6, fontFamily: fonts.bodySemibold }}>{L.status}</Text>
+          <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 6, fontFamily: fonts.body }}>{L.status}</Text>
         </FadeSlideIn>
 
         {/* Explainer (design's blue-dim callout). */}
         <FadeSlideIn delay={70} style={{ marginHorizontal: 18, marginTop: 24, flexDirection: 'row', gap: 11, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.blueDim, borderWidth: 1, borderColor: 'rgba(157,180,208,0.24)' }}>
           <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: colors.blue, marginTop: 4 }} />
-          <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>{L.desc}</Text>
+          <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18.75, fontFamily: fonts.body }}>{L.desc}</Text>
         </FadeSlideIn>
 
         {/* SMS number row (design layout, honest value while not connected). */}
@@ -52,7 +52,7 @@ export function SmsSettingsScreen() {
         </FadeSlideIn>
 
         <FadeSlideIn delay={150}>
-          <Text style={{ marginHorizontal: 18, marginTop: 16, fontSize: 12.5, color: colors.t3, lineHeight: 19, fontFamily: fonts.body }}>{L.note}</Text>
+          <Text style={{ marginHorizontal: 18, marginTop: 16, fontSize: 12.5, color: colors.t3, lineHeight: 18.75, fontFamily: fonts.body }}>{L.note}</Text>
         </FadeSlideIn>
       </ScrollView>
     </View>

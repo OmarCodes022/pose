@@ -8,9 +8,9 @@ import { createService, deleteService, fetchServices, updateService, type Servic
 import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
+import { ScreenHeader } from '../components/ScreenHeader';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
-import { Header } from './ServicesScreen';
 
 // Service create/edit form, ported 1:1 from the posé prototype (isServiceEdit
 // screen): a NAME & DESCRIPTION block with a per-language [FR] badge, a single
@@ -99,7 +99,7 @@ export function ServiceEditScreen() {
   if (serviceId && !existing) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-        <Header title={L.svc_edit} onBack={() => navigation.goBack()} insetTop={insets.top} />
+        <ScreenHeader title={L.svc_edit} />
         <View style={{ paddingVertical: 40, alignItems: 'center' }}>
           <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not find this service.</Text>
         </View>
@@ -213,10 +213,9 @@ function ServiceForm({
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <Header
+        <ScreenHeader
           title={existing ? L.svc_edit : L.svc_new}
           onBack={onBack}
-          insetTop={insets.top}
           right={
             <PressableScale
               testID="save-service-header"

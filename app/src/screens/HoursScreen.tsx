@@ -1,5 +1,3 @@
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
@@ -16,9 +14,8 @@ import {
 } from '../api/availability';
 import { useApiClient } from '../api/useApiClient';
 import { Entrance, PressableScale } from '../components/anim';
-import type { SettingsStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
-import { Header } from './ServicesScreen';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { colors, em, fonts, label as labelStyle, radius } from '../theme';
 
 // Availability (isHours), in the posé dark visual language: a WEEKLY HOURS
 // block (one row per day → time-range pills, or an italic "Closed") and an
@@ -78,10 +75,7 @@ function toApiTime(value: string): string | null {
   return `${String(hours).padStart(2, '0')}:${match[2]}:00`;
 }
 
-type Nav = NativeStackNavigationProp<SettingsStackParamList, 'Hours'>;
-
 export function HoursScreen() {
-  const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -97,7 +91,7 @@ export function HoursScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <Header title={L.set_hours} onBack={() => navigation.goBack()} insetTop={insets.top} />
+        <ScreenHeader title={L.set_hours} />
       </Entrance>
       {isLoading ? (
         <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>
@@ -587,7 +581,7 @@ function KindChip({ label, active, onPress }: { label: string; active: boolean; 
 
 function SectionLabel({ text, style }: { text: string; style?: object }) {
   return (
-    <Text style={{ paddingHorizontal: 18, paddingBottom: 6, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3, ...style }}>
+    <Text style={[labelStyle, { paddingHorizontal: 18, paddingBottom: 6, letterSpacing: em(11, 0.13) }, style]}>
       {text}
     </Text>
   );

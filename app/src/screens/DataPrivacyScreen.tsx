@@ -1,13 +1,12 @@
-import { useNavigation } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ScrollView, Share, Text, TextInput, View, Platform } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { fetchTenantExport, requestDataDeletion } from '../api/dataPrivacy';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
 import { FadeSlideIn, PressableScale } from '../components/anim';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { colors, fonts, radius } from '../theme';
 
 // Data & privacy (isPrivacy): a back header, the EU/RGPD note, and one
@@ -35,8 +34,6 @@ const L = {
 
 export function DataPrivacyScreen() {
   const client = useApiClient();
-  const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   const { signOut } = useAuth();
   const { data: settings } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
 
@@ -77,19 +74,13 @@ export function DataPrivacyScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      {/* Back header */}
-      <View style={{ paddingTop: insets.top + 8, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
-        </PressableScale>
-        <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.set_privacy}</Text>
-      </View>
+      <ScreenHeader title={L.set_privacy} />
 
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         {/* EU / RGPD note */}
         <FadeSlideIn delay={0} style={{ marginHorizontal: 18, marginTop: 18, flexDirection: 'row', gap: 11, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
           <View style={{ width: 9, height: 9, borderRadius: radius.round, backgroundColor: colors.blue, marginTop: 4 }} />
-          <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 19, fontFamily: fonts.body }}>{L.privacy_eu}</Text>
+          <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18.75, fontFamily: fonts.body }}>{L.privacy_eu}</Text>
         </FadeSlideIn>
 
         {/* Retention + export + delete - one grouped card, matching the reference */}

@@ -1,5 +1,3 @@
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
@@ -7,9 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createFlowStep, deleteFlowStep, fetchFlowSteps, updateFlowStep, type FlowStep } from '../api/flow';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
-import type { SettingsStackParamList } from '../navigation/types';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { colors, fonts, radius } from '../theme';
-import { Header } from './ServicesScreen';
 
 // Conversation flow (isFlow), matched 1:1 to the reference: an ordered list
 // of step cards (drag handle · numbered Spectral badge · label +
@@ -40,10 +37,7 @@ function labelFor(key: string): string {
   return FLOW_LABELS[key] ?? key;
 }
 
-type Nav = NativeStackNavigationProp<SettingsStackParamList, 'FlowEditor'>;
-
 export function FlowEditorScreen() {
-  const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -59,7 +53,7 @@ export function FlowEditorScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <Header title={L.set_flow} onBack={() => navigation.goBack()} insetTop={insets.top} />
+        <ScreenHeader title={L.set_flow} />
       </Entrance>
       {isLoading ? (
         <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>

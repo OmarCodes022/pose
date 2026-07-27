@@ -46,17 +46,18 @@ export function AppLanguageScreen() {
       <ScreenHeader title={L.title} />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         <FadeSlideIn delay={0}>
-          <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18, fontFamily: fonts.body }}>{L.sub}</Text>
+          <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18.75, fontFamily: fonts.body }}>{L.sub}</Text>
         </FadeSlideIn>
-        <View style={{ marginHorizontal: 18, marginTop: 8, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
+        <View style={{ marginHorizontal: 18, marginTop: 8, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
           {LANGS.map((lang, i) => {
             const selected = lang.code === current;
             return (
               <FadeSlideIn key={lang.code} delay={60 + i * 45}>
                 <PressableScale
                   testID={`lang-${lang.code}`}
+                  accessibilityState={{ selected }}
                   onPress={() => void select(lang.code)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: selected ? colors.sageDim : 'transparent', borderBottomWidth: i < LANGS.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 15, backgroundColor: selected ? colors.sageDim : 'transparent', borderBottomWidth: 1, borderBottomColor: colors.line }}
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{lang.label}</Text>

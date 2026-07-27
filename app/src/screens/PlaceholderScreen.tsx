@@ -1,32 +1,18 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { Entrance } from '../components/anim';
+import { colors, fonts, text } from '../theme';
 
-interface PlaceholderScreenProps {
-  title: string;
-}
-
-export function PlaceholderScreen({ title }: PlaceholderScreenProps) {
+// A stub screen for routes whose real screen has not been built yet,
+// dressed in the posé tokens so it never breaks the app's look. Currently
+// unmounted (every settings route has a real screen); kept for future
+// scaffolding.
+export function PlaceholderScreen({ title }: { title: string }) {
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>{title}</Text>
-      <Text style={styles.subtitle}>Coming soon</Text>
+    <View style={{ flex: 1, backgroundColor: colors.s0, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <Entrance style={{ alignItems: 'center' }}>
+        <Text style={{ fontFamily: fonts.serifMedium, fontSize: text.statusTitle, color: colors.tx, marginBottom: 8 }}>{title}</Text>
+        <Text style={{ fontSize: text.buttonSm, color: colors.t3, fontFamily: fonts.body }}>Coming soon</Text>
+      </Entrance>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#666666',
-  },
-});
