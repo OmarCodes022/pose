@@ -14,6 +14,7 @@ DB connection and SQS senders.
 import json
 import logging
 import os
+import uuid
 from typing import Any
 
 import boto3
@@ -216,11 +217,16 @@ def _outbound_queue_sender() -> OutboundSender:
     queue_url = os.environ["OUTBOUND_QUEUE_URL"]
 
     def send(envelope: dict[str, Any]) -> None:
+        # FIFO queue: MessageGroupId keeps per-conversation ordering. Dedup is
+        # per-send (fresh uuid) because each envelope is a distinct intentional
+        # action. Keying dedup on message_id previously collapsed a reaction and
+        # its removal (same message, <5min apart) into one and silently dropped
+        # the removal; read envelopes also carry no message_id at all (KeyError).
         sqs.send_message(
             QueueUrl=queue_url,
             MessageBody=json.dumps(envelope),
             MessageGroupId=envelope["conversation_id"],
-            MessageDeduplicationId=envelope["message_id"],
+            MessageDeduplicationId=str(uuid.uuid4()),
         )
 
     return send
