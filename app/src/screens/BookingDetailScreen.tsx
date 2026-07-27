@@ -9,7 +9,8 @@ import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, SheetUp } from '../components/anim';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
-import { colors, fonts } from '../theme';
+import { colors, em, fonts } from '../theme';
+import { isPastSlot } from '../utils/bookingDisplay';
 
 // Booking detail, ported from the posé booking sheet (bkOpen): the design
 // presents it as a bottom sheet that slides up over a scrim, not a full
@@ -26,6 +27,12 @@ const L = {
   reschedule: 'Reschedule',
   cancel: 'Cancel booking',
   today: 'Today',
+  st_confirmed: 'Confirmed',
+  st_tentative: 'Tentative',
+  st_awaiting: 'Awaiting',
+  st_completed: 'Completed',
+  st_noshow: 'No-show',
+  st_cancelled: 'Cancelled',
 } as const;
 
 // "when" line, ported from the design's `bkWhen = today + ' · ' + time`:
@@ -43,14 +50,20 @@ function whenLabel(startsAt: string): string {
   return `${dayPart} · ${timeFmt.format(start)}`;
 }
 
-// Booking state -> pill label + accent. Awaiting covers every
-// pre-confirmation state the flow can produce.
+// Booking state -> pill label + accent, ported from the prototype's
+// booking-sheet map: confirmed [sage, sage-dim], tentative [amber, s2],
+// awaiting [amber, amber-dim], anything else the muted [t2, s2] fallback.
+// Tentative covers every client-side hold; Awaiting is specifically the
+// provider-approval state. Labels are the design's st_* strings.
+const TENTATIVE_STATES = ['tentative', 'awaiting_customer_confirmation', 'rescheduled_pending'];
+
 function statusFor(state: string): { label: string; color: string; bg: string } {
-  if (state === 'confirmed') return { label: 'Confirmed', color: colors.sage, bg: colors.sageDim };
-  if (state.startsWith('cancelled')) return { label: 'Cancelled', color: colors.danger, bg: 'rgba(229,143,130,0.14)' };
-  if (state === 'tentative' || state.startsWith('awaiting') || state.startsWith('confirmation_pending'))
-    return { label: 'Awaiting', color: colors.amber, bg: colors.amberDim };
-  return { label: state, color: colors.t2, bg: colors.s2 };
+  if (state === 'confirmed') return { label: L.st_confirmed, color: colors.sage, bg: colors.sageDim };
+  if (state === 'confirmation_pending_approval') return { label: L.st_awaiting, color: colors.amber, bg: colors.amberDim };
+  if (TENTATIVE_STATES.includes(state)) return { label: L.st_tentative, color: colors.amber, bg: colors.s2 };
+  if (state === 'completed') return { label: L.st_completed, color: colors.t2, bg: colors.s2 };
+  if (state === 'no_show') return { label: L.st_noshow, color: colors.t2, bg: colors.s2 };
+  return { label: L.st_cancelled, color: colors.t2, bg: colors.s2 };
 }
 
 export function BookingDetailScreen() {
@@ -88,7 +101,14 @@ export function BookingDetailScreen() {
 
   const status = statusFor(data.state);
   const isCancelled = data.state.startsWith('cancelled');
-  const canConfirm = !isCancelled && data.state !== 'confirmed';
+  // Completed / no-show / cancelled are final outcomes: nothing to
+  // confirm or cancel any more.
+  const isFinal = isCancelled || data.state === 'completed' || data.state === 'no_show';
+  // The design's bkCanConfirm (state !== confirmed), narrowed for real
+  // data: only a live hold can be confirmed - a slot that already ended
+  // cannot (reschedule it instead).
+  const isHold = data.state === 'confirmation_pending_approval' || TENTATIVE_STATES.includes(data.state);
+  const canConfirm = isHold && !isPastSlot(data.ends_at);
   const onChanged = () => void queryClient.invalidateQueries({ queryKey });
 
   return (
@@ -117,6 +137,7 @@ export function BookingDetailScreen() {
           customerName={data.customer_name}
           canConfirm={canConfirm}
           isCancelled={isCancelled}
+          isFinal={isFinal}
           client={client}
           onChanged={onChanged}
         />
@@ -148,6 +169,7 @@ function BookingActions({
   customerName,
   canConfirm,
   isCancelled,
+  isFinal,
   client,
   onChanged,
 }: {
@@ -158,6 +180,7 @@ function BookingActions({
   customerName: string | null;
   canConfirm: boolean;
   isCancelled: boolean;
+  isFinal: boolean;
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
@@ -200,7 +223,7 @@ function BookingActions({
         disabled={isCancelled}
         onPress={() => navigation.navigate('NewBooking', { initialDate: startsAt.slice(0, 10) })}
       />
-      {!isCancelled && (
+      {!isFinal && (
         <PressableScale onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'cancelled_manual' }))} disabled={isSubmitting} style={styles.cancelBtn}>
           <Text style={styles.cancelText}>{L.cancel}</Text>
         </PressableScale>
@@ -282,7 +305,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontSize: 12.5,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 0.5,
+    letterSpacing: em(12.5, 0.04),
     textTransform: 'uppercase',
     color: colors.t3,
   },
@@ -294,7 +317,7 @@ const styles = StyleSheet.create({
   pillText: {
     fontSize: 11,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 0.33,
+    letterSpacing: em(11, 0.03),
     textTransform: 'uppercase',
   },
   name: {
@@ -318,9 +341,12 @@ const styles = StyleSheet.create({
     marginTop: 16,
     gap: 9,
   },
+  // Design: the chat/contact row sits 10px under Confirm (16 above it,
+  // 9 between the rows below) - the container gap covers 9, this the +1.
   actionRow: {
     flexDirection: 'row',
     gap: 9,
+    marginTop: 1,
   },
   primaryBtn: {
     paddingVertical: 13,

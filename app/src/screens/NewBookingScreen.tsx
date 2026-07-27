@@ -10,13 +10,13 @@ import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, ScrIn } from '../components/anim';
 import type { CalendarStackParamList } from '../navigation/types';
-import { colors, fonts } from '../theme';
+import { colors, em, fonts } from '../theme';
 
 // posé new-booking screen (screens/newBooking.html), ported 1:1: a back
 // header, Service and Customer fields, a Date/Time row, the "manual
 // bookings skip the AI flow" note, and a sage Create button. All data is
 // the real API (customer search, services, createBooking); the provider
-// is never blocked by the AI flow — this goes straight to a confirmed
+// is never blocked by the AI flow - this goes straight to a confirmed
 // booking.
 const L = {
   new_booking: 'New booking',
@@ -220,6 +220,7 @@ const styles = StyleSheet.create({
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingBottom: 3, // design back button: padding-bottom 3
   },
   backGlyph: {
     fontSize: 27,
@@ -240,7 +241,7 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 11,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 0.55,
+    letterSpacing: em(11, 0.05),
     textTransform: 'uppercase',
     color: colors.t3,
     marginBottom: 6,
@@ -326,7 +327,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: fonts.body,
     color: colors.t2,
-    lineHeight: 18,
+    lineHeight: 18.125, // design line-height 1.45 on 12.5px
   },
   error: {
     fontSize: 14,

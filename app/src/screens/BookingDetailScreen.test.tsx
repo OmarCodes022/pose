@@ -152,6 +152,56 @@ describe('BookingDetailScreen', () => {
     expect(screen.queryByText('Cancel booking')).toBeNull();
   });
 
+  it('labels a client-side hold Tentative and offers Confirm while the slot is still live', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(
+      baseBooking({ state: 'awaiting_customer_confirmation', starts_at: '2036-03-05T09:00:00Z', ends_at: '2036-03-05T09:30:00Z' }),
+    );
+
+    await renderBookingDetail();
+
+    await waitFor(() => expect(screen.getByText('Tentative')).toBeTruthy());
+    expect(screen.getByText('Confirm booking')).toBeTruthy();
+  });
+
+  it('labels the provider-approval state Awaiting', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(
+      baseBooking({ state: 'confirmation_pending_approval', starts_at: '2036-03-05T09:00:00Z', ends_at: '2036-03-05T09:30:00Z' }),
+    );
+
+    await renderBookingDetail();
+
+    await waitFor(() => expect(screen.getByText('Awaiting')).toBeTruthy());
+  });
+
+  it('does not offer Confirm for a hold whose slot has already ended', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(
+      baseBooking({ state: 'tentative', starts_at: '2020-03-05T09:00:00Z', ends_at: '2020-03-05T09:30:00Z' }),
+    );
+
+    await renderBookingDetail();
+
+    await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+    expect(screen.queryByText('Confirm booking')).toBeNull();
+  });
+
+  it('shows a completed booking as a final outcome: no Confirm, no Cancel', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking({ state: 'completed' }));
+
+    await renderBookingDetail();
+
+    await waitFor(() => expect(screen.getByText('Completed')).toBeTruthy());
+    expect(screen.queryByText('Confirm booking')).toBeNull();
+    expect(screen.queryByText('Cancel booking')).toBeNull();
+  });
+
+  it('labels a cancelled booking with the muted Cancelled pill', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking({ state: 'cancelled_manual' }));
+
+    await renderBookingDetail();
+
+    await waitFor(() => expect(screen.getByText('Cancelled')).toBeTruthy());
+  });
+
   it('Reschedule routes to the New booking flow seeded with the slot date', async () => {
     (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
 
