@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable } from 'react-native';
-import { colors } from '../../theme';
+import { colors, shadows } from '../../theme';
 
 // The posé pill switch, animated. The web prototype swaps justify-content +
 // track colour instantly; here the knob eases across (translateX) and the
@@ -82,6 +82,7 @@ export function AnimatedToggle({
           height: knobSize,
           borderRadius: knobSize / 2,
           backgroundColor: knobColor,
+          boxShadow: shadows.knob,
           transform: [{ translateX: p.interpolate({ inputRange: [0, 1], outputRange: [0, travel] }) }],
         }}
       />
