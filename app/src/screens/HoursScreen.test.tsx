@@ -201,6 +201,100 @@ describe('HoursScreen', () => {
     expect(updateRule).not.toHaveBeenCalled();
   });
 
+  it('Edit all applies the chosen interval to every weekday (clears old rules, creates 7 days)', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [
+        { rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null },
+        { rule_id: 'r2', weekday: 2, start_time: '10:00:00', end_time: '16:00:00', service_id: null },
+      ],
+      exceptions: [],
+    });
+    (createRule as jest.Mock).mockResolvedValue({});
+    (deleteRule as jest.Mock).mockResolvedValue(undefined);
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Edit all days'));
+    });
+    // Warns that it overwrites everything.
+    expect(screen.getByText('This overwrites the hours on every day of the week.')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('All days interval 1 start'), '08:00');
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('All days interval 1 end'), '20:00');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save all days'));
+    });
+
+    // Both pre-existing rules are cleared first.
+    await waitFor(() => expect(deleteRule).toHaveBeenCalledWith(expect.anything(), 'r1'));
+    expect(deleteRule).toHaveBeenCalledWith(expect.anything(), 'r2');
+    // Then the one interval is created for each of the 7 weekdays (0-6).
+    await waitFor(() => expect(createRule).toHaveBeenCalledTimes(7));
+    for (let weekday = 0; weekday < 7; weekday++) {
+      expect(createRule).toHaveBeenCalledWith(expect.anything(), { weekday, start_time: '08:00:00', end_time: '20:00:00' });
+    }
+  });
+
+  it('Set all closed clears every weekday rule and creates none', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [
+        { rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null },
+        { rule_id: 'r2', weekday: 5, start_time: '10:00:00', end_time: '16:00:00', service_id: null },
+      ],
+      exceptions: [],
+    });
+    (createRule as jest.Mock).mockResolvedValue({});
+    (deleteRule as jest.Mock).mockResolvedValue(undefined);
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Edit all days'));
+    });
+    // Remove the seeded interval so the day set is empty -> "Set all closed".
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Remove All days interval 1'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Set all closed'));
+    });
+
+    await waitFor(() => expect(deleteRule).toHaveBeenCalledWith(expect.anything(), 'r1'));
+    expect(deleteRule).toHaveBeenCalledWith(expect.anything(), 'r2');
+    expect(createRule).not.toHaveBeenCalled();
+  });
+
+  it('Edit all rejects an invalid time without touching the API', async () => {
+    (fetchAvailability as jest.Mock).mockResolvedValue({
+      weekly_rules: [{ rule_id: 'r1', weekday: 0, start_time: '09:00:00', end_time: '18:00:00', service_id: null }],
+      exceptions: [],
+    });
+
+    await renderHours();
+
+    await waitFor(() => expect(screen.getByText('Monday')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Edit all days'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('All days interval 1 start'), '99:99');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save all days'));
+    });
+
+    await waitFor(() => expect(screen.getByText('Use a valid 24h time like 09:00.')).toBeTruthy());
+    expect(deleteRule).not.toHaveBeenCalled();
+    expect(createRule).not.toHaveBeenCalled();
+  });
+
   it('deletes an existing exception via its delete control', async () => {
     (fetchAvailability as jest.Mock).mockResolvedValue({
       weekly_rules: [],
