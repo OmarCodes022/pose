@@ -33,6 +33,11 @@ export interface TenantSettings {
   access_info: string | null;
   share_address_on_confirm: boolean;
   address_visibility: 'private' | 'public';
+  // Flat AI-personality fields (a parallel backend workstream adds the
+  // matching tenant columns). Optional: absent from responses and PATCHes
+  // 4xx until that lands - callers save optimistically and roll back.
+  tone?: string | null;
+  msg_len?: string | null;
 }
 
 export type TenantSettingsUpdate = Partial<TenantSettings>;

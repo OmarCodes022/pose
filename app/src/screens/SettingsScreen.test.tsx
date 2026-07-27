@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
+import type { Service } from '../api/services';
 import type { TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
@@ -12,6 +13,8 @@ import { SettingsScreen } from './SettingsScreen';
 jest.mock('../api/useApiClient');
 jest.mock('../auth/AuthContext');
 
+// A tenant with an address and one active service = the AI is NOT blocked,
+// so the kill-switch renders as a toggle by default.
 function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings {
   return {
     business_name: 'Studio Test',
@@ -29,10 +32,26 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
-    business_address: null,
+    business_address: '12 rue des Lilas, 75011 Paris',
     access_info: null,
     share_address_on_confirm: false,
     address_visibility: 'private',
+    ...overrides,
+  };
+}
+
+function service(overrides: Partial<Service> = {}): Service {
+  return {
+    service_id: 's1',
+    name: 'Massage suédois',
+    labels: { fr: { name: 'Massage suédois', desc: '' } },
+    duration_min: 60,
+    buffer_min: 15,
+    price_min: 70,
+    price_max: null,
+    ai_notes: null,
+    active: true,
+    sort_order: 1,
     ...overrides,
   };
 }
@@ -49,10 +68,15 @@ afterEach(() => {
   activeQueryClient = undefined;
 });
 
-function mockClient(settings: TenantSettings = tenantSettings(), patch: jest.Mock = jest.fn().mockResolvedValue(settings)) {
+function mockClient(
+  settings: TenantSettings = tenantSettings(),
+  patch: jest.Mock = jest.fn().mockResolvedValue(settings),
+  services: Service[] = [service()],
+) {
   const get = jest.fn((path: string) => {
     if (path === '/tenant') return Promise.resolve(settings);
     if (path === '/wa-session') return Promise.resolve({ phone_number: null, status: 'linked', last_seen_at: null, qr_code: null, pairing_code: null });
+    if (path.startsWith('/services')) return Promise.resolve({ services });
     return Promise.resolve({});
   });
   (useApiClient as jest.Mock).mockReturnValue({ get, post: jest.fn(), patch, delete: jest.fn() });
@@ -81,6 +105,7 @@ function renderSettingsHome() {
           <Stack.Screen name="FlowEditor" component={probe('flow')} />
           <Stack.Screen name="DataPrivacy" component={probe('privacy')} />
           <Stack.Screen name="WhatsAppStatus" component={probe('whatsapp')} />
+          <Stack.Screen name="Address" component={probe('address')} />
         </Stack.Navigator>
       </NavigationContainer>
     </QueryClientProvider>,
@@ -179,6 +204,63 @@ describe('SettingsScreen', () => {
     });
 
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/tenant', { ai_globally_paused: true }));
+  });
+
+  it('shows the danger AI-unavailable row instead of the toggle when there is no active service', async () => {
+    mockClient(tenantSettings(), undefined, [service({ active: false })]);
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('AI unavailable')).toBeTruthy());
+    expect(screen.getByText(/Your AI needs at least one service and your address/)).toBeTruthy();
+    expect(screen.queryByTestId('ai-kill-switch')).toBeNull();
+    expect(screen.queryByText('AI kill switch')).toBeNull();
+  });
+
+  it('Finish setup routes to Services when services are the gap', async () => {
+    mockClient(tenantSettings(), undefined, []);
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByTestId('ai-finish-setup')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('ai-finish-setup'));
+    });
+    await waitFor(() => expect(screen.getByText('probe:services')).toBeTruthy());
+  });
+
+  it('Finish setup routes to Address when the address is the gap', async () => {
+    mockClient(tenantSettings({ business_address: null }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByTestId('ai-finish-setup')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('ai-finish-setup'));
+    });
+    await waitFor(() => expect(screen.getByText('probe:address')).toBeTruthy());
+  });
+
+  it('keeps the toggle when setup is complete', async () => {
+    mockClient();
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByTestId('ai-kill-switch')).toBeTruthy());
+    expect(screen.queryByText('AI unavailable')).toBeNull();
+    expect(screen.queryByTestId('ai-finish-setup')).toBeNull();
+  });
+
+  it('address row subtitle reflects the private sharing choice', async () => {
+    mockClient(tenantSettings({ address_visibility: 'private' }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('Sent only after a client confirms')).toBeTruthy());
+    expect(screen.queryByText('Shared on request by the AI')).toBeNull();
+  });
+
+  it('address row subtitle reflects the public sharing choice', async () => {
+    mockClient(tenantSettings({ address_visibility: 'public' }));
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('Shared on request by the AI')).toBeTruthy());
+    expect(screen.queryByText('Sent only after a client confirms')).toBeNull();
   });
 
   it('shows the studio role and city as the profile subtitle from real data', async () => {

@@ -78,12 +78,15 @@ describe('ServicesScreen', () => {
     await waitFor(() => expect(screen.getByText('Inactive')).toBeTruthy());
   });
 
-  it('shows the empty state when there are no services', async () => {
+  it('shows the blocked-AI danger card when there are no services', async () => {
     (fetchServices as jest.Mock).mockResolvedValue([]);
 
     await renderServices();
 
-    await waitFor(() => expect(screen.getByText('No services yet.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('No services yet')).toBeTruthy());
+    expect(screen.getByText(/Your AI needs at least one service and your address/)).toBeTruthy();
+    // The add affordance stays reachable so the gap can be fixed in place.
+    expect(screen.getByText('Add service')).toBeTruthy();
   });
 
   it('shows an error state when the request fails', async () => {

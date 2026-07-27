@@ -1,25 +1,31 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Platform, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import { Entrance, PressableScale } from '../components/anim';
+import { ScreenHeader } from '../components/ScreenHeader';
 import type { SettingsStackParamList } from '../navigation/types';
-import { colors, fonts } from '../theme';
+import { colors, fonts, radius } from '../theme';
 
 // Services list, ported 1:1 from the posé prototype (isServices screen):
 // a tinted-dot row per service with name + "duration · price" meta and an
-// Active/Inactive tag, plus a dashed "Add service" affordance. SPEC.md
-// 10.5: inactive services stay visible (deactivating is the "delete") so a
-// provider can reactivate one. All copy is the design's English strings;
-// all data is the real /services API.
+// Active/Inactive tag, plus a "+ Add service" affordance. When the list is
+// empty the design's danger card explains that the AI stays off without at
+// least one service (part of the blocked-AI gate). SPEC.md 10.5: inactive
+// services stay visible (deactivating is the "delete") so a provider can
+// reactivate one. All copy is the design's English strings; all data is
+// the real /services API.
 const L = {
   set_services: 'Services',
   add_service: 'Add service',
   svc_active: 'Active',
   svc_inactive: 'Inactive',
+  svc_empty_title: 'No services yet',
+  ai_blocked_why:
+    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
 } as const;
 
 // The design cycles four hues down the list; we key off list order so a
@@ -59,7 +65,7 @@ export function ServicesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <Header title={L.set_services} onBack={() => navigation.goBack()} insetTop={insets.top} />
+        <ScreenHeader title={L.set_services} />
       </Entrance>
       <ScrollView contentContainerStyle={{ paddingBottom: 20 + insets.bottom }} showsVerticalScrollIndicator={false}>
         {isLoading ? (
@@ -71,8 +77,24 @@ export function ServicesScreen() {
             <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load services.</Text>
           </Entrance>
         ) : services.length === 0 ? (
-          <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t3, fontFamily: fonts.body }}>No services yet.</Text>
+          // The design's blocked-AI empty state: a danger card naming the gap
+          // and its consequence (prototype noServices card).
+          <Entrance
+            style={{
+              marginTop: 16,
+              marginHorizontal: 18,
+              marginBottom: 4,
+              padding: 15,
+              borderRadius: radius.card,
+              backgroundColor: 'rgba(229,143,130,0.1)',
+              borderWidth: 1,
+              borderColor: 'rgba(229,143,130,0.3)',
+            }}
+          >
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.svc_empty_title}</Text>
+            <Text style={{ fontSize: 12.5, color: colors.t2, lineHeight: 18.75, marginTop: 5, fontFamily: fonts.body }}>
+              {L.ai_blocked_why}
+            </Text>
           </Entrance>
         ) : (
           <View style={{ paddingVertical: 6 }}>
@@ -144,31 +166,3 @@ function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINT
   );
 }
 
-// Shared sub-screen header: a sage back chevron and a bold title, over the
-// notch. Native headers are hidden app-wide, so every screen draws its own.
-export function Header({ title, onBack, insetTop, right }: { title: string; onBack: () => void; insetTop: number; right?: React.ReactNode }) {
-  return (
-    <View
-      style={{
-        paddingTop: insetTop + 8,
-        paddingBottom: 10,
-        paddingHorizontal: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: colors.s0,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.line,
-      }}
-    >
-      <PressableScale onPress={onBack} testID="header-back" activeScale={0.86} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-        {/* Design uses a left arrow on Android, a chevron elsewhere (backIcon: android?'←':'‹'). */}
-        <Text style={{ fontSize: 27, color: colors.sage, marginTop: Platform.OS === 'android' ? -1 : -3 }}>
-          {Platform.OS === 'android' ? '←' : '‹'}
-        </Text>
-      </PressableScale>
-      <Text style={{ flex: 1, fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{title}</Text>
-      {right}
-    </View>
-  );
-}

@@ -257,11 +257,15 @@ export function WhatsAppStatusScreen() {
   // screen reopen that lost local state - re-mint for the SAME number
   // rather than silently falling back to QR (the "refresh does nothing
   // useful" half of the bug). Only prefill an empty field so it never
-  // fights the provider's own typing.
-  const rememberedNumber = data?.phone_number;
-  useEffect(() => {
-    if (rememberedNumber) setPhoneNumber((p) => (p.length === 0 ? rememberedNumber : p));
-  }, [rememberedNumber]);
+  // fights the provider's own typing. Adopted during render when the
+  // server value changes (the React "adjust state on prop change"
+  // pattern) instead of a setState-in-effect.
+  const rememberedNumber = data?.phone_number ?? null;
+  const [prevRemembered, setPrevRemembered] = useState<string | null>(null);
+  if (rememberedNumber !== prevRemembered) {
+    setPrevRemembered(rememberedNumber);
+    if (rememberedNumber && phoneNumber.length === 0) setPhoneNumber(rememberedNumber);
+  }
 
   const handleLink = useCallback(async () => {
     setIsLinking(true);
@@ -277,10 +281,16 @@ export function WhatsAppStatusScreen() {
     }
   }, [client, queryClient, phoneNumber]);
 
-  const frame = (children: ReactNode) => (
+  // The design's hero top padding differs per view: 26px for the status
+  // heroes (waNotLink / waDiscView), 22px for the scan-to-link view.
+  const frame = (children: ReactNode, topPad = 26) => (
     <View style={styles.screen}>
       <Header insets={insets} />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.body, { paddingTop: topPad }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <ScreenIn>{children}</ScreenIn>
       </ScrollView>
     </View>
@@ -329,6 +339,7 @@ export function WhatsAppStatusScreen() {
           <Text style={styles.saveText}>Save</Text>
         </PressableScale>
       </View>,
+      22,
     );
   }
 
@@ -454,7 +465,6 @@ const styles = StyleSheet.create({
   },
   body: {
     paddingHorizontal: 18,
-    paddingTop: 26,
     paddingBottom: 32,
   },
   center: {

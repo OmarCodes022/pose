@@ -3,10 +3,12 @@ import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../theme';
 
-// The posé bottom tab bar, ported 1:1 from the prototype: a --s2 bar
-// with a top hairline, three CSS-drawn icons (active --sage / inactive
-// --t3), and the iOS/Android home indicator. Replaces React Navigation's
-// default bar via the Tab.Navigator `tabBar` prop.
+// The posé bottom tab bar, ported 1:1 from the prototype: a --s2 bar with
+// a top hairline and three CSS-drawn 22px icons (active --sage / inactive
+// --t3) over 10.5px labels. The prototype also draws a home-indicator bar,
+// but that is device chrome - the README says to use the platform's own -
+// so here the safe-area inset provides that space instead. Replaces React
+// Navigation's default bar via the Tab.Navigator `tabBar` prop.
 const LABELS: Record<string, string> = { InboxStack: 'Inbox', Calendar: 'Calendar', Settings: 'Settings' };
 
 function InboxIcon({ color }: { color: string }) {
@@ -56,6 +58,9 @@ export function PoseTabBar({ state, navigation }: BottomTabBarProps) {
           return (
             <Pressable
               key={route.key}
+              testID={`tab-${route.name}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
               onPress={() => {
                 const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!active && !event.defaultPrevented) navigation.navigate(route.name);
@@ -67,9 +72,6 @@ export function PoseTabBar({ state, navigation }: BottomTabBarProps) {
             </Pressable>
           );
         })}
-      </View>
-      <View style={{ alignItems: 'center', marginTop: 5 }}>
-        <View style={{ width: 128, height: 5, borderRadius: 3, backgroundColor: 'rgba(240,232,214,0.5)' }} />
       </View>
     </View>
   );

@@ -62,8 +62,12 @@ function renderAddress() {
   );
 }
 
+function selectedOf(testID: string): boolean | undefined {
+  return screen.getByTestId(testID).props.accessibilityState?.selected;
+}
+
 describe('AddressScreen', () => {
-  it('renders the address fields and share toggle', async () => {
+  it('renders the address fields and both radio cards with the design copy', async () => {
     (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
 
     await renderAddress();
@@ -71,57 +75,79 @@ describe('AddressScreen', () => {
     await waitFor(() => expect(screen.getByDisplayValue('12 rue des Lilas')).toBeTruthy());
     expect(screen.getByText('Studio address')).toBeTruthy();
     expect(screen.getByText('Access notes')).toBeTruthy();
-    expect(screen.getByText('Share only after confirmation')).toBeTruthy();
+    expect(screen.getByText('Who can get your address')).toBeTruthy();
+    expect(screen.getByText('Private · after confirmation')).toBeTruthy();
+    expect(screen.getByText('Public · AI shares on request')).toBeTruthy();
+    expect(screen.getByText(/Hidden until a client confirms/)).toBeTruthy();
+    expect(screen.getByText(/The AI gives it to anyone who asks/)).toBeTruthy();
   });
 
-  it('toggling share saves share_address_on_confirm', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ share_address_on_confirm: false }));
-    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
-
-    await renderAddress();
-
-    await waitFor(() => expect(screen.getByTestId('share-address-toggle')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('share-address-toggle'));
-    });
-
-    await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { share_address_on_confirm: true }));
-  });
-
-  it('defaults to Private mode: shows the share toggle and the private explainer', async () => {
+  it('marks the Private card selected when address_visibility is private', async () => {
     (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'private' }));
 
     await renderAddress();
 
-    await waitFor(() => expect(screen.getByTestId('address-visibility-private')).toBeTruthy());
-    expect(screen.getByTestId('share-address-toggle')).toBeTruthy();
-    expect(screen.getByText(/Your address stays hidden until a client confirms/)).toBeTruthy();
-    expect(screen.queryByText(/can share your address anytime/)).toBeNull();
+    await waitFor(() => expect(selectedOf('addr-mode-private')).toBe(true));
+    expect(selectedOf('addr-mode-public')).toBe(false);
   });
 
-  it('Public mode hides the share toggle and shows the public explainer', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'public' }));
-
-    await renderAddress();
-
-    await waitFor(() => expect(screen.getByText(/can share your address anytime/)).toBeTruthy());
-    expect(screen.queryByTestId('share-address-toggle')).toBeNull();
-    expect(screen.queryByText(/Your address stays hidden until a client confirms/)).toBeNull();
-  });
-
-  it('selecting Public saves address_visibility, and the studio address stays editable in both modes', async () => {
+  it('tapping Public writes the one flag and flips the selection optimistically', async () => {
     (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'private' }));
     (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'public' }));
 
     await renderAddress();
+    await waitFor(() => expect(selectedOf('addr-mode-private')).toBe(true));
 
-    // Studio address is editable in Private mode.
-    await waitFor(() => expect(screen.getByDisplayValue('12 rue des Lilas')).toBeTruthy());
-
+    // After the save, the invalidated tenant query refetches - serve the
+    // post-save server state so the re-sync confirms (not clobbers) the flip.
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'public' }));
     await act(async () => {
-      fireEvent.press(screen.getByTestId('address-visibility-public'));
+      fireEvent.press(screen.getByTestId('addr-mode-public'));
     });
 
     await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { address_visibility: 'public' }));
+    await waitFor(() => expect(selectedOf('addr-mode-public')).toBe(true));
+    expect(selectedOf('addr-mode-private')).toBe(false);
+  });
+
+  it('rolls the radio back when the save fails', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ address_visibility: 'private' }));
+    (updateTenantSettings as jest.Mock).mockRejectedValue(new Error('nope'));
+
+    await renderAddress();
+    await waitFor(() => expect(selectedOf('addr-mode-private')).toBe(true));
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('addr-mode-public'));
+    });
+
+    await waitFor(() => expect(selectedOf('addr-mode-private')).toBe(true));
+    expect(selectedOf('addr-mode-public')).toBe(false);
+  });
+
+  it('shows the blocked-AI danger card when no address is set', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ business_address: null }));
+
+    await renderAddress();
+
+    await waitFor(() => expect(screen.getByText('No address yet')).toBeTruthy());
+    expect(screen.getByText(/Your AI needs at least one service and your address/)).toBeTruthy();
+  });
+
+  it('saves the studio address on end editing', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
+    (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ business_address: '5 rue Oberkampf' }));
+
+    await renderAddress();
+    await waitFor(() => expect(screen.getByDisplayValue('12 rue des Lilas')).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.changeText(screen.getByDisplayValue('12 rue des Lilas'), '5 rue Oberkampf');
+    });
+    await act(async () => {
+      fireEvent(screen.getByDisplayValue('5 rue Oberkampf'), 'endEditing');
+    });
+
+    await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { business_address: '5 rue Oberkampf' }));
   });
 });

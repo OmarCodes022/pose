@@ -165,7 +165,7 @@ describe('TenantSettingsScreen', () => {
     expect(screen.getByText('One or two lines. Best for quick booking replies.')).toBeTruthy();
   });
 
-  it('picking a tone saves ai_personality with the new tone', async () => {
+  it('picking a tone saves the flat tenant field `tone`', async () => {
     (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
     (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
 
@@ -176,15 +176,11 @@ describe('TenantSettingsScreen', () => {
       fireEvent.press(screen.getByTestId('tone-direct'));
     });
 
-    await waitFor(() =>
-      expect(updateTenantSettings).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ ai_personality: expect.objectContaining({ tone: 'direct' }) }),
-      ),
-    );
+    await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { tone: 'direct' }));
+    expect(screen.getByTestId('tone-direct').props.accessibilityState?.selected).toBe(true);
   });
 
-  it('picking a message length saves ai_personality and updates the hint', async () => {
+  it('picking a message length saves the flat tenant field `msg_len` and updates the hint', async () => {
     (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
     (updateTenantSettings as jest.Mock).mockResolvedValue(baseSettings());
 
@@ -195,13 +191,50 @@ describe('TenantSettingsScreen', () => {
       fireEvent.press(screen.getByTestId('length-detailed'));
     });
 
-    await waitFor(() =>
-      expect(updateTenantSettings).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ ai_personality: expect.objectContaining({ length: 'detailed' }) }),
-      ),
-    );
+    await waitFor(() => expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), { msg_len: 'detailed' }));
     expect(screen.getByText('Fuller answers for prices, prep and policies.')).toBeTruthy();
+  });
+
+  it('rolls the tone picker back when the save fails (backend not landed yet)', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
+    (updateTenantSettings as jest.Mock).mockRejectedValue(new Error('422'));
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('tone-direct')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('tone-direct'));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('tone-warm').props.accessibilityState?.selected).toBe(true));
+    expect(screen.getByTestId('tone-direct').props.accessibilityState?.selected).toBe(false);
+  });
+
+  it('rolls the length picker back when the save fails and restores the hint', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(baseSettings({ ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }));
+    (updateTenantSettings as jest.Mock).mockRejectedValue(new Error('422'));
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('length-detailed')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('length-detailed'));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('length-short').props.accessibilityState?.selected).toBe(true));
+    expect(screen.getByText('One or two lines. Best for quick booking replies.')).toBeTruthy();
+  });
+
+  it('prefers the flat tone/msg_len fields over ai_personality when present', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(
+      baseSettings({ tone: 'neutral', msg_len: 'medium', ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true } }),
+    );
+
+    await renderTenantSettings();
+
+    await waitFor(() => expect(screen.getByTestId('tone-neutral').props.accessibilityState?.selected).toBe(true));
+    expect(screen.getByTestId('length-medium').props.accessibilityState?.selected).toBe(true);
+    expect(screen.getByText('A short paragraph when context helps.')).toBeTruthy();
   });
 
   it('handles null ai_personality without crashing', async () => {
