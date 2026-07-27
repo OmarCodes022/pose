@@ -4,13 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fetchServices } from '../api/services';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus, type WaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
 import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, em, fonts, label, radius, text } from '../theme';
 
 // Per-group entrance delays (ms) that reproduce the design's staggered
 // scrIn as the settings list mounts, top to bottom.
@@ -19,10 +20,12 @@ const STAGGER = 55;
 // Settings home, ported 1:1 from the posé prototype (isSettings screen):
 // eyebrow + serif title, a profile card, the app-language row, the AI
 // kill-switch card, and two grouped row-lists ("Your studio" and
-// "Connection & data") that navigate to the sub-screens. Rows whose
-// target screens do not exist yet (app language, booking rules, address,
-// SMS) render faithfully with a no-op press. All copy is the design's
-// English strings; all data is the real API (tenant settings, wa-session).
+// "Connection & data") that navigate to the sub-screens. While the AI is
+// blocked (no active service, or no address - derived from the tenant +
+// services queries) the kill-switch row becomes the design's danger
+// "AI unavailable" route row with a "Finish setup ›" action instead of a
+// toggle. All copy is the design's English strings; all data is the real
+// API (tenant settings, services, wa-session).
 
 const L = {
   settings: 'Settings',
@@ -39,6 +42,10 @@ const L = {
   app_language: 'App language',
   kill_switch: 'AI kill switch',
   kill_switch_sub: 'Pause the AI on every conversation',
+  ai_unavail: 'AI unavailable',
+  ai_blocked_cta: 'Finish setup',
+  ai_blocked_why:
+    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
   set_business: 'Your studio',
   set_services: 'Services',
   set_services_sub: 'Prices, durations, buffers',
@@ -52,6 +59,7 @@ const L = {
   set_rules_sub: 'Confirmation window, timeouts, overbooking',
   set_addr: 'Address & access',
   set_addr_sub: 'Sent only after a client confirms',
+  set_addr_sub_pub: 'Shared on request by the AI',
   set_connection: 'Connection & data',
   set_wa: 'WhatsApp',
   set_sms: 'SMS',
@@ -93,6 +101,7 @@ export function SettingsScreen() {
 
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
   const { data: wa } = useQuery({ queryKey: ['wa-session'], queryFn: () => fetchWaSessionStatus(client) });
+  const { data: services } = useQuery({ queryKey: ['services', 'all'], queryFn: () => fetchServices(client, true) });
   const [editingProfile, setEditingProfile] = useState(false);
 
   const businessName = tenant?.business_name ?? ' ';
@@ -102,15 +111,21 @@ export function SettingsScreen() {
   // "Role · City" from real data, falling back gracefully when either is null.
   const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || L.profile_placeholder;
 
+  // The blocked-AI gate (design: aiBlocked = noServices || noAddress).
+  // Active services only - inactive ones cannot be booked, so they do not
+  // unblock the AI. Each side is derived only once its query has resolved,
+  // so the danger row never flashes while loading.
+  const noServices = services !== undefined && !services.some((s) => s.active);
+  const noAddress = tenant !== undefined && !tenant.business_address?.trim();
+  const blockedTarget: 'Services' | 'Address' | null = noServices ? 'Services' : noAddress ? 'Address' : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 6, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
         {/* Header */}
         <FadeSlideIn delay={0} style={{ paddingHorizontal: 18, paddingBottom: 14 }}>
-          <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.76, textTransform: 'uppercase', color: colors.t3 }}>
-            {businessName}
-          </Text>
-          <Text style={{ fontFamily: fonts.serifMedium, fontSize: 31, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.settings}</Text>
+          <Text style={[label, { letterSpacing: em(text.label, 0.16) }]}>{businessName}</Text>
+          <Text style={{ fontFamily: fonts.serifMedium, fontSize: text.screenTitle, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.settings}</Text>
         </FadeSlideIn>
 
         {/* Profile card - tap to edit name / role / city */}
@@ -118,7 +133,7 @@ export function SettingsScreen() {
           <PressableScale
             testID="edit-profile"
             onPress={() => setEditingProfile(true)}
-            style={{ marginHorizontal: 18, marginBottom: 18, padding: 15, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 13 }}
+            style={{ marginHorizontal: 18, marginBottom: 18, padding: 15, borderRadius: radius.cardLg, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 13 }}
           >
             <View style={{ width: 50, height: 50, borderRadius: radius.round, backgroundColor: colors.clayDim, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontFamily: fonts.serifMedium, fontSize: 22, color: colors.clay }}>{avatarLetter}</Text>
@@ -143,10 +158,15 @@ export function SettingsScreen() {
           </Card>
         </FadeSlideIn>
 
-        {/* AI kill switch */}
+        {/* AI kill switch - or, while the AI is blocked, the danger route row */}
         {tenant && (
           <FadeSlideIn delay={STAGGER * 3}>
-            <KillSwitchCard client={client} tenant={tenant} />
+            <KillSwitchCard
+              client={client}
+              tenant={tenant}
+              blockedTarget={blockedTarget}
+              onFinishSetup={(target) => navigation.navigate(target)}
+            />
           </FadeSlideIn>
         )}
 
@@ -164,7 +184,13 @@ export function SettingsScreen() {
             <Divider />
             <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
             <Divider />
-            <Row onPress={() => navigation.navigate('Address')} icon={<PinIcon />} title={L.set_addr} sub={L.set_addr_sub} />
+            {/* Subtitle reflects the current address-sharing choice (design addrSubLabel). */}
+            <Row
+              onPress={() => navigation.navigate('Address')}
+              icon={<PinIcon />}
+              title={L.set_addr}
+              sub={tenant?.address_visibility === 'public' ? L.set_addr_sub_pub : L.set_addr_sub}
+            />
           </Card>
         </FadeSlideIn>
 
@@ -281,11 +307,28 @@ function ProfileEditSheet({
   );
 }
 
-function KillSwitchCard({ client, tenant }: { client: ReturnType<typeof useApiClient>; tenant: TenantSettings }) {
+// The AI kill-switch row. Normally a sage/amber icon + a toggle writing
+// ai_globally_paused; while the AI is blocked (setup incomplete) it becomes
+// the design's danger variant: "AI unavailable" title, the blocked-why
+// explainer, and a "Finish setup ›" route to the missing screen instead of
+// a toggle (prototype killRow* + pillAction).
+function KillSwitchCard({
+  client,
+  tenant,
+  blockedTarget,
+  onFinishSetup,
+}: {
+  client: ReturnType<typeof useApiClient>;
+  tenant: TenantSettings;
+  blockedTarget: 'Services' | 'Address' | null;
+  onFinishSetup: (target: 'Services' | 'Address') => void;
+}) {
   const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
-  const on = !tenant.ai_globally_paused;
-  const accent = on ? colors.sage : colors.amber;
+  const blocked = blockedTarget !== null;
+  const on = !tenant.ai_globally_paused && !blocked;
+  const accent = blocked ? colors.danger : on ? colors.sage : colors.amber;
+  const iconBg = blocked ? 'rgba(229,143,130,0.16)' : on ? 'rgba(168,198,160,0.18)' : 'rgba(226,192,138,0.18)';
 
   async function toggle() {
     setSubmitting(true);
@@ -299,23 +342,38 @@ function KillSwitchCard({ client, tenant }: { client: ReturnType<typeof useApiCl
 
   return (
     <View
-      style={{ marginHorizontal: 18, marginBottom: 20, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+      style={{ marginHorizontal: 18, marginBottom: 20, paddingVertical: 14, paddingHorizontal: 15, borderRadius: radius.cardLg, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
-      <View style={{ width: 38, height: 38, borderRadius: radius.lg, backgroundColor: on ? 'rgba(168,198,160,0.18)' : 'rgba(226,192,138,0.18)', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 38, height: 38, borderRadius: radius.chip, backgroundColor: iconBg, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 15, height: 15, borderRadius: 5, borderWidth: 2, borderColor: accent }} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.kill_switch}</Text>
-        <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, fontFamily: fonts.body }}>{L.kill_switch_sub}</Text>
+        <Text style={{ fontSize: text.bubble, fontFamily: fonts.bodyBold, color: blocked ? colors.danger : colors.tx }}>
+          {blocked ? L.ai_unavail : L.kill_switch}
+        </Text>
+        <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, lineHeight: 16.8, fontFamily: fonts.body }}>
+          {blocked ? L.ai_blocked_why : L.kill_switch_sub}
+        </Text>
       </View>
-      <AnimatedToggle testID="ai-kill-switch" value={on} onPress={() => void toggle()} disabled={submitting} />
+      {blocked ? (
+        <PressableScale
+          testID="ai-finish-setup"
+          onPress={() => onFinishSetup(blockedTarget)}
+          hitSlop={6}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+        >
+          <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.ai_blocked_cta} ›</Text>
+        </PressableScale>
+      ) : (
+        <AnimatedToggle testID="ai-kill-switch" value={on} onPress={() => void toggle()} disabled={submitting} />
+      )}
     </View>
   );
 }
 
 function Card({ children, style }: { children: ReactNode; style?: object }) {
   return (
-    <View style={[{ marginHorizontal: 18, borderRadius: radius.xxl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }, style]}>
+    <View style={[{ marginHorizontal: 18, borderRadius: radius.cardLg, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }, style]}>
       {children}
     </View>
   );
@@ -323,7 +381,7 @@ function Card({ children, style }: { children: ReactNode; style?: object }) {
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <Text style={{ paddingHorizontal: 22, paddingBottom: 8, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>
+    <Text style={[label, { paddingHorizontal: 22, paddingBottom: 8, letterSpacing: em(text.label, 0.13) }]}>
       {children}
     </Text>
   );
