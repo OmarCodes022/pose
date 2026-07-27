@@ -139,7 +139,7 @@ def fetch_conversation_detail(
 
     message_rows = conn.execute(
         "SELECT id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, "
-        "status, quoted_wa_message_id FROM messages "
+        "status, quoted_wa_message_id, edited FROM messages "
         "WHERE tenant_id = %s AND conversation_id = %s ORDER BY sent_at ASC",
         (tenant_id, conversation_id),
     ).fetchall()
@@ -171,8 +171,9 @@ def fetch_conversation_detail(
             "status": status,
             "quoted_wa_message_id": quoted_wa_message_id,
             "reactions": reactions_by_message.get(str(message_id), []),
+            "edited": bool(edited),
         }
-        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, status, quoted_wa_message_id in message_rows
+        for message_id, author, kind, content, sent_at, wa_message_id, deleted_at, media_s3_key, status, quoted_wa_message_id, edited in message_rows
     ]
 
     draft_row = conn.execute(
