@@ -86,9 +86,19 @@ export interface BaileysCallEvent {
 
 export type DownloadMedia = (raw: unknown) => Promise<{ bytes: Buffer; contentType: string } | null>;
 
+// A message key for a read receipt: WhatsApp threads the ack by remoteJid +
+// id. participant is only set in group chats; this is a 1:1 bot, so it stays
+// undefined.
+export interface BaileysReadKey {
+  remoteJid: string;
+  id: string;
+  participant: string | undefined;
+}
+
 export interface BaileysSocketLike {
   sendMessage(jid: string, content: BaileysSendContent, options?: BaileysSendOptions): Promise<{ key: { id?: string | null } } | undefined>;
   sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
+  readMessages(keys: BaileysReadKey[]): Promise<void>;
   requestPairingCode(phoneNumber: string): Promise<string>;
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
@@ -246,6 +256,19 @@ export class BaileysTransport implements Transport {
   async sendTyping(tenantId: string, conversationId: string): Promise<void> {
     const jid = await this.jidFor(tenantId, conversationId);
     await this.socket.sendPresenceUpdate('composing', jid);
+  }
+
+  async markMessagesRead(tenantId: string, conversationId: string, waMessageIds: string[]): Promise<void> {
+    // Nothing to ack (the producer only enqueues a read when there are inbound
+    // ids, but guard anyway so we never resolve a jid for an empty batch).
+    if (waMessageIds.length === 0) return;
+    const jid = await this.jidFor(tenantId, conversationId);
+    // 1:1 chat: participant is undefined; remoteJid + id identifies each message.
+    const keys: BaileysReadKey[] = waMessageIds.map((id) => ({ remoteJid: jid, id, participant: undefined }));
+    // A read receipt not landing is invisible from our side otherwise (no
+    // error, no send-result), so log the count + jid for CloudWatch.
+    this.logger.info('read receipt', { conversation_id: conversationId, jid, count: keys.length });
+    await this.socket.readMessages(keys);
   }
 
   async editMessage(tenantId: string, conversationId: string, waMessageId: string, newText: string): Promise<void> {

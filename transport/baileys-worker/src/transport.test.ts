@@ -14,6 +14,7 @@ class InMemoryTransport implements Transport {
   sent: OutboundMessage[] = [];
   reactions: { waMessageId: string; emoji: string; targetFromMe: boolean }[] = [];
   forwards: { toPhoneNumber: string; content: ForwardContent }[] = [];
+  reads: { conversationId: string; waMessageIds: string[] }[] = [];
   private inboundHandler?: (message: InboundMessage) => Promise<void>;
   private connectionHandler?: (event: ConnectionEvent) => Promise<void>;
   private qrHandler?: (event: QrCodeEvent) => Promise<void>;
@@ -34,6 +35,9 @@ class InMemoryTransport implements Transport {
   async forwardMessage(toPhoneNumber: string, content: ForwardContent) {
     this.forwards.push({ toPhoneNumber, content });
     return { waMessageId: `fwd-${this.forwards.length}` };
+  }
+  async markMessagesRead(_t: string, conversationId: string, waMessageIds: string[]) {
+    this.reads.push({ conversationId, waMessageIds });
   }
   onInboundMessage(handler: (message: InboundMessage) => Promise<void>) {
     this.inboundHandler = handler;
@@ -105,6 +109,12 @@ describe('Transport interface', () => {
     expect(fwd.waMessageId).toBe('fwd-1');
     expect(transport.reactions).toEqual([{ waMessageId: 'wa1', emoji: '❤️', targetFromMe: false }]);
     expect(transport.forwards).toEqual([{ toPhoneNumber: '+33600000009', content: { kind: 'text', text: 'hi' } }]);
+  });
+
+  it('records read receipts against the conversation', async () => {
+    const transport = new InMemoryTransport();
+    await transport.markMessagesRead('t1', 'c1', ['wa-in-1', 'wa-in-2']);
+    expect(transport.reads).toEqual([{ conversationId: 'c1', waMessageIds: ['wa-in-1', 'wa-in-2'] }]);
   });
 
   it('routes delivery-status updates and missed calls to their handlers', async () => {
