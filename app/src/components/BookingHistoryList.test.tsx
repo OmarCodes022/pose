@@ -9,6 +9,8 @@ const BOOKINGS: CustomerBooking[] = [
     starts_at: '2026-03-01T10:00:00Z',
     ends_at: '2026-03-01T10:30:00Z',
     state: 'completed',
+    price_min: 70,
+    price_max: 70,
   },
   {
     booking_id: 'b2',
@@ -16,6 +18,8 @@ const BOOKINGS: CustomerBooking[] = [
     starts_at: '2026-02-15T09:00:00Z',
     ends_at: '2026-02-15T09:30:00Z',
     state: 'no_show',
+    price_min: 80,
+    price_max: 80,
   },
 ];
 
@@ -51,5 +55,103 @@ describe('BookingHistoryList', () => {
 
     expect(screen.getByText('Completed')).toBeTruthy();
     expect(screen.getByText('No-show')).toBeTruthy();
+  });
+
+  it('shows the price for completed visits and a dash for no-shows', async () => {
+    await render(<BookingHistoryList bookings={BOOKINGS} />);
+
+    // Done visit: real price. No-show: no money changed hands.
+    expect(screen.getByText('70 €')).toBeTruthy();
+    expect(screen.getByText('–')).toBeTruthy();
+    expect(screen.queryByText('80 €')).toBeNull();
+  });
+
+  it('renders a price range when min and max differ', async () => {
+    await render(
+      <BookingHistoryList
+        bookings={[
+          {
+            booking_id: 'b3',
+            service_name: 'Duo',
+            starts_at: '2026-03-01T10:00:00Z',
+            ends_at: '2026-03-01T11:00:00Z',
+            state: 'completed',
+            price_min: 130,
+            price_max: 160,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('130–160 €')).toBeTruthy();
+  });
+
+  it('shows a dash when the API returns no price', async () => {
+    await render(
+      <BookingHistoryList
+        bookings={[
+          {
+            booking_id: 'b4',
+            service_name: 'Haircut',
+            starts_at: '2026-03-01T10:00:00Z',
+            ends_at: '2026-03-01T10:30:00Z',
+            state: 'completed',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('–')).toBeTruthy();
+  });
+
+  it('labels raw backend states through the shared buckets: future holds are Upcoming, expired is Cancelled', async () => {
+    await render(
+      <BookingHistoryList
+        bookings={[
+          {
+            booking_id: 'b5',
+            service_name: 'Massage',
+            starts_at: '2036-03-01T10:00:00Z',
+            ends_at: '2036-03-01T11:00:00Z',
+            state: 'awaiting_customer_confirmation',
+            price_min: 70,
+            price_max: 70,
+          },
+          {
+            booking_id: 'b6',
+            service_name: 'Massage',
+            starts_at: '2026-01-01T10:00:00Z',
+            ends_at: '2026-01-01T11:00:00Z',
+            state: 'expired',
+            price_min: 70,
+            price_max: 70,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Upcoming')).toBeTruthy();
+    expect(screen.getByText('Cancelled')).toBeTruthy();
+  });
+
+  it('never labels a past hold Upcoming: it degrades to Cancelled (hard rule)', async () => {
+    await render(
+      <BookingHistoryList
+        bookings={[
+          {
+            booking_id: 'b7',
+            service_name: 'Massage',
+            starts_at: '2020-01-01T10:00:00Z',
+            ends_at: '2020-01-01T11:00:00Z',
+            state: 'tentative',
+            price_min: 70,
+            price_max: 70,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.queryByText('Upcoming')).toBeNull();
+    expect(screen.getByText('Cancelled')).toBeTruthy();
   });
 });
