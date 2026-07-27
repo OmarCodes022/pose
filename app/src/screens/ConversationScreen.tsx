@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAudioPlayer } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { Fragment, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchConversationDetail, type ConversationDetail, type ConversationMessage } from '../api/conversationDetail';
@@ -790,20 +790,7 @@ function BubbleAction({ label, color, onPress, disabled }: { label: string; colo
 function MessageContent({ message }: { message: ConversationMessage }) {
   if (message.kind === 'image') {
     if (!message.media_url) return <MediaPlaceholder label="📷 Photo" caption={message.content} />;
-    const url = message.media_url;
-    return (
-      <View>
-        <Pressable onPress={() => void Linking.openURL(url)} accessibilityLabel="Open photo">
-          <Image
-            testID="message-image"
-            source={{ uri: url }}
-            style={{ width: 220, height: 220, borderRadius: 11, backgroundColor: colors.field }}
-            resizeMode="cover"
-          />
-        </Pressable>
-        {message.content ? <Text style={{ fontSize: 14.5, color: colors.tx, marginTop: 5, marginHorizontal: 6, marginBottom: 3, fontFamily: fonts.body }}>{message.content}</Text> : null}
-      </View>
-    );
+    return <ImageMessage url={message.media_url} caption={message.content} />;
   }
   if (message.kind === 'audio') {
     if (!message.media_url) return <MediaPlaceholder label="🎤 Voice note" caption={message.content} />;
@@ -823,6 +810,58 @@ function MessageContent({ message }: { message: ConversationMessage }) {
   }
   const text = message.kind === 'text' ? (message.content ?? '') : `[${message.kind} attachment]`;
   return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 21 }}>{text}</Text>;
+}
+
+// An inline image bubble. The presigned URL previews in the bubble at a
+// sensible max width; tapping opens a full-screen in-app viewer (a dark-scrim
+// Modal, tap to dismiss) rather than kicking the user out to a browser. A
+// failed load (e.g. an expired presign) falls back to the "📷 Photo"
+// placeholder so the bubble degrades gracefully instead of showing blank.
+const IMAGE_MAX_WIDTH = 240;
+
+function ImageMessage({ url, caption }: { url: string; caption: string | null }) {
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [viewerOpen, setViewerOpen] = useState(false);
+
+  if (failed) return <MediaPlaceholder label="📷 Photo" caption={caption} />;
+
+  return (
+    <View>
+      <Pressable onPress={() => setViewerOpen(true)} accessibilityLabel="Open photo">
+        <View style={{ width: IMAGE_MAX_WIDTH, aspectRatio: 1, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.field }}>
+          <Image
+            testID="message-image"
+            source={{ uri: url }}
+            style={{ width: '100%', height: '100%' }}
+            resizeMode="cover"
+            onLoadEnd={() => setLoading(false)}
+            onError={() => setFailed(true)}
+          />
+          {loading && (
+            <View style={{ ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator color={colors.sage} />
+            </View>
+          )}
+        </View>
+      </Pressable>
+      {caption ? <Text style={{ fontSize: 14.5, color: colors.tx, marginTop: 5, marginHorizontal: 6, marginBottom: 3, fontFamily: fonts.body }}>{caption}</Text> : null}
+      <Modal visible={viewerOpen} transparent animationType="fade" onRequestClose={() => setViewerOpen(false)}>
+        <Pressable
+          accessibilityLabel="Close photo"
+          onPress={() => setViewerOpen(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Image
+            testID="message-image-full"
+            source={{ uri: url }}
+            style={{ width: '100%', height: '100%' }}
+            resizeMode="contain"
+          />
+        </Pressable>
+      </Modal>
+    </View>
+  );
 }
 
 // A labelled stand-in for a media message whose file isn't available yet
