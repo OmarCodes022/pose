@@ -1,27 +1,27 @@
-import { useNavigation } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View, Platform } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings, type AiPersonality, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
+import { ScreenHeader } from '../components/ScreenHeader';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { colors, fonts, radius } from '../theme';
+import { colors, em, fonts, label, radius, text } from '../theme';
 
 // AI & languages, ported 1:1 from the posé prototype (isBehavior screen):
-// a back header, the read-only list of languages the AI speaks (with a
-// "Default" badge), and the personality group (tone + message length
-// segmented pickers with a length hint, plus tutoiement and emoji
-// toggles - all saving on tap via the tenant API). Booking
-// rules (confirmation window, timeouts, overbooking) and quiet hours are
-// a separate design screen that does not exist yet - see BACKEND GAPS.
-// All copy is the design's English strings; data is the real tenant API.
+// a back header, the list of languages the AI speaks (with a "Default"
+// badge; tapping a row makes it the default), and the personality group
+// (tone + message length segmented pickers with a length hint, plus
+// tutoiement and emoji toggles). Tone and length save through the flat
+// tenant fields `tone` / `msg_len` (a parallel backend workstream adds
+// the columns; until it lands the PATCH 4xxs and the picker rolls back).
+// Tutoiement/emoji keep saving via ai_personality. All copy is the
+// design's English strings; data is the real tenant API.
 
 const L = {
   set_ai: 'AI & languages',
   ai_langs_title: 'Languages the AI speaks',
-  ai_langs_sub: 'The AI never writes outside this list. Tap a language to make it the default.',
+  ai_langs_sub: 'The AI never writes outside this list. One is the default.',
   lang_default: 'Default',
   lang_add: 'Add a language',
   lang_add_title: 'Add a language',
@@ -31,7 +31,7 @@ const L = {
   personality: 'AI personality',
   tone: 'Tone',
   msg_length: 'Message length',
-  tutoiement: 'Use "tu" (informal)',
+  tutoiement: 'Use “tu” (informal)',
   use_emoji: 'Occasional emoji',
 } as const;
 
@@ -70,8 +70,6 @@ const LANG_LABELS: Record<string, string> = Object.fromEntries(SUPPORTED_LANGS.m
 
 export function TenantSettingsScreen() {
   const client = useApiClient();
-  const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   const queryClient = useQueryClient();
 
   const queryKey = ['tenant'];
@@ -79,13 +77,7 @@ export function TenantSettingsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      {/* Back header */}
-      <View style={{ paddingTop: insets.top + 8, paddingBottom: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 27, color: colors.sage, lineHeight: 30 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
-        </PressableScale>
-        <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.set_ai}</Text>
-      </View>
+      <ScreenHeader title={L.set_ai} />
 
       {isLoading ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -111,11 +103,11 @@ function BehaviorForm({
   client: ReturnType<typeof useApiClient>;
   onSaved: () => void;
 }) {
-  // Default to the design's shown baseline (Warm + Short) when the tenant has
-  // never set these, so the pickers aren't blank. Any later interaction
-  // persists the full personality (including these defaults) via persist().
-  const [tone, setTone] = useState(settings.ai_personality?.tone ?? 'warm');
-  const [length, setLength] = useState(settings.ai_personality?.length ?? 'short');
+  // Tone and length prefer the flat tenant fields, falling back to the
+  // legacy ai_personality values, then the design's shown baseline
+  // (Warm + Short) so the pickers are never blank.
+  const [tone, setTone] = useState(settings.tone ?? settings.ai_personality?.tone ?? 'warm');
+  const [length, setLength] = useState(settings.msg_len ?? settings.ai_personality?.length ?? 'short');
   const [tutoiement, setTutoiement] = useState(settings.ai_personality?.tutoiement ?? false);
   const [emoji, setEmoji] = useState(settings.ai_personality?.emoji ?? false);
 
@@ -171,6 +163,9 @@ function BehaviorForm({
 
   const available = SUPPORTED_LANGS.filter((l) => !langs.includes(l.code));
 
+  // Tutoiement/emoji persist through ai_personality (they already save).
+  // The current tone/length ride along so the JSONB replace never drops
+  // the values the agent still reads from there.
   async function persist(next: Partial<AiPersonality>) {
     const ai_personality: AiPersonality = { tone, length, tutoiement, emoji, ...next };
     try {
@@ -181,14 +176,19 @@ function BehaviorForm({
     }
   }
 
+  // Tone and length write the flat tenant fields (exact backend names:
+  // `tone`, `msg_len`) optimistically, rolling back on error - the PATCH
+  // is expected to 4xx until the parallel backend workstream lands.
   function pickTone(value: string) {
+    const previous = tone;
     setTone(value);
-    void persist({ tone: value });
+    updateTenantSettings(client, { tone: value }).then(onSaved, () => setTone(previous));
   }
 
   function pickLength(value: string) {
+    const previous = length;
     setLength(value);
-    void persist({ length: value });
+    updateTenantSettings(client, { msg_len: value }).then(onSaved, () => setLength(previous));
   }
 
   function toggleTutoiement() {
@@ -209,12 +209,12 @@ function BehaviorForm({
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
       {/* Languages */}
       <FadeSlideIn delay={0}>
-      <Text style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 4, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>
+      <Text style={[label, { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 4, letterSpacing: em(text.label, 0.13) }]}>
         {L.ai_langs_title}
       </Text>
-      <Text style={{ paddingHorizontal: 18, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18, fontFamily: fonts.body }}>{L.ai_langs_sub}</Text>
-      <View style={{ margin: 18, marginTop: 8, marginBottom: 20, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-        {langs.map((code, i) => {
+      <Text style={{ paddingHorizontal: 18, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18.125, fontFamily: fonts.body }}>{L.ai_langs_sub}</Text>
+      <View style={{ margin: 18, marginTop: 8, marginBottom: 20, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
+        {langs.map((code) => {
           const isDefault = code === defaultLang;
           const canRemove = langs.length > 1;
           return (
@@ -222,7 +222,7 @@ function BehaviorForm({
               key={code}
               testID={`lang-${code}`}
               onPress={() => setDefault(code)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: i < langs.length - 1 ? 1 : 0, borderBottomColor: colors.line }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.line }}
             >
               <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: colors.sageDim, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, color: colors.sage }}>{code.toUpperCase()}</Text>
@@ -251,7 +251,7 @@ function BehaviorForm({
           <PressableScale
             testID="lang-add"
             onPress={() => setAdding(true)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, paddingHorizontal: 15, borderTopWidth: 1, borderTopColor: colors.line }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 13, paddingHorizontal: 15 }}
           >
             <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: colors.sageDim, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 18, lineHeight: 20, color: colors.sage }}>+</Text>
@@ -266,14 +266,14 @@ function BehaviorForm({
 
       {/* Personality */}
       <FadeSlideIn delay={70}>
-      <Text style={{ paddingHorizontal: 18, paddingBottom: 8, fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 1.43, textTransform: 'uppercase', color: colors.t3 }}>{L.personality}</Text>
-      <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
+      <Text style={[label, { paddingHorizontal: 18, paddingBottom: 8, letterSpacing: em(text.label, 0.13) }]}>{L.personality}</Text>
+      <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
         <PickerBlock label={L.tone}>
           <SegmentedControl testIDPrefix="tone" options={TONE_OPTS} value={tone} onChange={pickTone} />
         </PickerBlock>
         <PickerBlock label={L.msg_length}>
           <SegmentedControl testIDPrefix="length" options={LENGTH_OPTS} value={length} onChange={pickLength} />
-          <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 17, marginTop: 9, fontFamily: fonts.body }}>{lengthHint}</Text>
+          <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 16.675, marginTop: 9, fontFamily: fonts.body }}>{lengthHint}</Text>
         </PickerBlock>
         <ToggleRow testID="tutoiement-toggle" label={L.tutoiement} value={tutoiement} onPress={toggleTutoiement} />
         <ToggleRow testID="emoji-toggle" label={L.use_emoji} value={emoji} onPress={toggleEmoji} last />
