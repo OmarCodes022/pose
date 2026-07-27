@@ -38,10 +38,16 @@ _PATCHABLE_FIELDS = {
     # so nothing that still writes it breaks; it no longer drives behavior.
     "share_address_on_confirm",
     "address_visibility",
+    "tone",
+    "msg_len",
 }
 _JSONB_FIELDS = {"languages", "quiet_hours", "ai_personality"}
 _APPROVAL_TIMEOUT_BEHAVIORS = {"hold", "auto_approve"}
 _ADDRESS_VISIBILITIES = {"private", "public"}
+# The posé behavior screen's segmented pickers - exact value sets from the
+# prototype (state.tone / state.msgLen and their toneOpts / lengthOpts).
+_TONES = {"warm", "neutral", "direct"}
+_MSG_LENS = {"short", "medium", "detailed"}
 
 
 def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any] | None:
@@ -49,7 +55,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "SELECT business_name, owner_name, role, city, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
         "quiet_hours, ai_personality, ai_globally_paused, "
-        "business_address, access_info, share_address_on_confirm, address_visibility FROM tenants WHERE id = %s",
+        "business_address, access_info, share_address_on_confirm, address_visibility, "
+        "tone, msg_len FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
     if row is None:
@@ -74,6 +81,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         access_info,
         share_address_on_confirm,
         address_visibility,
+        tone,
+        msg_len,
     ) = row
     return {
         "business_name": business_name,
@@ -95,6 +104,8 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "access_info": access_info,
         "share_address_on_confirm": share_address_on_confirm,
         "address_visibility": address_visibility,
+        "tone": tone,
+        "msg_len": msg_len,
     }
 
 
@@ -127,6 +138,10 @@ def handle_update_tenant_request(conn: psycopg.Connection, event: dict[str, Any]
         return {"statusCode": 400, "body": json.dumps({"error": "approval_timeout_behavior must be 'hold' or 'auto_approve'"})}
     if "address_visibility" in updates and updates["address_visibility"] not in _ADDRESS_VISIBILITIES:
         return {"statusCode": 400, "body": json.dumps({"error": "address_visibility must be 'private' or 'public'"})}
+    if "tone" in updates and updates["tone"] not in _TONES:
+        return {"statusCode": 400, "body": json.dumps({"error": "tone must be 'warm', 'neutral' or 'direct'"})}
+    if "msg_len" in updates and updates["msg_len"] not in _MSG_LENS:
+        return {"statusCode": 400, "body": json.dumps({"error": "msg_len must be 'short', 'medium' or 'detailed'"})}
 
     assignments = ", ".join(f"{field} = %s" for field in updates)
     values = [Jsonb(value) if field in _JSONB_FIELDS else value for field, value in updates.items()]
