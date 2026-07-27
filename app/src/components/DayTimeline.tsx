@@ -1,20 +1,25 @@
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
-import { colors, fonts, radius } from '../theme';
+import { colors, em, fonts, radius } from '../theme';
+import { calendarStateOf, type CalendarDisplayState } from '../utils/bookingDisplay';
 import { layoutDayTimeline, timelineHourRange, type DayAvailabilityHours } from '../utils/timelineLayout';
 import { PulseGlow } from './anim';
 
-// posé calendar day agenda (screens/today.html): a real timeline (not a
-// flat list) drawn on the design's hour grid — tentative bookings
-// visually distinct from confirmed, overlapping bookings stacked into
-// their own columns, an optional now-line when the day on screen is
+// posé calendar day agenda (prototype calendar screen, day mode): a real
+// timeline (not a flat list) drawn on the design's hour grid - tentative
+// bookings visually distinct from confirmed, overlapping bookings stacked
+// into their own columns, an optional now-line when the day on screen is
 // today. The layout math lives in utils/timelineLayout.ts so it stays
 // unit-testable without rendering; this file is pure presentation.
-// Design hour grid is 58px per row (screens/today.html: hour lines at
-// top:i*58), so a minute is 58/60px — keeps our real-duration blocks on
-// the exact grid the prototype draws.
+// Design hour grid is 58px per row (calHours: hour lines at top:i*58), so
+// a minute is 58/60px - keeps our real-duration blocks on the exact grid
+// the prototype draws. A block's height is its duration minus a 6px slot
+// gap (dayLayout: 60 min -> h 52, 90 -> 81, 45 -> 38), and blocks start
+// 8px right of the hour lines (lines at left 44, blocks at left 52).
 const PX_PER_MINUTE = 58 / 60;
 const HOUR_LABEL_WIDTH = 44;
+const BLOCK_INSET = 8;
+const BLOCK_GAP = 6;
 const MIN_BLOCK_HEIGHT = 34;
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -22,11 +27,11 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minu
 // Design copy (L.* English).
 const L = { now_label: 'now', empty: 'No bookings for this day.' } as const;
 
-// Booking-block styling per state, ported from the prototype's dayLayout
-// `S` map. Confirmed and awaiting carry a coloured left edge; tentative
-// is a dashed amber outline with no edge; anything else (cancelled,
-// completed, expired) falls back to a muted card.
-function blockStyle(state: string): ViewStyle {
+// Booking-block styling per display state, ported from the prototype's
+// dayLayout `S` map. Confirmed and awaiting carry a coloured left edge;
+// tentative is a dashed amber outline with no edge; cancelled (which past
+// tentative/awaiting slots degrade into) is a muted card.
+function blockStyle(state: CalendarDisplayState): ViewStyle {
   switch (state) {
     case 'confirmed':
       return { backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.32)', borderLeftWidth: 3, borderLeftColor: colors.sage };
@@ -34,7 +39,7 @@ function blockStyle(state: string): ViewStyle {
       return { backgroundColor: colors.amberDim, borderWidth: 1, borderColor: 'rgba(226,192,138,0.4)', borderLeftWidth: 3, borderLeftColor: colors.amber };
     case 'tentative':
       return { backgroundColor: colors.s1, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(226,192,138,0.7)' };
-    default:
+    case 'cancelled':
       return { backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 };
   }
 }
@@ -75,44 +80,48 @@ export function DayTimeline({
           {hours.map((hour) => (
             <View key={hour} style={[styles.hourLine, { top: (hour - startHour) * 60 * PX_PER_MINUTE }]} />
           ))}
-          {blocks.map((block) => {
-            const state = block.booking.state;
-            const isAwaiting = state === 'awaiting';
-            const widthPct = 100 / block.columnCount;
-            return (
-              <Pressable
-                key={block.booking.booking_id}
-                testID={`booking-${block.booking.booking_id}`}
-                accessibilityLabel={state}
-                onPress={() => onPressBooking(block.booking.booking_id)}
-                style={[
-                  styles.block,
-                  blockStyle(state),
-                  {
-                    top: (block.startMinutes - startHour * 60) * PX_PER_MINUTE,
-                    height: Math.max(block.durationMinutes * PX_PER_MINUTE, MIN_BLOCK_HEIGHT),
-                    left: `${block.column * widthPct}%`,
-                    width: `${widthPct}%`,
-                  },
-                ]}
-              >
-                <View style={styles.blockTimeRow}>
-                  {isAwaiting && (
-                    <PulseGlow duration={1600}>
-                      <View style={styles.pulseDot} />
-                    </PulseGlow>
-                  )}
-                  <Text style={styles.blockTime}>{timeFormatter.format(new Date(block.booking.starts_at))}</Text>
-                </View>
-                <Text style={styles.blockName} numberOfLines={1}>
-                  {block.booking.customer_name ?? 'Unknown'}
-                </Text>
-                <Text style={styles.blockService} numberOfLines={1}>
-                  {block.booking.service_name ?? 'Unknown service'}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {/* Blocks live in a layer inset 8px from the hour lines
+              (prototype: lines at left 44, blocks at left 52). */}
+          <View style={styles.blockLayer} pointerEvents="box-none">
+            {blocks.map((block) => {
+              const state = calendarStateOf(block.booking.state, block.booking.ends_at, now);
+              const isAwaiting = state === 'awaiting';
+              const widthPct = 100 / block.columnCount;
+              return (
+                <Pressable
+                  key={block.booking.booking_id}
+                  testID={`booking-${block.booking.booking_id}`}
+                  accessibilityLabel={state}
+                  onPress={() => onPressBooking(block.booking.booking_id)}
+                  style={[
+                    styles.block,
+                    blockStyle(state),
+                    {
+                      top: (block.startMinutes - startHour * 60) * PX_PER_MINUTE,
+                      height: Math.max(Math.round(block.durationMinutes * PX_PER_MINUTE) - BLOCK_GAP, MIN_BLOCK_HEIGHT),
+                      left: `${block.column * widthPct}%`,
+                      width: `${widthPct}%`,
+                    },
+                  ]}
+                >
+                  <View style={styles.blockTimeRow}>
+                    {isAwaiting && (
+                      <PulseGlow duration={1600}>
+                        <View style={styles.pulseDot} />
+                      </PulseGlow>
+                    )}
+                    <Text style={styles.blockTime}>{timeFormatter.format(new Date(block.booking.starts_at))}</Text>
+                  </View>
+                  <Text style={styles.blockName} numberOfLines={1}>
+                    {block.booking.customer_name ?? 'Unknown'}
+                  </Text>
+                  <Text style={styles.blockService} numberOfLines={1}>
+                    {block.booking.service_name ?? 'Unknown service'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           {showNow && (
             <View testID="now-line" style={[styles.nowLine, { top: nowTop }]}>
               <View style={styles.nowDot} />
@@ -161,6 +170,13 @@ const styles = StyleSheet.create({
     right: 0,
     height: 1,
     backgroundColor: colors.line,
+  },
+  blockLayer: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: BLOCK_INSET,
+    right: 0,
   },
   block: {
     position: 'absolute',
@@ -224,7 +240,7 @@ const styles = StyleSheet.create({
     top: -15,
     fontSize: 9,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 0.7,
+    letterSpacing: em(9, 0.08),
     textTransform: 'uppercase',
     color: colors.danger,
   },

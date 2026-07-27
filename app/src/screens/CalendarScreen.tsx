@@ -13,7 +13,8 @@ import { PressableScale, ScrIn } from '../components/anim';
 import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
 import type { CalendarStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, em, fonts, radius } from '../theme';
+import { calendarStateOf } from '../utils/bookingDisplay';
 import { dayAvailabilityHours, localDateKeyOf } from '../utils/timelineLayout';
 import { addDays, datesInWeek, mondayOfWeek, toDateKey } from '../utils/week';
 
@@ -25,7 +26,10 @@ import { addDays, datesInWeek, mondayOfWeek, toDateKey } from '../utils/week';
 // the design's.
 type ViewMode = 'day' | 'week';
 
-// Design copy (L.* English).
+// Design copy (L.* English). The prototype's legend has no cancelled
+// entry (its demo day never shows one); `exp_cancelled` is app copy in
+// the same voice, shown only when a cancelled block is on screen so the
+// legend explains every state shown.
 const L = {
   calendar: 'Calendar',
   cal_day: 'Day',
@@ -36,6 +40,7 @@ const L = {
   exp_confirmed: 'Confirmed - the client replied to confirm, so the slot is locked and the AI won’t give it away.',
   exp_tentative: 'Tentative - a slot the AI is holding while it waits for the client to confirm. It can still fall through.',
   exp_awaiting: 'Awaiting you - the AI needs your approval before it confirms this booking.',
+  exp_cancelled: 'Cancelled - this booking was called off or fell through, so the slot is free again.',
 } as const;
 
 const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
@@ -100,6 +105,10 @@ export function CalendarScreen() {
   }
 
   const step = viewMode === 'day' ? 1 : 7;
+  // Whether any block on screen renders as the muted cancelled bucket
+  // (real cancellations, or past holds degraded by the hard rule) - the
+  // legend then explains that state too.
+  const showsCancelled = (data ?? []).some((b) => calendarStateOf(b.state, b.ends_at) === 'cancelled');
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -155,7 +164,7 @@ export function CalendarScreen() {
             <WeekTimeline
               weekDates={datesInWeek(weekStart)}
               bookingsByDate={groupByLocalDate(data ?? [])}
-              selectedDate={selectedDate}
+              todayDate={todayKey}
               onPressBooking={goToBooking}
               onPressDay={goToDay}
             />
@@ -169,13 +178,17 @@ export function CalendarScreen() {
             </PressableScale>
           </View>
 
-          {/* Legend */}
+          {/* Legend. The three prototype rows are always present; the
+              cancelled row appears only while a cancelled/degraded block
+              is actually on screen, so the legend explains every state
+              shown without inventing a permanent fourth row. */}
           <View style={styles.legend}>
             <Text style={styles.legendTitle}>{L.states_title}</Text>
             <View style={{ gap: 12 }}>
               <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
               <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
               <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />
+              {showsCancelled && <LegendRow swatch={<View style={[styles.swatch, styles.swatchCancelled]} />} text={L.exp_cancelled} />}
             </View>
           </View>
         </ScrIn>
@@ -218,7 +231,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontSize: 11,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 1.76,
+    letterSpacing: em(11, 0.16),
     textTransform: 'uppercase',
     color: colors.t3,
   },
@@ -296,7 +309,7 @@ const styles = StyleSheet.create({
   todayPillText: {
     fontSize: 10.5,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 0.4,
+    letterSpacing: em(10.5, 0.04),
     textTransform: 'uppercase',
     color: colors.sage,
   },
@@ -333,11 +346,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemibold,
     color: colors.sage,
   },
+  // Design: margin 22px 18px 4px, padding 16, radius 16.
   legend: {
     marginHorizontal: 18,
     marginTop: 22,
+    marginBottom: 4,
     padding: 16,
-    borderRadius: radius.xxl,
+    borderRadius: radius.cardLg,
     backgroundColor: colors.s1,
     borderWidth: 1,
     borderColor: colors.line,
@@ -345,7 +360,7 @@ const styles = StyleSheet.create({
   legendTitle: {
     fontSize: 11,
     fontFamily: fonts.bodyBold,
-    letterSpacing: 1.43,
+    letterSpacing: em(11, 0.13),
     textTransform: 'uppercase',
     color: colors.t3,
     marginBottom: 12,
@@ -359,7 +374,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: fonts.body,
     color: colors.t2,
-    lineHeight: 19,
+    lineHeight: 18.75, // design line-height 1.5 on 12.5px
   },
   swatch: {
     width: 13,
@@ -382,5 +397,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.amberDim,
     borderLeftWidth: 3,
     borderLeftColor: colors.amber,
+  },
+  // Matches the muted cancelled block/chip (s1 + line2 border).
+  swatchCancelled: {
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line2,
   },
 });
