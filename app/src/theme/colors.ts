@@ -7,7 +7,7 @@ export const colors = {
   s0: '#1B1915',
   s1: '#232019',
   s2: '#2C2820',
-  s3: 'rgba(55,50,39,0.06)', // --s3: #37322710 (6% alpha)
+  s3: '#37322710', // 8-digit hex verbatim from :root; near-invisible track fill (toggles, progress bar)
   field: '#100F0C',
 
   line: 'rgba(240,232,214,0.08)',
@@ -26,6 +26,10 @@ export const colors = {
   blue: '#9DB4D0',
   blueDim: 'rgba(157,180,208,0.14)',
   danger: '#E58F82',
+  // The danger surface tint has no :root variable; the prototype writes it
+  // inline (README, Colour section) as these two values.
+  dangerDim: 'rgba(229,143,130,0.12)',
+  dangerBorder: 'rgba(229,143,130,0.32)',
 
   // Incidental values used inline in the prototype.
   linkHover: '#c6dcbf',
