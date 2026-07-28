@@ -1,15 +1,16 @@
+import { useTranslation } from 'react-i18next';
 import { Text, View } from 'react-native';
 import { HandsetGlyph } from '../Glyphs';
 import { colors, fonts } from '../../theme';
-import { formatMessageTime, THREAD_COPY } from './meta';
+import { formatMessageTime } from './meta';
 
 export type CallDirection = 'missed' | 'incoming' | 'outgoing';
 
 // Direction -> tint + copy (design: callAccent/callDim/callTitle).
-const CALL: Record<CallDirection, { accent: string; dim: string; title: string }> = {
-  missed: { accent: colors.danger, dim: 'rgba(229,143,130,0.14)', title: THREAD_COPY.call_missed },
-  incoming: { accent: colors.sage, dim: colors.sageDim, title: THREAD_COPY.call_incoming },
-  outgoing: { accent: colors.blue, dim: colors.blueDim, title: THREAD_COPY.call_outgoing },
+const CALL: Record<CallDirection, { accent: string; dim: string; titleKey: string }> = {
+  missed: { accent: colors.danger, dim: 'rgba(229,143,130,0.14)', titleKey: 'call_missed' },
+  incoming: { accent: colors.sage, dim: colors.sageDim, titleKey: 'call_incoming' },
+  outgoing: { accent: colors.blue, dim: colors.blueDim, titleKey: 'call_outgoing' },
 };
 
 // Our system rows carry the direction in `content` ('missed_call' today;
@@ -24,6 +25,7 @@ export function callDirectionFor(content: string | null): CallDirection | null {
 // A centred call-log card (design: m.isCall): --s2, radius 13, a 30px
 // direction-tinted handset circle, 13px/700 title and 11.5 t3 time.
 export function CallLogCard({ direction, sentAt }: { direction: CallDirection; sentAt: string }) {
+  const { t } = useTranslation();
   const c = CALL[direction];
   return (
     <View
@@ -44,7 +46,7 @@ export function CallLogCard({ direction, sentAt }: { direction: CallDirection; s
         <HandsetGlyph color={c.accent} />
       </View>
       <View style={{ minWidth: 0 }}>
-        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: c.accent }}>{c.title}</Text>
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: c.accent }}>{t(c.titleKey)}</Text>
         <Text style={{ fontSize: 11.5, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>{formatMessageTime(sentAt)}</Text>
       </View>
     </View>

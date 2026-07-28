@@ -1,7 +1,9 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
+import i18n from '../i18n';
+import fr from '../i18n/fr.json';
 import { LoginScreen } from './LoginScreen';
 
 // The screen needs completeSignIn from auth and a request object from
@@ -71,5 +73,21 @@ describe('LoginScreen', () => {
     fireEvent.press(screen.getByText('Continue with email'));
     expect(await screen.findByText('signin-screen')).toBeTruthy();
     expect(mockPromptAsync).not.toHaveBeenCalled();
+  });
+
+  it('renders the fr bundle with no English fallback when the app language is French', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+    try {
+      await renderLogin();
+      expect(screen.getByText(fr.login_welcome)).toBeTruthy();
+      expect(screen.getByText(fr.login_google)).toBeTruthy();
+      expect(screen.queryByText('Your inbox, quietly handled')).toBeNull();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });

@@ -1,5 +1,7 @@
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import i18n from '../i18n';
+import fr from '../i18n/fr.json';
 import { colors } from '../theme';
 import { PoseTabBar } from './PoseTabBar';
 
@@ -58,5 +60,23 @@ describe('PoseTabBar', () => {
       fireEvent.press(screen.getByTestId('tab-Settings'));
     });
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('renders the fr labels with no English fallback when the app language is French', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+    try {
+      const { props } = makeProps();
+      await render(<PoseTabBar {...props} />);
+      expect(screen.getByText(fr.inbox)).toBeTruthy();
+      expect(screen.getByText(fr.calendar)).toBeTruthy();
+      expect(screen.getByText(fr.settings)).toBeTruthy();
+      expect(screen.queryByText('Inbox')).toBeNull();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });

@@ -1,12 +1,14 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import { Entrance, PressableScale } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
+import '../i18n';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
@@ -16,17 +18,8 @@ import { colors, fonts, radius } from '../theme';
 // empty the design's danger card explains that the AI stays off without at
 // least one service (part of the blocked-AI gate). SPEC.md 10.5: inactive
 // services stay visible (deactivating is the "delete") so a provider can
-// reactivate one. All copy is the design's English strings; all data is
+// reactivate one. All copy comes from the i18n resources; all data is
 // the real /services API.
-const L = {
-  set_services: 'Services',
-  add_service: 'Add service',
-  svc_active: 'Active',
-  svc_inactive: 'Inactive',
-  svc_empty_title: 'No services yet',
-  ai_blocked_why:
-    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
-} as const;
 
 // The design cycles four hues down the list; we key off list order so a
 // service keeps its colour across renders without a backend field.
@@ -51,6 +44,7 @@ function metaLabel(service: Service): string {
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'Services'>;
 
 export function ServicesScreen() {
+  const { t } = useTranslation();
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
@@ -65,7 +59,7 @@ export function ServicesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <ScreenHeader title={L.set_services} />
+        <ScreenHeader title={t('set_services')} />
       </Entrance>
       <ScrollView contentContainerStyle={{ paddingBottom: 20 + insets.bottom }} showsVerticalScrollIndicator={false}>
         {isLoading ? (
@@ -74,7 +68,7 @@ export function ServicesScreen() {
           </Entrance>
         ) : isError ? (
           <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load services.</Text>
+            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_services')}</Text>
           </Entrance>
         ) : services.length === 0 ? (
           // The design's blocked-AI empty state: a danger card naming the gap
@@ -91,9 +85,9 @@ export function ServicesScreen() {
               borderColor: 'rgba(229,143,130,0.3)',
             }}
           >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.svc_empty_title}</Text>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{t('svc_empty_title')}</Text>
             <Text style={{ fontSize: 12.5, color: colors.t2, lineHeight: 18.75, marginTop: 5, fontFamily: fonts.body }}>
-              {L.ai_blocked_why}
+              {t('ai_blocked_why')}
             </Text>
           </Entrance>
         ) : (
@@ -125,7 +119,7 @@ export function ServicesScreen() {
             }}
           >
             <Text style={{ fontSize: 17, color: colors.sage, fontFamily: fonts.bodyBold, marginTop: -2 }}>+</Text>
-            <Text style={{ fontSize: 14, color: colors.sage, fontFamily: fonts.bodySemibold }}>{L.add_service}</Text>
+            <Text style={{ fontSize: 14, color: colors.sage, fontFamily: fonts.bodySemibold }}>{t('add_service')}</Text>
           </PressableScale>
         </Entrance>
       </ScrollView>
@@ -134,6 +128,7 @@ export function ServicesScreen() {
 }
 
 function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINTS)[number]; onPress: () => void }) {
+  const { t } = useTranslation();
   const activeColor = item.active ? colors.sage : colors.t3;
   return (
     <PressableScale
@@ -155,12 +150,12 @@ function ServiceRow({ item, tint, onPress }: { item: Service; tint: (typeof TINT
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodySemibold, letterSpacing: 0.155, color: colors.tx }}>
-          {item.name ?? 'Untitled service'}
+          {item.name ?? t('app_untitled_service')}
         </Text>
         <Text style={{ fontSize: 13, color: colors.t2, marginTop: 1, fontFamily: fonts.body }}>{metaLabel(item)}</Text>
       </View>
       <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.44, textTransform: 'uppercase', color: activeColor }}>
-        {item.active ? L.svc_active : L.svc_inactive}
+        {item.active ? t('svc_active') : t('svc_inactive')}
       </Text>
     </PressableScale>
   );

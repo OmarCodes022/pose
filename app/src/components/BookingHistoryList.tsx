@@ -1,6 +1,10 @@
+import type { TFunction } from 'i18next';
 import type { JSX } from 'react';
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Text, View } from 'react-native';
 import type { CustomerBooking } from '../api/customer';
+import '../i18n';
 import { colors, em, fonts, radius } from '../theme';
 import { historyBucketOf, type HistoryBucket } from '../utils/bookingDisplay';
 import { ScrIn } from './anim';
@@ -13,7 +17,8 @@ export interface BookingHistoryListProps {
 // tinted row with the service name, date, a price column and a small
 // uppercase status pill coloured by outcome (prototype stC/stL maps).
 // Bucketing lives in utils/bookingDisplay.ts so these rows always agree
-// with the stat tiles and the calendar.
+// with the stat tiles and the calendar. Copy comes from the i18n
+// resources (design st_* / no_history / today keys).
 const BUCKET_COLOR: Record<HistoryBucket, string> = {
   done: colors.sage,
   upcoming: colors.amber,
@@ -28,27 +33,25 @@ const BUCKET_BG: Record<HistoryBucket, string> = {
   cancelled: colors.s2,
 };
 
-// Design L strings: st_completed / st_upcoming / st_noshow / st_cancelled.
-const BUCKET_LABEL: Record<HistoryBucket, string> = {
-  done: 'Completed',
-  upcoming: 'Upcoming',
-  noshow: 'No-show',
-  cancelled: 'Cancelled',
+// bucket -> its i18n label key (design st_completed / st_upcoming /
+// st_noshow / st_cancelled).
+const BUCKET_LABEL_KEY: Record<HistoryBucket, string> = {
+  done: 'st_completed',
+  upcoming: 'st_upcoming',
+  noshow: 'st_noshow',
+  cancelled: 'st_cancelled',
 };
-
-// Design shows the day, plus the time only for today ("Today · 15:00" vs
-// "2 Jul"). Copy stays English to match this screen's other strings.
-const shortDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
-const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
 function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-function formatStartsAt(startsAt: string): string {
+// Design shows the day, plus the time only for today ("Today · 15:00" vs
+// "2 Jul"); both formatters follow the app language, not the device locale.
+function formatStartsAt(startsAt: string, t: TFunction, shortDate: Intl.DateTimeFormat, timeOnly: Intl.DateTimeFormat): string {
   const parsed = new Date(startsAt);
   if (Number.isNaN(parsed.getTime())) return startsAt;
-  if (sameDay(parsed, new Date())) return `Today · ${timeOnly.format(parsed)}`;
+  if (sameDay(parsed, new Date())) return `${t('today')} · ${timeOnly.format(parsed)}`;
   return shortDate.format(parsed);
 }
 
@@ -61,8 +64,8 @@ function durationMin(startsAt: string, endsAt: string): number | null {
   return Math.round((end - start) / 60000);
 }
 
-function serviceLine(booking: CustomerBooking): string {
-  const name = booking.service_name ?? 'Unknown service';
+function serviceLine(booking: CustomerBooking, t: TFunction): string {
+  const name = booking.service_name ?? t('app_unknown_service');
   const mins = durationMin(booking.starts_at, booking.ends_at);
   return mins == null ? name : `${name} · ${mins} min`;
 }
@@ -80,11 +83,17 @@ function priceLine(booking: CustomerBooking, bucket: HistoryBucket): string {
 }
 
 export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.Element {
+  const { t, i18n } = useTranslation();
+  // Row dates follow the app language, not the device locale.
+  const lang = i18n.language;
+  const shortDate = useMemo(() => new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short' }), [lang]);
+  const timeOnly = useMemo(() => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }), [lang]);
+
   if (bookings.length === 0) {
     return (
       <View>
         <Text style={{ fontSize: 13, color: colors.t3, fontStyle: 'italic', paddingVertical: 6, fontFamily: fonts.body }}>
-          No past visits yet
+          {t('no_history')}
         </Text>
       </View>
     );
@@ -114,10 +123,10 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
           >
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-                {serviceLine(booking)}
+                {serviceLine(booking, t)}
               </Text>
               <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>
-                {formatStartsAt(booking.starts_at)}
+                {formatStartsAt(booking.starts_at, t, shortDate, timeOnly)}
               </Text>
             </View>
             {/* Right column: price (13px/600/t2) above the status pill,
@@ -146,7 +155,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
                     color: BUCKET_COLOR[bucket],
                   }}
                 >
-                  {BUCKET_LABEL[bucket]}
+                  {t(BUCKET_LABEL_KEY[bucket])}
                 </Text>
               </View>
             </View>

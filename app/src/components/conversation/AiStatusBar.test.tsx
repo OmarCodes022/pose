@@ -35,7 +35,7 @@ describe('AiStatusBar', () => {
     (resumeConversation as jest.Mock).mockResolvedValue({ ai_status: 'auto' });
     await render(<AiStatusBar conversationId="c1" aiStatus="manual" globallyPaused={false} blocked={false} client={client} onChanged={onChanged} />);
 
-    expect(screen.getByText("You've taken over")).toBeTruthy();
+    expect(screen.getByText('You’ve taken over')).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByText('Resume AI'));
     });

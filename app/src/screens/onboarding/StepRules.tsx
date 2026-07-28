@@ -5,7 +5,7 @@ import { fetchServices, updateService } from '../../api/services';
 import { fetchTenantSettings, updateTenantSettings } from '../../api/tenant';
 import { useApiClient } from '../../api/useApiClient';
 import { colors, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 import { BackSkipRow, CustomizeButton, OptionPill, PrimaryButton, StepIntro } from './shared';
 
 // Step 5 - Booking rules: Buffer between visits (0/15/30 min) and
@@ -21,10 +21,6 @@ import { BackSkipRow, CustomizeButton, OptionPill, PrimaryButton, StepIntro } fr
 
 const BUFFER_OPTS = [0, 15, 30] as const;
 const RECONFIRM_OPTS = [30, 45, 60, 120] as const;
-
-function optionLabel(value: number): string {
-  return value === 0 ? L.rule_none : `${value} ${L.unit_min}`;
-}
 
 function RuleCard({
   label,
@@ -43,6 +39,8 @@ function RuleCard({
   onPick: (value: number) => void;
   idPrefix: string;
 }) {
+  const L = useOnboardingCopy();
+  const optionLabel = (v: number): string => (v === 0 ? L.rule_none : `${v} ${L.unit_min}`);
   return (
     <View style={{ padding: 13, paddingHorizontal: 14, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12 }}>
@@ -71,6 +69,7 @@ function RuleCard({
 }
 
 export function StepRules({ onNext, onBack, onSkip }: { onNext: () => void; onBack: () => void; onSkip: () => void }) {
+  const L = useOnboardingCopy();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
@@ -95,7 +94,7 @@ export function StepRules({ onNext, onBack, onSkip }: { onNext: () => void; onBa
       await updateTenantSettings(client, { confirmation_window_min: value });
       void queryClient.invalidateQueries({ queryKey: ['tenant'] });
     } catch {
-      setError('Could not save this rule. Try again.');
+      setError(L.save_rule_error);
     }
   }
 
@@ -106,7 +105,7 @@ export function StepRules({ onNext, onBack, onSkip }: { onNext: () => void; onBa
       await Promise.all((services ?? []).map((service) => updateService(client, service.service_id, { buffer_min: value })));
       void queryClient.invalidateQueries({ queryKey: ['services'] });
     } catch {
-      setError('Could not save this rule. Try again.');
+      setError(L.save_rule_error);
     }
   }
 

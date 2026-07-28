@@ -2,12 +2,15 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import type { TFunction } from 'i18next';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, SheetUp } from '../components/anim';
+import '../i18n';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
 import { colors, em, fonts } from '../theme';
 import { isPastSlot } from '../utils/bookingDisplay';
@@ -18,35 +21,20 @@ import { isPastSlot } from '../utils/bookingDisplay';
 // card anchored to the bottom, animated in with `sheetUp .22s ease`.
 // Inside: a status pill, serif customer name, service, sage "when", then
 // Confirm / Open chat / View contact / Reschedule / Cancel actions.
-// SPEC.md 10.4 - the provider is never blocked by the AI flow.
-const L = {
-  title: 'Booking',
-  confirm: 'Confirm booking',
-  chat: 'Open chat',
-  customer: 'View contact',
-  reschedule: 'Reschedule',
-  cancel: 'Cancel booking',
-  today: 'Today',
-  st_confirmed: 'Confirmed',
-  st_tentative: 'Tentative',
-  st_awaiting: 'Awaiting',
-  st_completed: 'Completed',
-  st_noshow: 'No-show',
-  st_cancelled: 'Cancelled',
-} as const;
+// SPEC.md 10.4 - the provider is never blocked by the AI flow. Copy
+// comes from the i18n resources (design bk_*/st_* keys plus app_*
+// additions).
 
 // "when" line, ported from the design's `bkWhen = today + ' · ' + time`:
 // a relative day ("Today · 15:00") when the slot is today, else a short
-// weekday/date label ("Tue, Jul 22 · 15:00"). Time is the slot's local time.
-const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-
-function whenLabel(startsAt: string): string {
+// weekday/date label ("Tue, Jul 22 · 15:00"). Time is the slot's local
+// time; both formatters follow the app language, not the device locale.
+function whenLabel(startsAt: string, t: TFunction, dayFmt: Intl.DateTimeFormat, timeFmt: Intl.DateTimeFormat): string {
   const start = new Date(startsAt);
   const now = new Date();
   const isToday =
     start.getFullYear() === now.getFullYear() && start.getMonth() === now.getMonth() && start.getDate() === now.getDate();
-  const dayPart = isToday ? L.today : dayFmt.format(start);
+  const dayPart = isToday ? t('today') : dayFmt.format(start);
   return `${dayPart} · ${timeFmt.format(start)}`;
 }
 
@@ -57,16 +45,17 @@ function whenLabel(startsAt: string): string {
 // provider-approval state. Labels are the design's st_* strings.
 const TENTATIVE_STATES = ['tentative', 'awaiting_customer_confirmation', 'rescheduled_pending'];
 
-function statusFor(state: string): { label: string; color: string; bg: string } {
-  if (state === 'confirmed') return { label: L.st_confirmed, color: colors.sage, bg: colors.sageDim };
-  if (state === 'confirmation_pending_approval') return { label: L.st_awaiting, color: colors.amber, bg: colors.amberDim };
-  if (TENTATIVE_STATES.includes(state)) return { label: L.st_tentative, color: colors.amber, bg: colors.s2 };
-  if (state === 'completed') return { label: L.st_completed, color: colors.t2, bg: colors.s2 };
-  if (state === 'no_show') return { label: L.st_noshow, color: colors.t2, bg: colors.s2 };
-  return { label: L.st_cancelled, color: colors.t2, bg: colors.s2 };
+function statusFor(state: string, t: TFunction): { label: string; color: string; bg: string } {
+  if (state === 'confirmed') return { label: t('st_confirmed'), color: colors.sage, bg: colors.sageDim };
+  if (state === 'confirmation_pending_approval') return { label: t('st_awaiting'), color: colors.amber, bg: colors.amberDim };
+  if (TENTATIVE_STATES.includes(state)) return { label: t('st_tentative'), color: colors.amber, bg: colors.s2 };
+  if (state === 'completed') return { label: t('st_completed'), color: colors.t2, bg: colors.s2 };
+  if (state === 'no_show') return { label: t('st_noshow'), color: colors.t2, bg: colors.s2 };
+  return { label: t('st_cancelled'), color: colors.t2, bg: colors.s2 };
 }
 
 export function BookingDetailScreen() {
+  const { t, i18n } = useTranslation();
   const route = useRoute<RouteProp<CalendarStackParamList, 'BookingDetail'>>();
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'BookingDetail'>>();
   const insets = useSafeAreaInsets();
@@ -76,6 +65,11 @@ export function BookingDetailScreen() {
 
   const queryKey = ['booking', bookingId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
+
+  // "when" formatters follow the app language, not the device locale.
+  const lang = i18n.language;
+  const dayFmt = useMemo(() => new Intl.DateTimeFormat(lang, { weekday: 'short', month: 'short', day: 'numeric' }), [lang]);
+  const timeFmt = useMemo(() => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }), [lang]);
 
   const closeSheet = () => navigation.goBack();
 
@@ -93,13 +87,13 @@ export function BookingDetailScreen() {
     return (
       <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
         <View style={styles.centerPad}>
-          <Text style={styles.errorText}>Could not load this booking.</Text>
+          <Text style={styles.errorText}>{t('app_err_load_booking')}</Text>
         </View>
       </Sheet>
     );
   }
 
-  const status = statusFor(data.state);
+  const status = statusFor(data.state, t);
   const isCancelled = data.state.startsWith('cancelled');
   // Completed / no-show / cancelled are final outcomes: nothing to
   // confirm or cancel any more.
@@ -110,12 +104,13 @@ export function BookingDetailScreen() {
   const isHold = data.state === 'confirmation_pending_approval' || TENTATIVE_STATES.includes(data.state);
   const canConfirm = isHold && !isPastSlot(data.ends_at);
   const onChanged = () => void queryClient.invalidateQueries({ queryKey });
+  const customerName = data.customer_name ?? t('app_unknown_customer');
 
   return (
     <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
         <View style={styles.eyebrowRow}>
-          <Text style={styles.eyebrow}>{L.title}</Text>
+          <Text style={styles.eyebrow}>{t('bk_title')}</Text>
           <View style={[styles.pill, { backgroundColor: status.bg }]}>
             <Text testID="booking-status" accessibilityLabel={data.state} style={[styles.pillText, { color: status.color }]}>
               {status.label}
@@ -123,11 +118,11 @@ export function BookingDetailScreen() {
           </View>
         </View>
 
-        <Pressable onPress={() => navigation.navigate('CustomerSheet', { customerId: data.customer_id, customerName: data.customer_name ?? 'Unknown' })}>
-          <Text style={styles.name}>{data.customer_name ?? 'Unknown'}</Text>
+        <Pressable onPress={() => navigation.navigate('CustomerSheet', { customerId: data.customer_id, customerName })}>
+          <Text style={styles.name}>{customerName}</Text>
         </Pressable>
-        <Text style={styles.service}>{data.service_name ?? 'Unknown service'}</Text>
-        <Text style={styles.when}>{whenLabel(data.starts_at)}</Text>
+        <Text style={styles.service}>{data.service_name ?? t('app_unknown_service')}</Text>
+        <Text style={styles.when}>{whenLabel(data.starts_at, t, dayFmt, timeFmt)}</Text>
 
         <BookingActions
           bookingId={bookingId}
@@ -150,9 +145,10 @@ export function BookingDetailScreen() {
 // `sheetUp` entrance. The scrim behind is tappable to dismiss (mirrors
 // the prototype's full-bleed close button under the sheet).
 function Sheet({ children, onClose, insetBottom }: { children: ReactNode; onClose: () => void; insetBottom: number }) {
+  const { t } = useTranslation();
   return (
     <View style={styles.scrim}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close booking" />
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('app_close_booking')} />
       <SheetUp style={[styles.sheet, { paddingBottom: 18 + insetBottom }]}>
         <View style={styles.grabber} />
         {children}
@@ -184,10 +180,12 @@ function BookingActions({
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'BookingDetail'>>();
   const tabNav = navigation.getParent<BottomTabNavigationProp<RootTabParamList>>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const resolvedName = customerName ?? t('app_unknown_customer');
 
   async function runAction(action: () => Promise<unknown>) {
     setIsSubmitting(true);
@@ -205,30 +203,30 @@ function BookingActions({
   return (
     <View style={styles.actions}>
       {canConfirm && (
-        <PrimaryButton label={L.confirm} disabled={isSubmitting} onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'confirmed' }))} />
+        <PrimaryButton label={t('bk_confirm')} disabled={isSubmitting} onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'confirmed' }))} />
       )}
       <View style={styles.actionRow}>
         {conversationId && (
           <SecondaryButton
-            label={L.chat}
-            onPress={() => tabNav?.navigate('InboxStack', { screen: 'Conversation', params: { conversationId, customerName: customerName ?? 'Unknown' } })}
+            label={t('bk_chat')}
+            onPress={() => tabNav?.navigate('InboxStack', { screen: 'Conversation', params: { conversationId, customerName: resolvedName } })}
           />
         )}
-        <SecondaryButton label={L.customer} onPress={() => navigation.navigate('CustomerSheet', { customerId, customerName: customerName ?? 'Unknown' })} />
+        <SecondaryButton label={t('bk_customer')} onPress={() => navigation.navigate('CustomerSheet', { customerId, customerName: resolvedName })} />
       </View>
       {/* Design's bkReschedule routes to the New booking flow, seeded with
           the slot's date (there is no in-place reschedule surface). */}
       <OutlineButton
-        label={L.reschedule}
+        label={t('bk_reschedule')}
         disabled={isCancelled}
         onPress={() => navigation.navigate('NewBooking', { initialDate: startsAt.slice(0, 10) })}
       />
       {!isFinal && (
         <PressableScale onPress={() => void runAction(() => updateBooking(client, bookingId, { state: 'cancelled_manual' }))} disabled={isSubmitting} style={styles.cancelBtn}>
-          <Text style={styles.cancelText}>{L.cancel}</Text>
+          <Text style={styles.cancelText}>{t('bk_cancel')}</Text>
         </PressableScale>
       )}
-      {hasError && <Text style={styles.actionError}>Could not complete this action. Try again.</Text>}
+      {hasError && <Text style={styles.actionError}>{t('app_err_action')}</Text>}
     </View>
   );
 }

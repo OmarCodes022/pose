@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings, type AiPersonality, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SegmentedControl } from '../components/SegmentedControl';
+import '../i18n';
 import { colors, em, fonts, label, radius, text } from '../theme';
 
 // AI & languages, ported 1:1 from the posé prototype (isBehavior screen):
@@ -15,46 +17,25 @@ import { colors, em, fonts, label, radius, text } from '../theme';
 // tutoiement and emoji toggles). Tone and length save through the flat
 // tenant fields `tone` / `msg_len` (a parallel backend workstream adds
 // the columns; until it lands the PATCH 4xxs and the picker rolls back).
-// Tutoiement/emoji keep saving via ai_personality. All copy is the
-// design's English strings; data is the real tenant API.
+// Tutoiement/emoji keep saving via ai_personality. Copy comes from the
+// i18n resources (design keys plus app_* additions for the add-language
+// sheet, which has no counterpart in the static design mock); data is
+// the real tenant API.
 
-const L = {
-  set_ai: 'AI & languages',
-  ai_langs_title: 'Languages the AI speaks',
-  ai_langs_sub: 'The AI never writes outside this list. One is the default.',
-  lang_default: 'Default',
-  lang_add: 'Add a language',
-  lang_add_title: 'Add a language',
-  lang_add_empty: 'The AI already speaks every supported language.',
-  lang_remove: 'Remove',
-  cancel: 'Cancel',
-  personality: 'AI personality',
-  tone: 'Tone',
-  msg_length: 'Message length',
-  tutoiement: 'Use “tu” (informal)',
-  use_emoji: 'Occasional emoji',
-} as const;
+const TONE_VALUES = ['warm', 'neutral', 'direct'] as const;
+const LENGTH_VALUES = ['short', 'medium', 'detailed'] as const;
 
-const TONE_OPTS = [
-  { value: 'warm', label: 'Warm' },
-  { value: 'neutral', label: 'Neutral' },
-  { value: 'direct', label: 'Direct' },
-] as const;
-
-const LENGTH_OPTS = [
-  { value: 'short', label: 'Short' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'detailed', label: 'Detailed' },
-] as const;
-
-const LENGTH_HINTS: Record<string, string> = {
-  short: 'One or two lines. Best for quick booking replies.',
-  medium: 'A short paragraph when context helps.',
-  detailed: 'Fuller answers for prices, prep and policies.',
+// message-length value -> its i18n hint key.
+const LENGTH_HINT_KEYS: Record<string, string> = {
+  short: 'len_hint_short',
+  medium: 'len_hint_medium',
+  detailed: 'len_hint_detailed',
 };
 
 // The languages the AI can be taught to speak. Superset of the app-locale
 // list (AppLanguageScreen) plus the common extras the design calls out.
+// Endonyms - locale-invariant by design, same rationale as SettingsScreen's
+// LANG_LABELS and AppLanguageScreen's LANGS.
 const SUPPORTED_LANGS = [
   { code: 'fr', label: 'Français' },
   { code: 'en', label: 'English' },
@@ -69,6 +50,7 @@ const SUPPORTED_LANGS = [
 const LANG_LABELS: Record<string, string> = Object.fromEntries(SUPPORTED_LANGS.map((l) => [l.code, l.label]));
 
 export function TenantSettingsScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const queryClient = useQueryClient();
 
@@ -77,7 +59,7 @@ export function TenantSettingsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <ScreenHeader title={L.set_ai} />
+      <ScreenHeader title={t('set_ai')} />
 
       {isLoading ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -85,7 +67,7 @@ export function TenantSettingsScreen() {
         </View>
       ) : isError || !data ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load settings.</Text>
+          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_settings')}</Text>
         </View>
       ) : (
         <BehaviorForm settings={data} client={client} onSaved={() => void queryClient.invalidateQueries({ queryKey })} />
@@ -103,6 +85,7 @@ function BehaviorForm({
   client: ReturnType<typeof useApiClient>;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   // Tone and length prefer the flat tenant fields, falling back to the
   // legacy ai_personality values, then the design's shown baseline
   // (Warm + Short) so the pickers are never blank.
@@ -203,16 +186,18 @@ function BehaviorForm({
     void persist({ emoji: value });
   }
 
-  const lengthHint = LENGTH_HINTS[length ?? ''] ?? LENGTH_HINTS.short;
+  const toneOpts = TONE_VALUES.map((value) => ({ value, label: t(`tone_${value}`) }));
+  const lengthOpts = LENGTH_VALUES.map((value) => ({ value, label: t(`len_${value}`) }));
+  const lengthHint = t(LENGTH_HINT_KEYS[length ?? ''] ?? LENGTH_HINT_KEYS.short);
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
       {/* Languages */}
       <FadeSlideIn delay={0}>
       <Text style={[label, { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 4, letterSpacing: em(text.label, 0.13) }]}>
-        {L.ai_langs_title}
+        {t('ai_langs_title')}
       </Text>
-      <Text style={{ paddingHorizontal: 18, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18.125, fontFamily: fonts.body }}>{L.ai_langs_sub}</Text>
+      <Text style={{ paddingHorizontal: 18, paddingBottom: 6, fontSize: 12.5, color: colors.t3, lineHeight: 18.125, fontFamily: fonts.body }}>{t('ai_langs_sub')}</Text>
       <View style={{ margin: 18, marginTop: 8, marginBottom: 20, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
         {langs.map((code) => {
           const isDefault = code === defaultLang;
@@ -230,13 +215,13 @@ function BehaviorForm({
               <Text style={{ flex: 1, fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{LANG_LABELS[code] ?? code.toUpperCase()}</Text>
               {isDefault && (
                 <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, letterSpacing: 0.42, textTransform: 'uppercase', color: colors.sage, backgroundColor: colors.sageDim, paddingVertical: 3, paddingHorizontal: 8, borderRadius: radius.sm }}>
-                  {L.lang_default}
+                  {t('lang_default')}
                 </Text>
               )}
               {canRemove && (
                 <Pressable
                   testID={`lang-remove-${code}`}
-                  accessibilityLabel={`${L.lang_remove} ${LANG_LABELS[code] ?? code}`}
+                  accessibilityLabel={`${t('app_lang_remove')} ${LANG_LABELS[code] ?? code}`}
                   onPress={() => removeLanguage(code)}
                   hitSlop={8}
                   style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' }}
@@ -256,7 +241,7 @@ function BehaviorForm({
             <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: colors.sageDim, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 18, lineHeight: 20, color: colors.sage }}>+</Text>
             </View>
-            <Text style={{ flex: 1, fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.sage }}>{L.lang_add}</Text>
+            <Text style={{ flex: 1, fontSize: 14.5, fontFamily: fonts.bodySemibold, color: colors.sage }}>{t('app_lang_add')}</Text>
           </PressableScale>
         )}
       </View>
@@ -266,17 +251,17 @@ function BehaviorForm({
 
       {/* Personality */}
       <FadeSlideIn delay={70}>
-      <Text style={[label, { paddingHorizontal: 18, paddingBottom: 8, letterSpacing: em(text.label, 0.13) }]}>{L.personality}</Text>
+      <Text style={[label, { paddingHorizontal: 18, paddingBottom: 8, letterSpacing: em(text.label, 0.13) }]}>{t('personality')}</Text>
       <View style={{ marginHorizontal: 18, marginBottom: 20, borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-        <PickerBlock label={L.tone}>
-          <SegmentedControl testIDPrefix="tone" options={TONE_OPTS} value={tone} onChange={pickTone} />
+        <PickerBlock label={t('tone')}>
+          <SegmentedControl testIDPrefix="tone" options={toneOpts} value={tone} onChange={pickTone} />
         </PickerBlock>
-        <PickerBlock label={L.msg_length}>
-          <SegmentedControl testIDPrefix="length" options={LENGTH_OPTS} value={length} onChange={pickLength} />
+        <PickerBlock label={t('msg_length')}>
+          <SegmentedControl testIDPrefix="length" options={lengthOpts} value={length} onChange={pickLength} />
           <Text style={{ fontSize: 11.5, color: colors.t3, lineHeight: 16.675, marginTop: 9, fontFamily: fonts.body }}>{lengthHint}</Text>
         </PickerBlock>
-        <ToggleRow testID="tutoiement-toggle" label={L.tutoiement} value={tutoiement} onPress={toggleTutoiement} />
-        <ToggleRow testID="emoji-toggle" label={L.use_emoji} value={emoji} onPress={toggleEmoji} last />
+        <ToggleRow testID="tutoiement-toggle" label={t('tutoiement')} value={tutoiement} onPress={toggleTutoiement} />
+        <ToggleRow testID="emoji-toggle" label={t('use_emoji')} value={emoji} onPress={toggleEmoji} last />
       </View>
       </FadeSlideIn>
     </ScrollView>
@@ -294,14 +279,15 @@ function AddLanguageSheet({
   onPick: (code: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40, justifyContent: 'flex-end' }}>
       <Pressable onPress={onClose} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5,5,5,0.55)' }} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 }}>
         <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line2, alignSelf: 'center', marginTop: 4, marginBottom: 12 }} />
-        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 6, paddingHorizontal: 4 }}>{L.lang_add_title}</Text>
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 6, paddingHorizontal: 4 }}>{t('app_lang_add')}</Text>
         {available.length === 0 ? (
-          <Text style={{ fontSize: 13.5, color: colors.t3, fontFamily: fonts.body, paddingVertical: 16, paddingHorizontal: 4, textAlign: 'center' }}>{L.lang_add_empty}</Text>
+          <Text style={{ fontSize: 13.5, color: colors.t3, fontFamily: fonts.body, paddingVertical: 16, paddingHorizontal: 4, textAlign: 'center' }}>{t('app_lang_add_empty')}</Text>
         ) : (
           <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
             {available.map((lang) => (
@@ -320,7 +306,7 @@ function AddLanguageSheet({
           </ScrollView>
         )}
         <Pressable onPress={onClose} style={{ marginTop: 8, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
-          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
+          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{t('cancel')}</Text>
         </Pressable>
       </SheetUp>
     </View>

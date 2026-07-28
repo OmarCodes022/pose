@@ -1,4 +1,5 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useTranslation } from 'react-i18next';
 import { Pressable, Text, View } from 'react-native';
 import type { ConversationMessage } from '../../api/conversationDetail';
 import { colors, fonts } from '../../theme';
@@ -16,6 +17,7 @@ const ACCENT: Record<ConversationMessage['author'], { bg: string; fg: string }> 
 };
 
 export function VoiceNote({ url, author }: { url: string; author: ConversationMessage['author'] }) {
+  const { t } = useTranslation();
   const player = useAudioPlayer(url);
   const status = useAudioPlayerStatus(player);
   const playing = !!status?.playing;
@@ -36,7 +38,7 @@ export function VoiceNote({ url, author }: { url: string; author: ConversationMe
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 180 }}>
       <Pressable
         onPress={toggle}
-        accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
+        accessibilityLabel={playing ? t('app_pause_voice') : t('app_play_voice')}
         style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: accent.bg, alignItems: 'center', justifyContent: 'center' }}
       >
         {playing ? (

@@ -4,7 +4,7 @@ import { Text, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings, type AiPersonality } from '../../api/tenant';
 import { useApiClient } from '../../api/useApiClient';
 import { colors, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy, type OnboardingCopy } from './copy';
 import { BackSkipRow, CustomizeButton, FieldLabel, OptionPill, PrimaryButton, StepIntro } from './shared';
 
 // Step 7 - AI & languages: a summary card of Tone / Message length /
@@ -13,17 +13,21 @@ import { BackSkipRow, CustomizeButton, FieldLabel, OptionPill, PrimaryButton, St
 // and are edited there or later in Settings, exactly like the prototype's
 // summary row. Picks persist to tenant.ai_personality immediately.
 
-const TONE_OPTS = [
-  { value: 'warm', label: L.tone_warm },
-  { value: 'neutral', label: L.tone_neutral },
-  { value: 'direct', label: L.tone_direct },
-] as const;
+// Option labels resolve per render from the copy hook (they follow the
+// app language); the persisted values are the locale-free API codes.
+const toneOpts = (L: OnboardingCopy) =>
+  [
+    { value: 'warm', label: L.tone_warm },
+    { value: 'neutral', label: L.tone_neutral },
+    { value: 'direct', label: L.tone_direct },
+  ] as const;
 
-const LENGTH_OPTS = [
-  { value: 'short', label: L.len_short },
-  { value: 'medium', label: L.len_medium },
-  { value: 'detailed', label: L.len_detailed },
-] as const;
+const lengthOpts = (L: OnboardingCopy) =>
+  [
+    { value: 'short', label: L.len_short },
+    { value: 'medium', label: L.len_medium },
+    { value: 'detailed', label: L.len_detailed },
+  ] as const;
 
 function labelOf(opts: readonly { value: string; label: string }[], value: string): string {
   return opts.find((opt) => opt.value === value)?.label ?? opts[0].label;
@@ -39,6 +43,9 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 }
 
 export function StepAi({ onNext, onBack, onSkip }: { onNext: () => void; onBack: () => void; onSkip: () => void }) {
+  const L = useOnboardingCopy();
+  const TONE_OPTS = toneOpts(L);
+  const LENGTH_OPTS = lengthOpts(L);
   const client = useApiClient();
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
@@ -65,7 +72,7 @@ export function StepAi({ onNext, onBack, onSkip }: { onNext: () => void; onBack:
       await updateTenantSettings(client, { ai_personality });
       void queryClient.invalidateQueries({ queryKey: ['tenant'] });
     } catch {
-      setError('Could not save this setting. Try again.');
+      setError(L.save_setting_error);
     }
   }
 

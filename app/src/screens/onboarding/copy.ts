@@ -1,99 +1,148 @@
-// Design copy for the onboarding wizard, verbatim from the prototype's
-// L_EN (English only for now; i18n is wired later). Em dashes in the
-// source are rendered as hyphens per house style.
-export const L = {
-  brand: 'posé',
-  step: 'Step {n} of 8',
-  continue: 'Continue',
-  skip_step: 'Skip for now',
-  back: 'Back',
-  looks_good: 'Looks good',
-  customize: 'Customize',
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { BRAND } from '../LoginScreen';
 
-  // Step 1 - basics
-  kicker: 'Welcome to posé',
-  title: 'Let’s set up your studio',
-  sub: 'A few basics and your AI receptionist is ready. Everything here is editable later.',
-  biz_name: 'Business name',
-  langs_q: 'Languages your AI speaks',
-  langs_help: 'Pick every language you work in - the AI only ever writes in these. You can change this anytime in Settings.',
-  default_tag: 'Default',
+// Design copy for the onboarding wizard, resolved from the i18n bundles:
+// the prototype's keys (onb_*, rule_*, tone/len pickers, ...) plus the
+// app_onb_* keys for app-only strings (errors, loaders) the design has no
+// counterpart for. Em dashes in the design source are rendered as hyphens
+// per house style (the bundles carry that conversion for these keys).
+//
+// The hook returns the same flat shape the old `const L` export had, so
+// the step components' `L.x` call sites are unchanged - each component
+// just swapped the module import for `const L = useOnboardingCopy()`.
+// The templated entries (step, svc_ok, wa_expires) stay raw "{n}"
+// templates: i18next leaves placeholders whose variable is not passed
+// untouched (interpolation.skipOnVariables), so the existing
+// `.replace('{n}', ...)` call sites keep working in every locale.
+export function useOnboardingCopy() {
+  const { t } = useTranslation();
+  return useMemo(
+    () =>
+      ({
+        brand: BRAND,
+        step: t('onb_step'),
+        continue: t('onb_continue'),
+        skip_step: t('onb_skip_step'),
+        back: t('onb_back'),
+        looks_good: t('onb_looks_good'),
+        customize: t('onb_customize'),
 
-  // Step 2 - services
-  svc_kicker: 'Services',
-  svc_title: 'What do you offer?',
-  svc_why: 'Your AI can only propose what is listed here, and it quotes these exact prices - so it never invents one. Customize to add or edit a service.',
-  svc_ok: '{n} active - your AI can take bookings.',
-  svc_none: 'No services yet - your AI stays off.',
-  svc_inactive: 'Inactive',
+        // Step 1 - basics
+        kicker: t('onb_kicker'),
+        title: t('onb_title'),
+        sub: t('onb_sub'),
+        biz_name: t('biz_name'),
+        langs_q: t('onb_langs_q'),
+        langs_help: t('onb_langs_help'),
+        default_tag: t('onb_default_tag'),
+        name_required: t('app_onb_name_required'),
+        create_error: t('app_onb_create_error'),
+        default_biz_name: t('app_onb_default_biz_name'),
+        skip_setup: t('app_onb_skip_setup'),
 
-  // Step 3 - availability
-  av_kicker: 'Availability',
-  av_title: 'When do you work?',
-  av_why: 'Your AI only offers slots inside these hours. Anything outside is declined automatically, so you are never booked on a day off.',
-  closed: 'Closed',
+        // Step 2 - services
+        svc_kicker: t('onb_svc_kicker'),
+        svc_title: t('onb_svc_title'),
+        svc_why: t('onb_svc_why'),
+        svc_ok: t('onb_svc_ok'),
+        svc_none: t('onb_svc_none'),
+        svc_inactive: t('svc_inactive'),
+        load_services_error: t('app_onb_load_services_error'),
+        untitled_service: t('app_onb_untitled_service'),
 
-  // Step 4 - address & access
-  addr_kicker: 'Address & access',
-  addr_title: 'Where do clients come?',
-  addr_why: 'Your address and door code. How the AI handles them is a safety choice - pick deliberately.',
-  addr_studio: 'Studio address',
-  addr_access: 'Access notes',
-  addr_mode: 'Who can get your address',
-  addr_priv: 'Private · after confirmation',
-  addr_priv_d: 'Hidden until a client confirms (~30 min before). No-shows never receive it. Recommended if you work from home.',
-  addr_pub: 'Public · AI shares on request',
-  addr_pub_d: 'The AI gives it to anyone who asks. Best for a shop or studio with a public storefront.',
+        // Step 3 - availability
+        av_kicker: t('onb_av_kicker'),
+        av_title: t('onb_av_title'),
+        av_why: t('onb_av_why'),
+        closed: t('closed'),
+        load_hours_error: t('app_onb_load_hours_error'),
 
-  // Step 5 - booking rules
-  rules_kicker: 'Booking rules',
-  rules_title: 'How your calendar is protected',
-  rules_why: 'These guardrails stop back-to-back bookings and unconfirmed no-shows. The defaults suit most solo providers.',
-  rule_buffer: 'Buffer between visits',
-  rule_buffer_h: 'Time to reset the room and breathe before the next client.',
-  rule_reconfirm: 'Reconfirm before slot',
-  rule_reconfirm_h: 'The AI asks the client to reconfirm. No answer and the slot is released.',
-  rule_none: 'None',
-  unit_min: 'min',
+        // Step 4 - address & access
+        addr_kicker: t('onb_addr_kicker'),
+        addr_title: t('onb_addr_title'),
+        addr_why: t('onb_addr_why'),
+        addr_studio: t('addr_studio'),
+        addr_access: t('addr_access'),
+        addr_mode: t('onb_addr_mode'),
+        addr_priv: t('onb_addr_priv'),
+        addr_priv_d: t('onb_addr_priv_d'),
+        addr_pub: t('onb_addr_pub'),
+        addr_pub_d: t('onb_addr_pub_d'),
+        save_address_error: t('app_onb_save_address_error'),
 
-  // Step 6 - conversation flow
-  flow_kicker: 'Conversation flow',
-  flow_title: 'The script your AI follows',
-  flow_why: 'Every new enquiry runs through these steps in order. Turn off any you do not need and the AI skips it.',
+        // Step 5 - booking rules
+        rules_kicker: t('onb_rules_kicker'),
+        rules_title: t('onb_rules_title'),
+        rules_why: t('onb_rules_why'),
+        rule_buffer: t('rule_buffer'),
+        rule_buffer_h: t('rule_buffer_h'),
+        rule_reconfirm: t('rule_reconfirm'),
+        rule_reconfirm_h: t('rule_reconfirm_h'),
+        rule_none: t('rule_none'),
+        unit_min: t('unit_min'),
+        save_rule_error: t('app_onb_save_rule_error'),
 
-  // Step 7 - AI & languages
-  ai_kicker: 'AI & languages',
-  ai_title: 'How your AI sounds',
-  ai_why: 'Tone and length shape every reply. Your AI only writes in the languages you picked at the start.',
-  ai_langs: 'Languages',
-  tone: 'Tone',
-  msg_length: 'Message length',
-  tone_warm: 'Warm',
-  tone_neutral: 'Neutral',
-  tone_direct: 'Direct',
-  len_short: 'Short',
-  len_medium: 'Medium',
-  len_detailed: 'Detailed',
+        // Step 6 - conversation flow
+        flow_kicker: t('onb_flow_kicker'),
+        flow_title: t('onb_flow_title'),
+        flow_why: t('onb_flow_why'),
+        load_flow_error: t('app_onb_load_flow_error'),
+        flow_update_error: t('app_onb_flow_update_error'),
 
-  // Step 8 - connect WhatsApp
-  connect_title: 'Connect WhatsApp',
-  connect_sub: 'Link your business number so posé can read and reply.',
-  finish: 'Enter posé',
-  skip_wa: 'Connect later',
-  wa_expires: 'Expires in {n}s',
-} as const;
+        // Step 7 - AI & languages
+        ai_kicker: t('onb_ai_kicker'),
+        ai_title: t('onb_ai_title'),
+        ai_why: t('onb_ai_why'),
+        ai_langs: t('onb_ai_langs'),
+        tone: t('tone'),
+        msg_length: t('msg_length'),
+        tone_warm: t('tone_warm'),
+        tone_neutral: t('tone_neutral'),
+        tone_direct: t('tone_direct'),
+        len_short: t('len_short'),
+        len_medium: t('len_medium'),
+        len_detailed: t('len_detailed'),
+        save_setting_error: t('app_onb_save_setting_error'),
+
+        // Step 8 - connect WhatsApp
+        connect_title: t('onb_connect_title'),
+        connect_sub: t('onb_connect_sub'),
+        finish: t('onb_finish'),
+        skip_wa: t('onb_skip_wa'),
+        wa_expires: t('wa_expires'),
+        wa_launch_error: t('app_onb_wa_launch_error'),
+        wa_preparing: t('app_onb_wa_preparing'),
+      }) as const,
+    [t],
+  );
+}
+
+export type OnboardingCopy = ReturnType<typeof useOnboardingCopy>;
 
 // The prototype's friendly labels for the canonical flow-step keys
 // (fs_* in L_EN). Unknown custom keys fall back to the raw key.
-export const FLOW_LABELS: Record<string, string> = {
-  greeting: 'Greeting',
-  propose_services: 'Propose services',
-  lock_service: 'Lock service',
-  schedule: 'Schedule',
-  collect_details: 'Collect details',
-  confirmation_notice: 'Confirmation notice',
-};
+export function useFlowLabels(): Record<string, string> {
+  const { t } = useTranslation();
+  return useMemo(
+    () => ({
+      greeting: t('fs_greeting'),
+      propose_services: t('fs_propose'),
+      lock_service: t('fs_lock'),
+      schedule: t('fs_schedule'),
+      collect_details: t('fs_details'),
+      confirmation_notice: t('fs_confirm'),
+    }),
+    [t],
+  );
+}
 
-// Weekday labels (L_EN wd_mon..wd_sun), indexed by the API's weekday
+// Weekday labels (wd_mon..wd_sun), indexed by the API's weekday
 // numbering (0 = Monday .. 6 = Sunday).
-export const WEEKDAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
+export function useWeekdayLabels(): readonly string[] {
+  const { t } = useTranslation();
+  return useMemo(
+    () => [t('wd_mon'), t('wd_tue'), t('wd_wed'), t('wd_thu'), t('wd_fri'), t('wd_sat'), t('wd_sun')],
+    [t],
+  );
+}

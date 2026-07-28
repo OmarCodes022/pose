@@ -6,6 +6,7 @@ import { Linking } from 'react-native';
 import type { CustomerDetail } from '../api/customer';
 import { fetchCustomerDetail } from '../api/customer';
 import { useApiClient } from '../api/useApiClient';
+import i18n from '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { CustomerSheetScreen } from './CustomerSheetScreen';
 
@@ -51,6 +52,9 @@ beforeEach(() => {
 afterEach(() => {
   activeQueryClient?.clear();
   activeQueryClient = undefined;
+  // i18n is a module-level singleton; always leave it back on English so a
+  // language switch in one test never leaks into the next.
+  void i18n.changeLanguage('en');
 });
 
 function renderCustomerSheet(customerId = 'cust1', customerName = 'Jamal') {
@@ -317,5 +321,35 @@ describe('CustomerSheetScreen', () => {
     });
 
     await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { blocked: false }));
+  });
+
+  it('renders in French with no English fallback leakage', async () => {
+    await i18n.changeLanguage('fr');
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({ bookings: [], active_language: 'fr', created_at: '2023-03-10T00:00:00Z' }),
+    );
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('Contact')).toBeTruthy());
+    expect(screen.getByText('Appeler')).toBeTruthy();
+    expect(screen.getByText('Ouvrir le chat')).toBeTruthy();
+    expect(screen.getByText('Bloquer')).toBeTruthy();
+    expect(screen.getByText('Étiquettes')).toBeTruthy();
+    expect(screen.getByText('Notes privées')).toBeTruthy();
+    expect(screen.getByText('Historique')).toBeTruthy();
+    expect(screen.getByText('Faits')).toBeTruthy();
+    expect(screen.getByText('Absences')).toBeTruthy();
+    expect(screen.getByText('Annulés')).toBeTruthy();
+    expect(screen.getByText('Aucune visite pour l’instant')).toBeTruthy();
+    expect(screen.getByTestId('customer-meta').props.children).toMatch(/^FR · client depuis /);
+    // No stray English strings from a missing fr key.
+    expect(screen.queryByText('Call')).toBeNull();
+    expect(screen.queryByText('Open chat')).toBeNull();
+    expect(screen.queryByText('Block')).toBeNull();
+    expect(screen.queryByText('Tags')).toBeNull();
+    expect(screen.queryByText('Private notes')).toBeNull();
+    expect(screen.queryByText('History')).toBeNull();
+    expect(screen.queryByText('No past visits yet')).toBeNull();
   });
 });

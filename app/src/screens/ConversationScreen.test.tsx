@@ -17,6 +17,7 @@ import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { resumeConversation, sendManualImageMessage, sendManualMessage, takeoverConversation } from '../api/takeover';
 import { markConversationRead } from '../api/read';
 import { useApiClient } from '../api/useApiClient';
+import i18n from '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { ConversationScreen } from './ConversationScreen';
 
@@ -1367,7 +1368,7 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText("You've taken over")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('You’ve taken over')).toBeTruthy());
     expect(screen.queryByText('Greeting')).toBeNull();
   });
 
@@ -1540,5 +1541,61 @@ describe('ConversationScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('· edited')).toBeTruthy());
+  });
+});
+
+// Every string on this screen resolves through t(); switching the active
+// language must fully repaint it in French, never silently keep an English
+// string (a missing-key fallback would be invisible otherwise, since the
+// English and French copy differ everywhere checked here).
+describe('ConversationScreen - French locale (no fallback leakage)', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('renders the AI status strip, Take-over button and composer placeholder in French', async () => {
+    await i18n.changeLanguage('fr');
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByText('L’IA répond')).toBeTruthy());
+    expect(screen.getByText('Reprendre')).toBeTruthy();
+    await waitFor(() => expect(screen.getByPlaceholderText('Message… (répondre reprend la main)')).toBeTruthy());
+
+    expect(screen.queryByText('AI is replying')).toBeNull();
+    expect(screen.queryByText('Take over')).toBeNull();
+    expect(screen.queryByPlaceholderText('Message… (typing takes over)')).toBeNull();
+  });
+
+  it('opens the in-thread search field with the French placeholder', async () => {
+    await i18n.changeLanguage('fr');
+    (fetchConversationDetail as jest.Mock).mockResolvedValue({
+      conversation_id: 'c1',
+      customer_id: 'cust1',
+      customer_name: 'Jamal',
+      ai_status: 'auto',
+      messages: [],
+      pending_draft: null,
+      flow_progress: NO_FLOW_PROGRESS,
+    });
+
+    await renderConversation();
+
+    await waitFor(() => expect(screen.getByLabelText('Rechercher')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Rechercher'));
+    });
+
+    expect(screen.getByPlaceholderText('Rechercher dans le chat')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Search in chat')).toBeNull();
   });
 });

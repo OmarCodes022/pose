@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../api/client';
 import type { ConversationMessage } from '../api/conversationDetail';
@@ -8,32 +9,19 @@ import { deleteMessage, editMessage } from '../api/messageActions';
 import { forwardMessage, reactToMessage } from '../api/messageExtras';
 import { PressableScale, SheetUp } from './anim';
 import { Avatar } from './Avatar';
+import '../i18n';
 import { colors, em, fonts } from '../theme';
 
 // The message-actions bottom sheet (design: conversation-02 msgMenu). Long
 // -pressing a bubble opens it. Chrome ported 1:1 from the prototype: a
 // reaction row, a Reply/Forward/Copy row, then Edit / Delete / Cancel.
+// Copy comes from the design's msg_*/fwd_* keys; the forward search field,
+// empty state and error have no design counterpart (app_* keys).
 //
 // All rows are live: the reaction row hits the react endpoint (tapping the
 // active emoji removes it), Reply opens the quote composer, Forward opens the
 // target picker, Edit + Delete use the outbound edit/delete envelopes, Copy is
 // clipboard-only.
-const L = {
-  reply: 'Reply',
-  forward: 'Forward',
-  copy: 'Copy',
-  edit: 'Edit',
-  delete: 'Delete',
-  cancel: 'Cancel',
-  edit_title: 'Edit message',
-  save: 'Save',
-  forward_title: 'Forward to',
-  forward_search_ph: 'Search contacts',
-  forward_send: 'Send',
-  fwd_sent: 'Sent',
-  forward_none: 'No contacts found',
-  forward_error: 'Could not forward. Check the number and try again.',
-} as const;
 
 // E.164: a leading + then 6-15 digits. Mirrors the API's phone validation.
 const E164 = /^\+\d{6,15}$/;
@@ -109,6 +97,7 @@ export function MessageActionsSheet({
   onForward: (message: ConversationMessage) => void;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Only an own text message confirmed by WhatsApp can be edited/deleted -
   // matches the API (needs wa_message_id, not already deleted).
@@ -162,7 +151,7 @@ export function MessageActionsSheet({
               return (
                 <Pressable
                   key={emoji}
-                  accessibilityLabel={`React ${emoji}`}
+                  accessibilityLabel={t('app_react', { emoji })}
                   disabled={isSubmitting}
                   onPress={() => void handleReact(emoji)}
                   style={{
@@ -185,7 +174,7 @@ export function MessageActionsSheet({
         <View style={{ flexDirection: 'row', gap: 7, paddingHorizontal: 2, paddingBottom: 8 }}>
           <QuickAction
             icon={<ReplyIcon color={colors.sage} />}
-            label={L.reply}
+            label={t('msg_reply')}
             onPress={() => {
               onReply(message);
               onClose();
@@ -194,27 +183,27 @@ export function MessageActionsSheet({
           {canForward && (
             <QuickAction
               icon={<ForwardIcon color={colors.blue} />}
-              label={L.forward}
+              label={t('msg_forward')}
               onPress={() => {
                 onForward(message);
                 onClose();
               }}
             />
           )}
-          {canCopy && <QuickAction icon={<CopyIcon color={colors.t2} />} label={L.copy} onPress={() => void handleCopy()} />}
+          {canCopy && <QuickAction icon={<CopyIcon color={colors.t2} />} label={t('msg_copy')} onPress={() => void handleCopy()} />}
         </View>
         {canModify && (
           <Pressable onPress={() => onEdit(message)} disabled={isSubmitting} style={{ paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12 }}>
-            <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.edit}</Text>
+            <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{t('msg_edit')}</Text>
           </Pressable>
         )}
         {canModify && (
           <Pressable onPress={() => void handleDelete()} disabled={isSubmitting} style={{ paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, opacity: isSubmitting ? 0.5 : 1 }}>
-            <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.delete}</Text>
+            <Text style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.danger }}>{t('msg_delete')}</Text>
           </Pressable>
         )}
         <Pressable onPress={onClose} style={{ marginTop: 6, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
-          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
+          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{t('cancel')}</Text>
         </Pressable>
       </SheetUp>
     </View>
@@ -237,6 +226,7 @@ export function EditMessageSheet({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState(message.content ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -261,7 +251,7 @@ export function EditMessageSheet({
       <Backdrop onPress={onClose} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
         <Grabber />
-        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 9 }}>{L.edit_title}</Text>
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 9 }}>{t('edit_title')}</Text>
         <TextInput
           style={{ minHeight: 96, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingVertical: 12, paddingHorizontal: 14, fontSize: 14.5, lineHeight: 21, color: colors.tx, fontFamily: fonts.body, textAlignVertical: 'top' }}
           value={text}
@@ -275,14 +265,14 @@ export function EditMessageSheet({
             disabled={isSubmitting}
             style={{ paddingVertical: 13, paddingHorizontal: 18, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 }}
           >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{L.cancel}</Text>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{t('cancel')}</Text>
           </PressableScale>
           <PressableScale
             onPress={() => void handleSave()}
             disabled={isSubmitting || text.trim().length === 0}
             style={{ flex: 1, paddingVertical: 13, borderRadius: 13, backgroundColor: colors.sage, alignItems: 'center', opacity: isSubmitting || text.trim().length === 0 ? 0.5 : 1 }}
           >
-            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.save}</Text>
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{t('save')}</Text>
           </PressableScale>
         </View>
       </SheetUp>
@@ -309,6 +299,7 @@ export function ForwardSheet({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CustomerSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -396,12 +387,12 @@ export function ForwardSheet({
             paddingBottom: 10,
           }}
         >
-          {L.forward_title}
+          {t('fwd_title')}
         </Text>
         <View style={{ marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line2, borderRadius: 13, paddingHorizontal: 14 }}>
           <TextInput
             style={{ flex: 1, minWidth: 0, paddingVertical: 12, fontSize: 14.5, color: colors.tx, fontFamily: fonts.body }}
-            placeholder={L.forward_search_ph}
+            placeholder={t('app_search_contacts')}
             placeholderTextColor={colors.t3}
             value={query}
             onChangeText={setQuery}
@@ -410,7 +401,7 @@ export function ForwardSheet({
           />
           {searching && <ActivityIndicator color={colors.sage} size="small" />}
         </View>
-        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body, marginTop: 8, paddingHorizontal: 20 }}>{L.forward_error}</Text>}
+        {hasError && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body, marginTop: 8, paddingHorizontal: 20 }}>{t('app_forward_error')}</Text>}
         <ScrollView style={{ maxHeight: 260, marginTop: 8 }} keyboardShouldPersistTaps="handled">
           {canSendTyped && (
             <ForwardRow
@@ -431,11 +422,11 @@ export function ForwardSheet({
             />
           ))}
           {!searching && query.trim().length >= 2 && results.length === 0 && !canSendTyped && (
-            <Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.body, paddingVertical: 14, textAlign: 'center' }}>{L.forward_none}</Text>
+            <Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.body, paddingVertical: 14, textAlign: 'center' }}>{t('app_forward_none')}</Text>
           )}
         </ScrollView>
         <Pressable onPress={onClose} style={{ marginTop: 6, marginHorizontal: 16, paddingVertical: 14, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, alignItems: 'center' }}>
-          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{L.cancel}</Text>
+          <Text style={{ fontSize: 15, fontFamily: fonts.bodyBold, color: colors.t2 }}>{t('cancel')}</Text>
         </Pressable>
       </SheetUp>
     </KeyboardAvoidingView>
@@ -457,6 +448,7 @@ function ForwardRow({
   busy: boolean;
   onSend: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 20 }}>
       <Avatar name={name} size={38} />
@@ -467,7 +459,7 @@ function ForwardRow({
       <PressableScale
         onPress={onSend}
         disabled={busy || sent}
-        accessibilityLabel={sent ? `Sent to ${name}` : `Send to ${name}`}
+        accessibilityLabel={sent ? t('app_sent_to', { name }) : t('app_send_to', { name })}
         style={{
           paddingVertical: 7,
           paddingHorizontal: 15,
@@ -479,7 +471,7 @@ function ForwardRow({
         }}
       >
         <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: sent ? colors.sage : colors.bg }}>
-          {sent ? L.fwd_sent : L.forward_send}
+          {sent ? t('fwd_sent') : t('fwd_send')}
         </Text>
       </PressableScale>
     </View>

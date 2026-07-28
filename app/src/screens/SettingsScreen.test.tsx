@@ -7,6 +7,7 @@ import type { Service } from '../api/services';
 import type { TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { useAuth } from '../auth/AuthContext';
+import i18n from '../i18n';
 import type { SettingsStackParamList } from '../navigation/types';
 import { SettingsScreen } from './SettingsScreen';
 
@@ -66,6 +67,9 @@ beforeEach(() => {
 afterEach(() => {
   activeQueryClient?.clear();
   activeQueryClient = undefined;
+  // i18n is a module-level singleton; always leave it back on English so a
+  // language switch in one test never leaks into the next.
+  void i18n.changeLanguage('en');
 });
 
 function mockClient(
@@ -316,5 +320,31 @@ describe('SettingsScreen', () => {
       fireEvent.press(screen.getByText('Sign out'));
     });
     expect(signOut).toHaveBeenCalled();
+  });
+
+  it('renders in French with no English fallback leakage, including the kill-switch override', async () => {
+    await i18n.changeLanguage('fr');
+    mockClient();
+    await renderSettingsHome();
+
+    await waitFor(() => expect(screen.getByText('Réglages')).toBeTruthy());
+    // Wait for the AI-blocked gate to resolve (its own tenant + services
+    // queries) before asserting on the kill-switch card below it.
+    await waitFor(() => expect(screen.getByTestId('ai-kill-switch')).toBeTruthy());
+    expect(screen.getByText('Prestations')).toBeTruthy();
+    expect(screen.getByText('Disponibilités')).toBeTruthy();
+    expect(screen.getByText('IA & langues')).toBeTruthy();
+    expect(screen.getByText('Déroulé de conversation')).toBeTruthy();
+    expect(screen.getByText('Règles de réservation')).toBeTruthy();
+    expect(screen.getByText('Données & confidentialité')).toBeTruthy();
+    // Owner override: the design's "AI kill switch" label never appears in
+    // any locale; the French translation of the override does.
+    expect(screen.getByText('Réceptionniste IA')).toBeTruthy();
+    expect(screen.queryByText('AI receptionist')).toBeNull();
+    expect(screen.queryByText('AI kill switch')).toBeNull();
+    // No stray English row labels from a missing fr key.
+    expect(screen.queryByText('Settings')).toBeNull();
+    expect(screen.queryByText('Services')).toBeNull();
+    expect(screen.queryByText('Availability')).toBeNull();
   });
 });

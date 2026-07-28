@@ -11,7 +11,7 @@ import { useAuth } from '../auth/AuthContext';
 import { PressableScale, ScreenIn } from '../components/anim';
 import type { OnboardingStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
-import { L } from './onboarding/copy';
+import { useOnboardingCopy } from './onboarding/copy';
 import { StepAddress } from './onboarding/StepAddress';
 import { StepAi } from './onboarding/StepAi';
 import { StepAvailability } from './onboarding/StepAvailability';
@@ -37,9 +37,9 @@ import { StepServices } from './onboarding/StepServices';
 // RootNavigator swaps into the app.
 
 // The backend requires a non-empty business name to provision a tenant, so
-// skipping step 1 without typing one provisions this editable default
-// (Settings -> profile) rather than dead-ending the wizard.
-const DEFAULT_BUSINESS_NAME = 'My studio';
+// skipping step 1 without typing one provisions an editable default
+// (L.default_biz_name, in the provider's language - Settings -> profile)
+// rather than dead-ending the wizard.
 
 // The design collects no timezone on this step; the backend requires one,
 // so it is derived from the device rather than faked. Fallback keeps
@@ -57,6 +57,7 @@ const STEP_COUNT = 8;
 // Brand row + 150px animated progress bar + skip-all ✕ (40% opacity,
 // deliberately de-emphasised).
 function OnbHeader({ step, onSkipAll }: { step: number; onSkipAll: () => void }) {
+  const L = useOnboardingCopy();
   // Lazy state (not a ref) holds the Animated.Value - the same pattern as
   // components/anim/useEntrance - so render never reads a ref.
   const [fraction] = useState(() => new Animated.Value((step + 1) / STEP_COUNT));
@@ -80,7 +81,7 @@ function OnbHeader({ step, onSkipAll }: { step: number; onSkipAll: () => void })
       <View style={{ flex: 1, maxWidth: 150, marginHorizontal: 14, height: 5, borderRadius: 3, backgroundColor: colors.s3, overflow: 'hidden' }}>
         <Animated.View testID="onboarding-progress-fill" style={{ width, height: '100%', borderRadius: 3, backgroundColor: colors.sage }} />
       </View>
-      <PressableScale onPress={onSkipAll} hitSlop={10} accessibilityLabel="Skip setup" style={{ opacity: 0.4 }}>
+      <PressableScale onPress={onSkipAll} hitSlop={10} accessibilityLabel={L.skip_setup} style={{ opacity: 0.4 }}>
         <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 12, color: colors.t3 }}>✕</Text>
       </PressableScale>
     </View>
@@ -88,6 +89,7 @@ function OnbHeader({ step, onSkipAll }: { step: number; onSkipAll: () => void })
 }
 
 export function OnboardingScreen() {
+  const L = useOnboardingCopy();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
@@ -127,9 +129,9 @@ export function OnboardingScreen() {
       return;
     }
     setError(null);
-    const name = businessName.trim() || (viaSkip ? DEFAULT_BUSINESS_NAME : '');
+    const name = businessName.trim() || (viaSkip ? L.default_biz_name : '');
     if (!name) {
-      setError('Business name is required.');
+      setError(L.name_required);
       return;
     }
 
@@ -150,7 +152,7 @@ export function OnboardingScreen() {
         setTenantReady(true);
         setStep(1);
       } else {
-        setError('Could not create your account. Try again.');
+        setError(L.create_error);
       }
     } finally {
       setIsSubmitting(false);

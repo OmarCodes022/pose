@@ -1,7 +1,9 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
@@ -10,6 +12,7 @@ import type { SettingsStackParamList } from '../navigation/types';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, Ring, ScreenIn } from '../components/anim';
+import '../i18n';
 import { colors, fonts, radius } from '../theme';
 
 // WhatsApp link/status, matched to the posé design (isWhatsApp screen): its
@@ -18,7 +21,9 @@ import { colors, fonts, radius } from '../theme';
 // device), DISCONNECTED (broken-link badge,
 // Reconnect), and SCAN-TO-LINK (QR + "link with a code instead" code with a
 // live expiry countdown, Save). All backend behaviour is unchanged from the
-// relink rewrite - only the presentation now matches the design.
+// relink rewrite - only the presentation now matches the design. Copy
+// comes from the i18n resources (design wa_* keys plus app_wa_*
+// additions).
 
 // The countdown is purely informational - the app NO LONGER relaunches the
 // worker when a code expires. The worker owns the code lifecycle: it keeps
@@ -40,13 +45,13 @@ export const CONNECTING_TIMEOUT_SECONDS = 45;
 
 const WA_SESSION_QUERY_KEY = ['wa-session'] as const;
 
-// Serif status titles per session state, matching the design's Spectral
-// headings.
-const STATUS_TITLE: Record<string, string> = {
-  linked: 'Linked',
-  connecting: 'Connecting…',
-  disconnected: 'Disconnected',
-  banned: 'Banned',
+// Session status -> its i18n title key, matching the design's Spectral
+// headings (wa_linked / wa_connecting / wa_disconnected / wa_banned).
+const STATUS_TITLE_KEY: Record<string, string> = {
+  linked: 'wa_linked',
+  connecting: 'wa_connecting',
+  disconnected: 'wa_disconnected',
+  banned: 'wa_banned',
 };
 
 // Turns a thrown link error into something a provider can act on. Our
@@ -54,41 +59,42 @@ const STATUS_TITLE: Record<string, string> = {
 // hit (invalid number, a link already in progress, a launch failure),
 // so those are shown verbatim; auth and network failures get their own
 // clear guidance.
-export function friendlyLinkError(error: unknown): string {
+export function friendlyLinkError(error: unknown, t: TFunction): string {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.status === 403) {
-      return 'Your session expired. Sign out and back in, then try again.';
+      return t('app_err_session_expired');
     }
     return error.message;
   }
-  return 'Could not reach the server. Check your connection and try again.';
+  return t('app_err_network');
 }
 
 // A human "last active" line from the server timestamp (the design's
 // "Last active 2 h ago"). Kept coarse - minutes / hours / days.
-function lastActiveLabel(iso: string | null): string | null {
+function lastActiveLabel(iso: string | null, t: TFunction): string | null {
   if (!iso) return null;
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return null;
   const mins = Math.max(0, Math.floor((Date.now() - then) / 60000));
-  if (mins < 1) return 'Last active just now';
-  if (mins < 60) return `Last active ${mins} min ago`;
+  if (mins < 1) return t('app_wa_last_now');
+  if (mins < 60) return t('app_wa_last_min', { n: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `Last active ${hours} h ago`;
+  if (hours < 24) return t('app_wa_last_hour', { n: hours });
   const days = Math.floor(hours / 24);
-  return `Last active ${days} d ago`;
+  return t('app_wa_last_day', { n: days });
 }
 
 // The screen's own header (native headers are hidden app-wide), padded
 // past the notch and drawn like the design: a back chevron and title.
 function Header({ insets }: { insets: EdgeInsets }) {
+  const { t } = useTranslation();
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'WhatsAppStatus'>>();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
       <PressableScale onPress={() => navigation.goBack()} hitSlop={8} style={styles.backButton}>
         <Text style={styles.backIcon}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
       </PressableScale>
-      <Text style={styles.headerTitle}>WhatsApp</Text>
+      <Text style={styles.headerTitle}>{t('set_wa')}</Text>
     </View>
   );
 }
@@ -126,6 +132,7 @@ function PairingCard({
   // remaining time (or expired), instead of a fresh-looking full TTL.
   createdAt: string | null;
 }) {
+  const { t } = useTranslation();
   // Fallback anchor for the rare case the server did not send a timestamp;
   // captured once at mount (the view is keyed on the code, so a new code
   // remounts and re-anchors). Held in lazy state, not a ref read in render.
@@ -148,14 +155,14 @@ function PairingCard({
 
   return (
     <ScreenIn style={styles.codeCard} delay={90} distance={10}>
-      <Text style={styles.codeLabel}>Link with a code instead</Text>
+      <Text style={styles.codeLabel}>{t('wa_switch_code')}</Text>
       <Text style={[styles.pairingCode, expired && styles.pairingCodeExpired]}>{code}</Text>
       {!expired ? (
-        <Text style={styles.countdown}>Expires in {secondsLeft}s</Text>
+        <Text style={styles.countdown}>{t('wa_expires', { n: secondsLeft })}</Text>
       ) : (
         <View style={styles.codeRefreshing}>
           <ActivityIndicator color={colors.sage} />
-          <Text style={styles.codeRefreshingText}>Code expired - getting a new one...</Text>
+          <Text style={styles.codeRefreshingText}>{t('app_wa_code_expired')}</Text>
         </View>
       )}
     </ScreenIn>
@@ -179,6 +186,7 @@ export function ConnectingView({
   // instead of fighting fake timers against concurrent rendering.
   timeoutMs?: number;
 }) {
+  const { t } = useTranslation();
   const [timedOut, setTimedOut] = useState(false);
 
   useEffect(() => {
@@ -190,15 +198,15 @@ export function ConnectingView({
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.sage} />
-        <Text style={styles.waitingText}>Waiting for a code...</Text>
+        <Text style={styles.waitingText}>{t('app_wa_waiting_code')}</Text>
       </View>
     );
   }
 
   return (
     <View style={styles.center}>
-      <Text style={styles.waitingText}>This is taking longer than expected.</Text>
-      <SolidButton title="Start over" onPress={onStartOver} disabled={isLinking} />
+      <Text style={styles.waitingText}>{t('app_wa_taking_long')}</Text>
+      <SolidButton title={t('app_wa_start_over')} onPress={onStartOver} disabled={isLinking} />
     </View>
   );
 }
@@ -234,6 +242,7 @@ function ChatBadge() {
 }
 
 export function WhatsAppStatusScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'WhatsAppStatus'>>();
@@ -268,11 +277,11 @@ export function WhatsAppStatusScreen() {
       await requestWaSessionLink(client, phoneNumber.trim() || undefined);
       await queryClient.invalidateQueries({ queryKey: WA_SESSION_QUERY_KEY });
     } catch (error) {
-      setLinkError(friendlyLinkError(error));
+      setLinkError(friendlyLinkError(error, t));
     } finally {
       setIsLinking(false);
     }
-  }, [client, queryClient, phoneNumber]);
+  }, [client, queryClient, phoneNumber, t]);
 
   // The design's hero top padding differs per view: 26px for the status
   // heroes (waNotLink / waDiscView), 22px for the scan-to-link view.
@@ -300,8 +309,8 @@ export function WhatsAppStatusScreen() {
   if (isError || !data) {
     return frame(
       <View style={styles.center}>
-        <Text style={styles.heroTitle}>Could not load the WhatsApp session status.</Text>
-        <Text style={styles.heroSub}>Check your connection, then pull back and reopen this screen.</Text>
+        <Text style={styles.heroTitle}>{t('app_err_load_wa')}</Text>
+        <Text style={styles.heroSub}>{t('app_wa_check_conn')}</Text>
       </View>,
     );
   }
@@ -314,8 +323,8 @@ export function WhatsAppStatusScreen() {
     const hasSurface = Boolean(data.qr_code || data.pairing_code);
     return frame(
       <View style={styles.hero}>
-        <Text style={styles.scanTitle}>Scan to link</Text>
-        <Text style={styles.breadcrumb}>WhatsApp → Linked devices → Link a device</Text>
+        <Text style={styles.scanTitle}>{t('wa_scan_title')}</Text>
+        <Text style={styles.breadcrumb}>{t('wa_scan_sub')}</Text>
         {data.qr_code ? (
           <View style={styles.qrCard}>
             <QRCode value={data.qr_code} size={164} />
@@ -329,7 +338,7 @@ export function WhatsAppStatusScreen() {
         {!hasSurface ? <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} /> : null}
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
         <PressableScale onPress={() => navigation.goBack()} style={styles.saveBtn} hitSlop={8}>
-          <Text style={styles.saveText}>Save</Text>
+          <Text style={styles.saveText}>{t('save')}</Text>
         </PressableScale>
       </View>,
       22,
@@ -341,8 +350,8 @@ export function WhatsAppStatusScreen() {
   // DISCONNECTED (design waDiscView): broken-link badge, the last-active
   // line, a plain-language explainer, and a solid Reconnect button.
   if (disconnected) {
-    const title = STATUS_TITLE[data.status ?? 'disconnected'] ?? 'Disconnected';
-    const active = lastActiveLabel(data.last_seen_at);
+    const title = t(STATUS_TITLE_KEY[data.status ?? 'disconnected'] ?? 'wa_disconnected');
+    const active = lastActiveLabel(data.last_seen_at, t);
     return frame(
       <>
         <View style={styles.hero}>
@@ -350,11 +359,11 @@ export function WhatsAppStatusScreen() {
           <Text style={styles.statusTitle}>{title}</Text>
           {data.phone_number && <Text style={[styles.phone, styles.phoneMuted]}>{data.phone_number}</Text>}
           {active && <Text style={styles.metaLine}>{active}</Text>}
-          <Text style={styles.discSub}>posé lost the link to your WhatsApp, so your AI is offline. Reconnect to bring it back.</Text>
+          <Text style={styles.discSub}>{t('wa_disc_sub')}</Text>
         </View>
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
         <View style={styles.reconnectWrap}>
-          <SolidButton title="Reconnect" onPress={() => void handleLink()} disabled={isLinking} />
+          <SolidButton title={t('wa_reconnect')} onPress={() => void handleLink()} disabled={isLinking} />
         </View>
       </>,
     );
@@ -370,22 +379,20 @@ export function WhatsAppStatusScreen() {
       <>
         <View style={styles.hero}>
           <LinkedBadge />
-          <Text style={styles.statusTitle}>Linked</Text>
+          <Text style={styles.statusTitle}>{t('wa_linked')}</Text>
           {data.phone_number && <Text style={styles.phone}>{data.phone_number}</Text>}
-          <Text style={styles.metaLine}>Active just now</Text>
+          <Text style={styles.metaLine}>{t('wa_last_seen')}</Text>
         </View>
 
         <View style={styles.replyCard}>
           <View style={styles.replyDot} />
-          <Text style={styles.replyText}>
-            posé only ever replies to inbound messages - the safest way to run an AI on your number.
-          </Text>
+          <Text style={styles.replyText}>{t('wa_reply_only')}</Text>
         </View>
 
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
 
         <View style={styles.relinkWrap}>
-          <OutlineButton title="Re-link device" onPress={() => void handleLink()} disabled={isLinking} />
+          <OutlineButton title={t('wa_relink')} onPress={() => void handleLink()} disabled={isLinking} />
         </View>
       </>,
     );
@@ -399,13 +406,11 @@ export function WhatsAppStatusScreen() {
     <>
       <View style={styles.hero}>
         <ChatBadge />
-        <Text style={styles.statusTitle}>Not linked yet</Text>
-        <Text style={styles.discSub}>Link your WhatsApp so the assistant can receive and reply to messages.</Text>
+        <Text style={styles.statusTitle}>{t('app_wa_not_linked')}</Text>
+        <Text style={styles.discSub}>{t('app_wa_not_linked_sub')}</Text>
       </View>
       <View style={styles.linkCard}>
-        <Text style={styles.heroSub}>
-          Enter your WhatsApp number to link with a code, or leave blank to scan a QR code on the next screen.
-        </Text>
+        <Text style={styles.heroSub}>{t('app_wa_enter_number')}</Text>
         <TextInput
           style={styles.phoneInput}
           placeholder="+33600000001"
@@ -417,8 +422,8 @@ export function WhatsAppStatusScreen() {
           editable={!isLinking}
         />
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
-        {isLinking && <Text style={styles.heroSub}>Starting the link...</Text>}
-        <SolidButton title="Link WhatsApp" onPress={() => void handleLink()} disabled={isLinking} />
+        {isLinking && <Text style={styles.heroSub}>{t('app_wa_starting_link')}</Text>}
+        <SolidButton title={t('app_wa_link_cta')} onPress={() => void handleLink()} disabled={isLinking} />
       </View>
     </>,
   );

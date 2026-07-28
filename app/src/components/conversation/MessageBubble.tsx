@@ -1,10 +1,11 @@
+import { useTranslation } from 'react-i18next';
 import { Pressable, Text, View } from 'react-native';
 import type { ConversationMessage } from '../../api/conversationDetail';
 import { colors, em, fonts, radius, shadows } from '../../theme';
 import { CallLogCard, callDirectionFor } from './CallLogCard';
 import { DocCard } from './DocCard';
 import { LocationCard } from './LocationCard';
-import { BUBBLE, formatMessageTime, messagePreview, quoteMeta, statusTicks, THREAD_COPY } from './meta';
+import { BUBBLE, bubbleLabel, formatMessageTime, messagePreview, quoteMeta, statusTicks } from './meta';
 import { PhotoMessage, PhotoPlaceholder } from './PhotoMessage';
 import { VoiceNote } from './VoiceNote';
 
@@ -31,10 +32,12 @@ function paddingFor(message: ConversationMessage, deleted: boolean) {
 }
 
 export function MessageBubble({ message, quoted, customerName, edited, onOpenMenu }: MessageBubbleProps) {
+  const { t } = useTranslation();
   const callDirection = message.kind === 'system' ? callDirectionFor(message.content) : null;
   if (callDirection) return <CallLogCard direction={callDirection} sentAt={message.sent_at} />;
 
   const b = BUBBLE[message.author];
+  const label = bubbleLabel(message.author);
   const outgoing = b.align === 'flex-end';
   const isOwn = message.author !== 'customer';
   const deleted = !!message.deleted_at;
@@ -48,7 +51,7 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
 
   return (
     <View style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
-      {b.label && !deleted && (
+      {label && !deleted && (
         <Text
           style={{
             fontSize: 10,
@@ -59,7 +62,7 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
             alignSelf: 'flex-end',
           }}
         >
-          {b.label}
+          {label}
         </Text>
       )}
       <Pressable
@@ -78,7 +81,7 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
       >
         {deleted ? (
           <Text style={{ fontSize: 14.5, lineHeight: 21, fontStyle: 'italic', color: colors.t3, fontFamily: fonts.body }}>
-            {THREAD_COPY.msg_deleted}
+            {t('msg_deleted')}
           </Text>
         ) : (
           <>
@@ -90,9 +93,9 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
       {!deleted && <ReactionChips reactions={message.reactions} align={b.align} />}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
         <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
-        {edited && !deleted && <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>· {THREAD_COPY.edited}</Text>}
+        {edited && !deleted && <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>· {t('edited')}</Text>}
         {isOwn && !deleted && (
-          ticks.text === 'Failed' ? (
+          ticks.failed ? (
             <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: ticks.color, marginLeft: 1 }}>{ticks.text}</Text>
           ) : (
             <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: ticks.color, lineHeight: 11, marginLeft: 1 }}>
@@ -164,16 +167,17 @@ export function ReactionChips({ reactions, align }: { reactions: ConversationMes
 // Kind-specific bubble body. Media whose file is not ready yet (media_url
 // null while presigning) degrades to a labelled placeholder.
 function MessageContent({ message }: { message: ConversationMessage }) {
+  const { t } = useTranslation();
   if (message.kind === 'image') {
     if (!message.media_url) return <PhotoPlaceholder caption={message.content} />;
     return <PhotoMessage url={message.media_url} caption={message.content} />;
   }
   if (message.kind === 'audio') {
-    if (!message.media_url) return <MediaPlaceholder label="🎤 Voice note" caption={message.content} />;
+    if (!message.media_url) return <MediaPlaceholder label={`🎤 ${t('app_voice_note')}`} caption={message.content} />;
     return <VoiceNote url={message.media_url} author={message.author} />;
   }
   if (message.kind === 'document') {
-    return <DocCard name={message.content || 'Document'} url={message.media_url} />;
+    return <DocCard name={message.content || t('att_doc')} url={message.media_url} />;
   }
   if (message.kind === 'location') {
     return <LocationCard content={message.content} />;

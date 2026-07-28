@@ -1,5 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useTranslation } from 'react-i18next';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -14,17 +15,13 @@ import { colors, fonts, radius } from '../theme';
 // Continue-with-Google / Continue-with-email actions over a terms line.
 // Google runs the real Cognito Hosted UI flow; email routes to the Sign-in
 // credentials screen, exactly like the prototype's goSignin.
+//
+// Copy comes from the i18n bundles (login_* keys); em dashes in the design
+// source are rendered as hyphens per house style.
 
-// Design copy (L.* English). Em dashes in the source are rendered as
-// hyphens per house style.
-const L = {
-  brand: 'posé',
-  welcome: 'Your inbox, quietly handled',
-  sub: 'The AI receptionist for independent therapists - on WhatsApp and SMS.',
-  google: 'Continue with Google',
-  email: 'Continue with email',
-  terms: 'By continuing you agree to the Terms & Privacy Policy.',
-} as const;
+// The wordmark is hardcoded in the prototype's markup, outside its L
+// objects - a brand name, never translated.
+export const BRAND = 'posé';
 
 // The prototype's multicolour Google glyph, ported to react-native-svg.
 // 19px on Welcome, 17px on Sign-in (per each button's inline svg size).
@@ -52,6 +49,7 @@ export function GoogleMark({ size = 19 }: { size?: number }) {
 }
 
 export function LoginScreen() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<AuthStackParamList, 'Login'>>();
   const { ready, prompt } = useHostedUiSignIn();
@@ -65,10 +63,10 @@ export function LoginScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             {/* Static glowing dot: box-shadow 0 0 16px sage in the source. */}
             <View style={{ width: 13, height: 13, borderRadius: radius.round, backgroundColor: colors.sage, shadowColor: colors.sage, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } }} />
-            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 26, letterSpacing: 0.5, color: colors.tx }}>{L.brand}</Text>
+            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 26, letterSpacing: 0.5, color: colors.tx }}>{BRAND}</Text>
           </View>
-          <Text style={{ fontFamily: fonts.serifMedium, fontSize: 33, lineHeight: 33 * 1.14, marginTop: 34, color: colors.tx }}>{L.welcome}</Text>
-          <Text style={{ fontFamily: fonts.body, fontSize: 14.5, lineHeight: 14.5 * 1.5, marginTop: 12, maxWidth: 300, color: colors.t3 }}>{L.sub}</Text>
+          <Text style={{ fontFamily: fonts.serifMedium, fontSize: 33, lineHeight: 33 * 1.14, marginTop: 34, color: colors.tx }}>{t('login_welcome')}</Text>
+          <Text style={{ fontFamily: fonts.body, fontSize: 14.5, lineHeight: 14.5 * 1.5, marginTop: 12, maxWidth: 300, color: colors.t3 }}>{t('login_sub')}</Text>
         </View>
 
         <View style={{ gap: 11 }}>
@@ -78,15 +76,15 @@ export function LoginScreen() {
             style={{ opacity: ready ? 1 : 0.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 11, paddingVertical: 15, borderRadius: radius.card, backgroundColor: colors.white }}
           >
             <GoogleMark />
-            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: '#1f1b16' }}>{L.google}</Text>
+            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: '#1f1b16' }}>{t('login_google')}</Text>
           </PressableScale>
           <PressableScale
             onPress={() => navigation.navigate('SignIn')}
             style={{ paddingVertical: 15, borderRadius: radius.card, backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.line2, alignItems: 'center' }}
           >
-            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: colors.tx }}>{L.email}</Text>
+            <Text style={{ fontFamily: fonts.bodySemibold, fontSize: 15, color: colors.tx }}>{t('login_email')}</Text>
           </PressableScale>
-          <Text style={{ fontFamily: fonts.body, fontSize: 11.5, color: colors.t3, textAlign: 'center', lineHeight: 11.5 * 1.5, marginTop: 8, maxWidth: 290, alignSelf: 'center' }}>{L.terms}</Text>
+          <Text style={{ fontFamily: fonts.body, fontSize: 11.5, color: colors.t3, textAlign: 'center', lineHeight: 11.5 * 1.5, marginTop: 8, maxWidth: 290, alignSelf: 'center' }}>{t('login_terms')}</Text>
         </View>
       </View>
     </ScreenIn>
