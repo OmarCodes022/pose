@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.types.json import Jsonb
+from shared.address import format_address_line
 from shared.audit import write_audit_log
 from shared.db import tenant_scope
 
@@ -193,9 +194,17 @@ def handle_create_booking_request(conn: psycopg.Connection, notif_sender: NotifS
         duration_min, buffer_min = service_row
         ends_dt = starts_dt + timedelta(minutes=duration_min + buffer_min)
 
+        # Snapshot the studio address onto the booking at confirmation, so
+        # moving studio never rewrites history (ADDRESS_CHANGE.md section 7).
+        # Null when the studio has no address yet.
+        addr_row = conn.execute(
+            "SELECT addr_street, addr_zip, addr_city FROM tenants WHERE id = %s", (tenant_id,)
+        ).fetchone()
+        addr_snapshot = format_address_line(*addr_row) or None if addr_row else None
+
         booking_row = conn.execute(
-            "INSERT INTO bookings (id, tenant_id, customer_id, service_id, starts_at, ends_at, state, "
-            "state_history, created_by) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 'confirmed', %s, 'provider') "
+            "INSERT INTO bookings (id, tenant_id, customer_id, service_id, starts_at, ends_at, state, addr, "
+            "state_history, created_by) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 'confirmed', %s, %s, 'provider') "
             "RETURNING id",
             (
                 tenant_id,
@@ -203,6 +212,7 @@ def handle_create_booking_request(conn: psycopg.Connection, notif_sender: NotifS
                 service_id,
                 starts_dt,
                 ends_dt,
+                addr_snapshot,
                 Jsonb([{"state": "confirmed", "at": datetime.now(timezone.utc).isoformat(), "actor": "provider"}]),
             ),
         ).fetchone()
