@@ -1,6 +1,7 @@
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../../api/client';
 import type { ConversationMessage } from '../../api/conversationDetail';
@@ -19,20 +20,12 @@ import { formatSeconds, messagePreview, quoteMeta, WAVE } from './meta';
 // Transport honesty: text and image sends are real. Voice notes,
 // documents and location have no send transport (POST /messages accepts
 // only text|image), so those paths record/offer the full UI and then
-// surface the gap in an amber notice instead of faking a sent bubble.
+// surface the gap in an amber notice (app_* keys - honesty copy the
+// prototype does not carry) instead of faking a sent bubble.
 
-const L = {
-  channel: 'WhatsApp',
-  type_ph: 'Message… (typing takes over)',
-} as const;
-
-const NOTICE = {
-  send_failed: 'Could not send this message. Try again.',
-  voice_gap: "Voice notes can't be sent yet.",
-  doc_gap: "Documents can't be sent yet.",
-  loc_gap: "Location sharing isn't available yet.",
-  mic_denied: 'Microphone access is needed to record.',
-} as const;
+// The channel pill's label is channel data, not copy: the prototype takes
+// it from CH[channel].label and it reads "WhatsApp" in every locale.
+const CHANNEL_LABEL = 'WhatsApp';
 
 export function ComposeBar({
   conversationId,
@@ -51,6 +44,7 @@ export function ComposeBar({
   onClearReply: () => void;
   customerName?: string;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'danger' | 'amber' } | null>(null);
@@ -79,7 +73,7 @@ export function ComposeBar({
     setNotice(null);
     const perm = await AudioModule.requestRecordingPermissionsAsync();
     if (!perm.granted) {
-      setNotice({ text: NOTICE.mic_denied, tone: 'amber' });
+      setNotice({ text: t('app_mic_denied'), tone: 'amber' });
       return;
     }
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -102,7 +96,7 @@ export function ComposeBar({
     await setAudioModeAsync({ allowsRecording: false });
     // No transport for audio messages yet - surface the gap, never a fake
     // sent bubble (the customer would not have received anything).
-    if (send) setNotice({ text: NOTICE.voice_gap, tone: 'amber' });
+    if (send) setNotice({ text: t('app_voice_gap'), tone: 'amber' });
   }
 
   async function handleSend() {
@@ -117,7 +111,7 @@ export function ComposeBar({
       onClearReply();
       onSent();
     } catch {
-      setNotice({ text: NOTICE.send_failed, tone: 'danger' });
+      setNotice({ text: t('app_send_failed'), tone: 'danger' });
     } finally {
       setIsSending(false);
     }
@@ -137,7 +131,7 @@ export function ComposeBar({
       setText('');
       onSent();
     } catch {
-      setNotice({ text: NOTICE.send_failed, tone: 'danger' });
+      setNotice({ text: t('app_send_failed'), tone: 'danger' });
     } finally {
       setIsSending(false);
     }
@@ -157,7 +151,7 @@ export function ComposeBar({
       return;
     }
     // Document / location sends have no backend transport yet.
-    setNotice({ text: kind === 'document' ? NOTICE.doc_gap : NOTICE.loc_gap, tone: 'amber' });
+    setNotice({ text: kind === 'document' ? t('app_doc_gap') : t('app_loc_gap'), tone: 'amber' });
   }
 
   const canSend = !isSending && text.trim().length > 0;
@@ -190,7 +184,7 @@ export function ComposeBar({
         }}
       >
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sage }} />
-        <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{L.channel}</Text>
+        <Text style={{ fontSize: 10.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{CHANNEL_LABEL}</Text>
       </View>
       {notice && (
         <Text style={{ fontSize: 13, color: notice.tone === 'danger' ? colors.danger : colors.amber, fontFamily: fonts.body }}>{notice.text}</Text>
@@ -200,7 +194,7 @@ export function ComposeBar({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2, paddingRight: 2, paddingLeft: 4 }}>
           <Pressable
             onPress={() => void endRecording(false)}
-            accessibilityLabel="Cancel recording"
+            accessibilityLabel={t('app_cancel_recording')}
             style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
           >
             <Text style={{ color: colors.danger, fontSize: 15 }}>✕</Text>
@@ -216,7 +210,7 @@ export function ComposeBar({
           </View>
           <PressableScale
             onPress={() => void endRecording(true)}
-            accessibilityLabel="Send voice note"
+            accessibilityLabel={t('app_send_voice')}
             style={{ width: 38, height: 38, borderRadius: radius.round, backgroundColor: colors.sage, alignItems: 'center', justifyContent: 'center' }}
           >
             <Text style={{ fontSize: 19, fontFamily: fonts.bodyBold, color: colors.bg, marginTop: -2 }}>→</Text>
@@ -227,7 +221,7 @@ export function ComposeBar({
           <PressableScale
             onPress={() => setAttachOpen(true)}
             disabled={isSending}
-            accessibilityLabel="Attach"
+            accessibilityLabel={t('app_attach')}
             hitSlop={6}
             style={{
               width: 38,
@@ -257,7 +251,7 @@ export function ComposeBar({
               color: colors.tx,
               fontFamily: fonts.body,
             }}
-            placeholder={L.type_ph}
+            placeholder={t('type_ph')}
             placeholderTextColor={colors.t3}
             value={text}
             onChangeText={setText}
@@ -267,7 +261,7 @@ export function ComposeBar({
             <PressableScale
               onPress={() => void handleSend()}
               disabled={!canSend}
-              accessibilityLabel="Send"
+              accessibilityLabel={t('fwd_send')}
               style={{
                 width: 38,
                 height: 38,
@@ -284,7 +278,7 @@ export function ComposeBar({
             <PressableScale
               onPress={() => void startRecording()}
               disabled={isSending}
-              accessibilityLabel="Record voice note"
+              accessibilityLabel={t('app_record_voice')}
               style={{
                 width: 38,
                 height: 38,
@@ -315,6 +309,7 @@ export function ReplyPreview({
   customerName?: string;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const q = quoteMeta(message, customerName);
   return (
     <FadeSlideIn duration={180} style={{ flexDirection: 'row', alignItems: 'stretch', gap: 9 }}>
@@ -340,7 +335,7 @@ export function ReplyPreview({
             {messagePreview(message)}
           </Text>
         </View>
-        <Pressable onPress={onCancel} accessibilityLabel="Cancel reply" hitSlop={8} style={{ width: 26, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={onCancel} accessibilityLabel={t('app_cancel_reply')} hitSlop={8} style={{ width: 26, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: colors.t3, fontSize: 16 }}>✕</Text>
         </Pressable>
       </View>

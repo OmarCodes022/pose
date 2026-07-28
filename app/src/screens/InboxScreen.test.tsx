@@ -6,6 +6,7 @@ import { Text } from 'react-native';
 import type { ApiClient } from '../api/client';
 import type { TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import i18n from '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { InboxScreen } from './InboxScreen';
 
@@ -566,5 +567,61 @@ describe('InboxScreen - blocked AI gate', () => {
     await renderInbox();
 
     await waitFor(() => expect(screen.getByText('AI off - setup unfinished')).toBeTruthy());
+  });
+});
+
+// Every string on this screen resolves through t(); switching the active
+// language must fully repaint the screen in French, never silently keep an
+// English string (a missing-key fallback would be invisible otherwise,
+// since the English and French copy differ everywhere checked here).
+describe('InboxScreen - French locale (no fallback leakage)', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('renders the header, pill, search field, filters and empty state in French', async () => {
+    await i18n.changeLanguage('fr');
+    mockClient(jest.fn().mockResolvedValue({ conversations: [] }));
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Messages')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('IA active')).toBeTruthy());
+    expect(screen.getByPlaceholderText('Rechercher')).toBeTruthy();
+    expect(screen.getByText('Tous')).toBeTruthy();
+    expect(screen.getByText('Non lus')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Aucune conversation pour l’instant.')).toBeTruthy());
+
+    expect(screen.queryByText('Inbox')).toBeNull();
+    expect(screen.queryByText('AI on')).toBeNull();
+    expect(screen.queryByPlaceholderText('Search conversations')).toBeNull();
+    expect(screen.queryByText('All')).toBeNull();
+    expect(screen.queryByText('No conversations yet.')).toBeNull();
+  });
+
+  it('renders swipe-action labels and the undo toast in French', async () => {
+    await i18n.changeLanguage('fr');
+    const { patch } = mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Jamal B.', last_message_preview: 'dispo demain ?', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('Jamal B.')).toBeTruthy());
+    within(screen.getByTestId('swipe-pin-c1')).getByText('Épingler');
+    within(screen.getByTestId('swipe-mute-c1')).getByText('Muet');
+    within(screen.getByTestId('swipe-archive-c1')).getByText('Archiver');
+
+    fireEvent.press(screen.getByTestId('swipe-archive-c1'));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/conversations/c1', { archived: true }));
+    expect(screen.getByText('Conversation archivée')).toBeTruthy();
+    expect(screen.getByText('Annuler')).toBeTruthy();
+    expect(screen.queryByText('Conversation archived')).toBeNull();
+    expect(screen.queryByText('Undo')).toBeNull();
   });
 });

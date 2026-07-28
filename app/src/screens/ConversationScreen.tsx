@@ -2,6 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
   Keyboard,
@@ -42,15 +43,13 @@ import { colors, fonts } from '../theme';
 // header with tinted avatar + search/contact controls, the booking-flow
 // chip strip, the four-state AI status strip, the bubble thread with date
 // separators / unread divider / typing indicator, the in-thread approval
-// card, and the composer. SPEC.md 10.2. All send/takeover/approval/edit/
-// delete/react/forward transport is the real API.
+// card, and the composer. SPEC.md 10.2. Copy resolves through i18n; all
+// send/takeover/approval/edit/delete/react/forward transport is the real
+// API.
 
-const L = {
-  channel: 'WhatsApp',
-  search_ph: 'Search in chat',
-  search_none: 'No matches',
-  confirmed_note: 'Booking confirmed · reply sent',
-} as const;
+// The header's channel subline is channel data, not copy: the prototype
+// takes it from CH[channel].label and it reads "WhatsApp" in every locale.
+const CHANNEL_LABEL = 'WhatsApp';
 
 // Whether the soft keyboard is currently up. The lift itself is done by a
 // KeyboardAvoidingView (reliable under Expo SDK 57 edge-to-edge, where
@@ -72,6 +71,7 @@ function useKeyboardVisible(): boolean {
 }
 
 export function ConversationScreen() {
+  const { t } = useTranslation();
   const route = useRoute<RouteProp<InboxStackParamList, 'Conversation'>>();
   const navigation = useNavigation<NativeStackNavigationProp<InboxStackParamList, 'Conversation'>>();
   const insets = useSafeAreaInsets();
@@ -197,7 +197,7 @@ export function ConversationScreen() {
       <View style={{ flex: 1, backgroundColor: colors.s0 }}>
         {header}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load this conversation.</Text>
+          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_load_error_conversation')}</Text>
         </View>
       </View>
     );
@@ -336,7 +336,7 @@ export function ConversationScreen() {
           )}
           {showConfirmedPill && !data.pending_draft && <ConfirmedPill />}
           {searchOpen && q.length > 0 && visibleMessages.length === 0 && (
-            <Text style={{ alignSelf: 'center', marginTop: 20, color: colors.t3, fontSize: 13, fontFamily: fonts.body }}>{L.search_none}</Text>
+            <Text style={{ alignSelf: 'center', marginTop: 20, color: colors.t3, fontSize: 13, fontFamily: fonts.body }}>{t('search_none')}</Text>
           )}
         </ScrollView>
         {!sheetOpen && (
@@ -395,6 +395,7 @@ export function ConversationScreen() {
 
 // The centred confirmation pill shown after an approval (design: cardDone).
 function ConfirmedPill() {
+  const { t } = useTranslation();
   return (
     <View
       style={{
@@ -412,7 +413,7 @@ function ConfirmedPill() {
       }}
     >
       <Text style={{ color: colors.sage, fontSize: 13 }}>✓</Text>
-      <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.sage }}>{L.confirmed_note}</Text>
+      <Text style={{ fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.sage }}>{t('confirmed_note')}</Text>
     </View>
   );
 }
@@ -446,10 +447,11 @@ function ConversationHeader({
   onToggleSearch: () => void;
   onSearchChange: (text: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <View style={{ paddingTop: insetsTop + 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.s0 }}>
       <View style={{ paddingHorizontal: 12, paddingBottom: 9, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Pressable onPress={onBack} accessibilityLabel="Back" hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={onBack} accessibilityLabel={t('onb_back')} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
         </Pressable>
         {/* The avatar + name block routes to the contact sheet, matching the
@@ -457,20 +459,20 @@ function ConversationHeader({
         <Pressable
           onPress={onOpenCustomer}
           disabled={!onOpenCustomer}
-          accessibilityLabel="Contact"
+          accessibilityLabel={t('customer')}
           style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}
         >
           <Avatar name={customerName} size={37} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ fontSize: 15.5, fontFamily: fonts.bodyBold, letterSpacing: 0.15, color: colors.tx }}>{customerName}</Text>
-            <Text style={{ fontSize: 11.5, color: colors.t3, fontFamily: fonts.body }}>{L.channel}</Text>
+            <Text style={{ fontSize: 11.5, color: colors.t3, fontFamily: fonts.body }}>{CHANNEL_LABEL}</Text>
           </View>
         </Pressable>
-        <Pressable onPress={onToggleSearch} accessibilityLabel="Search" hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={onToggleSearch} accessibilityLabel={t('app_search')} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
           <SearchGlyph color={colors.t2} size={15} />
         </Pressable>
         {onOpenCustomer && (
-          <Pressable onPress={onOpenCustomer} accessibilityLabel="Customer" hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable onPress={onOpenCustomer} accessibilityLabel={t('app_customer')} hitSlop={8} style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
             <DotsIcon color={colors.t2} />
           </Pressable>
         )}
@@ -493,7 +495,7 @@ function ConversationHeader({
             <SearchGlyph color={colors.t3} size={15} />
             <TextInput
               style={{ flex: 1, minWidth: 0, fontSize: 14, color: colors.tx, fontFamily: fonts.body, padding: 0 }}
-              placeholder={L.search_ph}
+              placeholder={t('search_conv_ph')}
               placeholderTextColor={colors.t3}
               value={searchQuery}
               onChangeText={onSearchChange}

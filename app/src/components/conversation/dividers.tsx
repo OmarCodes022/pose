@@ -1,6 +1,7 @@
+import { useTranslation } from 'react-i18next';
 import { Text, View, type LayoutChangeEvent } from 'react-native';
+import '../../i18n';
 import { colors, em, fonts } from '../../theme';
-import { THREAD_COPY } from './meta';
 
 // The thread's two separators, ported 1:1 from the prototype.
 
@@ -24,10 +25,12 @@ export function DateDivider({ label }: { label: string }) {
 }
 
 // The amber unread marker: two rgba(226,192,138,.3) rules around "N new
-// messages" (singular form for 1), placed before the first unread inbound
-// message. onLayout reports its y so the screen can scroll it into view.
+// messages", placed before the first unread inbound message. The label is
+// the i18next-plural new_msgs key (one/other, plus few/many in Russian);
+// `count` drives the plural pick and `n` fills the placeholder. onLayout
+// reports its y so the screen can scroll it into view.
 export function UnreadDivider({ count, onLayout }: { count: number; onLayout?: (e: LayoutChangeEvent) => void }) {
-  const label = count === 1 ? THREAD_COPY.new_msg_one : THREAD_COPY.new_msgs(count);
+  const { t } = useTranslation();
   return (
     <View testID="unread-divider" onLayout={onLayout} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginVertical: 2 }}>
       <View style={{ flex: 1, height: 1, backgroundColor: 'rgba(226,192,138,0.3)' }} />
@@ -40,7 +43,7 @@ export function UnreadDivider({ count, onLayout }: { count: number; onLayout?: (
           color: colors.amber,
         }}
       >
-        {label}
+        {t('new_msgs', { count, n: count })}
       </Text>
       <View style={{ flex: 1, height: 1, backgroundColor: 'rgba(226,192,138,0.3)' }} />
     </View>

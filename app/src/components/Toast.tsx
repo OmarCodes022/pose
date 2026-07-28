@@ -1,16 +1,19 @@
+import { useTranslation } from 'react-i18next';
 import { Pressable, Text } from 'react-native';
+import '../i18n';
 import { colors, fonts, radius } from '../theme';
 import { Entrance } from './anim';
 
 // The posé undo toast: a floating dark bar with the message and a sage
-// Undo action, entering with scrIn .2s. The prototype writes both the fill
-// (#39342a) and this shadow inline - neither has a design token.
+// Undo action (design: L.undo), entering with scrIn .2s. The prototype
+// writes both the fill (#39342a) and this shadow inline - neither has a
+// design token.
 const TOAST_BG = '#39342a';
 const TOAST_SHADOW = '0 16px 36px -18px rgba(0,0,0,0.9)';
 
 export function Toast({
   msg,
-  undoLabel = 'Undo',
+  undoLabel,
   onUndo,
   bottom = 20,
   testID,
@@ -22,6 +25,7 @@ export function Toast({
   bottom?: number;
   testID?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Entrance
       duration={200}
@@ -51,7 +55,7 @@ export function Toast({
         accessibilityRole="button"
         style={{ paddingVertical: 4, paddingHorizontal: 8 }}
       >
-        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.sage }}>{undoLabel}</Text>
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.sage }}>{undoLabel ?? t('undo')}</Text>
       </Pressable>
     </Entrance>
   );

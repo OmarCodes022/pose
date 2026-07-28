@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Text, View } from 'react-native';
 import type { ApiClient } from '../../api/client';
 import type { ConversationDetail } from '../../api/conversationDetail';
 import { resumeConversation, takeoverConversation } from '../../api/takeover';
 import { PressableScale, PulseDot } from '../anim';
+import '../../i18n';
 import { colors, fonts } from '../../theme';
 
 // The conversation status strip (design: statusLabel/Accent/Dim): four
@@ -11,11 +13,11 @@ import { colors, fonts } from '../../theme';
 // manual. `blocked` (setup incomplete: no services or no address) trumps
 // the per-conversation status and offers no button, matching the design's
 // blocked-AI gate. The global kill switch shows its own plain state.
-const AI_STATUS: Record<ConversationDetail['ai_status'] | 'blocked', { label: string; accent: string; dim: string }> = {
-  auto: { label: 'AI is replying', accent: colors.sage, dim: colors.sageDim },
-  paused: { label: 'AI paused · awaiting your approval', accent: colors.amber, dim: colors.amberDim },
-  manual: { label: "You've taken over", accent: colors.blue, dim: colors.blueDim },
-  blocked: { label: 'AI unavailable · you reply manually', accent: colors.danger, dim: 'rgba(229,143,130,0.14)' },
+const AI_STATUS: Record<ConversationDetail['ai_status'] | 'blocked', { labelKey: string; accent: string; dim: string }> = {
+  auto: { labelKey: 'ai_replying', accent: colors.sage, dim: colors.sageDim },
+  paused: { labelKey: 'ai_await', accent: colors.amber, dim: colors.amberDim },
+  manual: { labelKey: 'you_manual', accent: colors.blue, dim: colors.blueDim },
+  blocked: { labelKey: 'ai_blocked_conv', accent: colors.danger, dim: 'rgba(229,143,130,0.14)' },
 };
 
 export function AiStatusBar({
@@ -33,14 +35,16 @@ export function AiStatusBar({
   client: ApiClient;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Precedence: setup-blocked > kill switch > per-conversation status. The
-  // kill-switch copy is a deliberate honesty deviation from the prototype
-  // (which would keep claiming "AI is replying" while the switch is off).
-  const { label, accent, dim } = blocked
+  // kill-switch copy (app_kill_switch_on) is a deliberate honesty deviation
+  // from the prototype (which would keep claiming "AI is replying" while
+  // the switch is off).
+  const { labelKey, accent, dim } = blocked
     ? AI_STATUS.blocked
     : globallyPaused
-      ? { label: 'AI off · kill switch on', accent: colors.amber, dim: colors.amberDim }
+      ? { labelKey: 'app_kill_switch_on', accent: colors.amber, dim: colors.amberDim }
       : AI_STATUS[aiStatus];
   const showTakeOver = !blocked && !globallyPaused && aiStatus === 'auto';
   const showResume = !blocked && !globallyPaused && aiStatus === 'manual';
@@ -69,12 +73,12 @@ export function AiStatusBar({
       }}
     >
       <PulseDot size={7} color={accent} duration={2000} />
-      <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{label}</Text>
+      <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{t(labelKey)}</Text>
       {showTakeOver && (
-        <StatusButton label="Take over" variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
+        <StatusButton label={t('take_over')} variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
       )}
       {showResume && (
-        <StatusButton label="Resume AI" variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
+        <StatusButton label={t('resume_ai')} variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />
       )}
     </View>
   );

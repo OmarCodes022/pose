@@ -8,6 +8,7 @@ import { approveDraft, proposeDraft, regenerateDraft, rejectDraft, sendDraft } f
 import { fetchServices, type Service } from '../api/services';
 import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import i18n from '../i18n';
 import { ApprovalCard } from './ApprovalCard';
 
 jest.mock('../api/draftActions');
@@ -450,5 +451,34 @@ describe('ApprovalCard - address auto-share note', () => {
 
     await waitFor(() => expect(screen.getByText('Approve')).toBeTruthy());
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+// Every string on this card resolves through t(); switching the active
+// language must fully repaint it in French, never silently keep an English
+// string (a missing-key fallback would be invisible otherwise, since the
+// English and French copy differ everywhere checked here).
+describe('ApprovalCard - French locale (no fallback leakage)', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('renders the title, summary labels and action buttons in French', async () => {
+    await i18n.changeLanguage('fr');
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    await waitFor(() => expect(screen.getByText('Demande de confirmation')).toBeTruthy());
+    expect(screen.getByText('Récapitulatif')).toBeTruthy();
+    expect(screen.getByText('Prestation')).toBeTruthy();
+    expect(screen.getByText('Quand')).toBeTruthy();
+    expect(screen.getByText('Tarif')).toBeTruthy();
+    expect(screen.getByText('Valider')).toBeTruthy();
+    expect(screen.getByText('Refuser')).toBeTruthy();
+    expect(screen.getByText('Proposer un autre horaire')).toBeTruthy();
+
+    expect(screen.queryByText('Confirmation request')).toBeNull();
+    expect(screen.queryByText('Approve')).toBeNull();
+    expect(screen.queryByText('Reject')).toBeNull();
+    expect(screen.queryByText('Propose another time')).toBeNull();
   });
 });

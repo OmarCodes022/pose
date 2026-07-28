@@ -1,14 +1,16 @@
+import { useTranslation } from 'react-i18next';
 import { Text, View } from 'react-native';
 import { PulseDot } from '../anim';
+import '../../i18n';
 import { colors, em, fonts } from '../../theme';
-
-const AI_TYPING = 'writing a reply…';
 
 // The "posé AI is writing" bubble (design: typingVisible): sage-tinted,
 // right-aligned with the outgoing 20/20/7/20 tail, three 6px pulseGlow
-// dots staggered 0/.2/.4s and the caption. Shown only while the AI holds
+// dots staggered 0/.2/.4s and the caption (L.ai_typing). "posé AI" is the
+// product name, identical in every locale. Shown only while the AI holds
 // the conversation AND the last message is the customer's.
 export function TypingIndicator() {
+  const { t } = useTranslation();
   return (
     <View style={{ alignSelf: 'flex-end', alignItems: 'flex-end', gap: 3 }}>
       <Text
@@ -43,7 +45,7 @@ export function TypingIndicator() {
             <PulseDot key={delay} size={6} color={colors.sage} duration={1200} delay={delay} />
           ))}
         </View>
-        <Text style={{ fontSize: 11.5, color: colors.sage, fontFamily: fonts.body }}>{AI_TYPING}</Text>
+        <Text style={{ fontSize: 11.5, color: colors.sage, fontFamily: fonts.body }}>{t('ai_typing')}</Text>
       </View>
     </View>
   );

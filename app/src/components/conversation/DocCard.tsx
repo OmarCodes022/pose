@@ -1,15 +1,18 @@
+import { useTranslation } from 'react-i18next';
 import { Linking, Pressable, Text, View } from 'react-native';
+import '../../i18n';
 import { colors, fonts } from '../../theme';
 
 // A document bubble body (design: m.isDoc): a 38x44 page thumb with a
 // folded top-right corner and a mono PDF tag, next to the file name and
 // (when known) size. Tapping opens the file in the OS handler.
 export function DocCard({ name, sizeLabel, url }: { name: string; sizeLabel?: string | null; url: string | null }) {
+  const { t } = useTranslation();
   const open = () => {
     if (url) void Linking.openURL(url);
   };
   return (
-    <Pressable onPress={open} disabled={!url} accessibilityLabel={`Open ${name}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 186 }}>
+    <Pressable onPress={open} disabled={!url} accessibilityLabel={t('app_open_file', { name })} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 186 }}>
       <View
         style={{
           width: 38,

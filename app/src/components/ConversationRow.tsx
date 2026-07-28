@@ -1,5 +1,7 @@
+import { useTranslation } from 'react-i18next';
 import { Animated, Pressable, Text, View } from 'react-native';
 import type { AiStatus, ConversationSummary, MessageKind } from '../api/conversations';
+import i18n from '../i18n';
 import { colors, em, fonts, radius } from '../theme';
 import { usePressScale } from './anim';
 import { Avatar } from './Avatar';
@@ -11,18 +13,13 @@ import { MuteGlyph, PinGlyph } from './InboxGlyphs';
 // dot, name + relative time, preview + trailing badges (pin marker, mute
 // icon, APPROVE tag, unread count - greyed to s2 when muted - or the sage
 // manual-unread dot), and the amber left edge when the row needs the
-// provider. Every value is from the prototype's conversation-row markup.
+// provider. Every value is from the prototype's conversation-row markup;
+// copy resolves through i18n (the component re-renders on language change
+// via useTranslation).
 
-const L = {
-  approve: 'Approve',
-  yesterday: 'Yesterday',
-  rel_now: 'now',
-  rel_min: 'min',
-  rel_hour: 'h',
-} as const;
-
-// Monday-first weekday names (L.wd_mon..wd_sun).
-const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
+// Monday-first weekday name keys, exactly the prototype's relTime dayNames
+// ([L.wd_mon..L.wd_sun]).
+const WEEKDAY_KEYS_MON_FIRST = ['wd_mon', 'wd_tue', 'wd_wed', 'wd_thu', 'wd_fri', 'wd_sat', 'wd_sun'] as const;
 
 const AI_STATUS_COLOR: Record<AiStatus, string> = {
   auto: colors.sage,
@@ -31,10 +28,10 @@ const AI_STATUS_COLOR: Record<AiStatus, string> = {
 };
 
 // Relative row time, mirroring the prototype's relTime(): minutes then
-// hours for today, "Yesterday" for the previous calendar day, and the
-// weekday name beyond that. Derived from the thread's last message
-// timestamp (`last_message_at` IS that timestamp server-side), so the row
-// and the thread can never disagree.
+// hours for today (L.rel_now/rel_min/rel_hour), "Yesterday" for the
+// previous calendar day, and the weekday name beyond that. Derived from
+// the thread's last message timestamp (`last_message_at` IS that timestamp
+// server-side), so the row and the thread can never disagree.
 export function relativeRowTime(iso: string | null, now: Date = new Date()): string {
   if (!iso) return '';
   const then = new Date(iso);
@@ -43,20 +40,20 @@ export function relativeRowTime(iso: string | null, now: Date = new Date()): str
   const dayDiff = Math.round((dayStart(now) - dayStart(then)) / 86400000);
   if (dayDiff <= 0) {
     const diffMin = Math.floor((now.getTime() - then.getTime()) / 60000);
-    if (diffMin < 1) return L.rel_now;
-    if (diffMin < 60) return `${diffMin} ${L.rel_min}`;
-    return `${Math.max(1, Math.round(diffMin / 60))} ${L.rel_hour}`;
+    if (diffMin < 1) return i18n.t('rel_now');
+    if (diffMin < 60) return `${diffMin} ${i18n.t('rel_min')}`;
+    return `${Math.max(1, Math.round(diffMin / 60))} ${i18n.t('rel_hour')}`;
   }
-  if (dayDiff === 1) return L.yesterday;
-  return WEEKDAYS[(then.getDay() + 6) % 7];
+  if (dayDiff === 1) return i18n.t('yesterday');
+  return i18n.t(WEEKDAY_KEYS_MON_FIRST[(then.getDay() + 6) % 7]);
 }
 
-// Inbox preview labels for a non-text last message.
-const MEDIA_PREVIEW_LABEL: Record<'image' | 'audio' | 'document' | 'location', string> = {
-  image: '📷 Photo',
-  audio: '🎤 Voice note',
-  document: '📄 Document',
-  location: '📍 Location',
+// Inbox preview label keys for a non-text last message.
+const MEDIA_PREVIEW: Record<'image' | 'audio' | 'document' | 'location', { icon: string; key: string }> = {
+  image: { icon: '📷', key: 'att_photo' },
+  audio: { icon: '🎤', key: 'app_voice_note' },
+  document: { icon: '📄', key: 'att_doc' },
+  location: { icon: '📍', key: 'att_loc' },
 };
 
 // The list-preview text for a conversation row. When the last message is a
@@ -69,11 +66,12 @@ export function lastMessagePreview(c: ConversationSummary): string {
   const preview = c.last_message_preview?.trim();
   if (preview) return preview;
   const kind: MessageKind | null | undefined = c.last_message_kind;
-  if (kind && kind in MEDIA_PREVIEW_LABEL) {
-    return MEDIA_PREVIEW_LABEL[kind as keyof typeof MEDIA_PREVIEW_LABEL];
+  if (kind && kind in MEDIA_PREVIEW) {
+    const media = MEDIA_PREVIEW[kind as keyof typeof MEDIA_PREVIEW];
+    return `${media.icon} ${i18n.t(media.key)}`;
   }
   if (kind === 'text' || kind === 'system') return '';
-  return '📎 Attachment';
+  return `📎 ${i18n.t('app_attachment')}`;
 }
 
 export function ConversationRow({
@@ -95,8 +93,9 @@ export function ConversationRow({
   needsYou: boolean;
   onPress: () => void;
 }) {
+  const { t } = useTranslation();
   const id = item.conversation_id;
-  const name = item.customer_name ?? 'Unknown';
+  const name = item.customer_name ?? t('app_unknown');
   const showBadge = unreadOn && item.unread_count > 0;
   const showDot = unreadOn && item.unread_count === 0;
   const press = usePressScale({ scale: 1, opacity: 0.55 });
@@ -152,7 +151,7 @@ export function ConversationRow({
                     color: colors.amber,
                   }}
                 >
-                  {L.approve}
+                  {t('needs_approval')}
                 </Text>
               </View>
             )}

@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversations } from '../api/conversations';
@@ -10,25 +11,19 @@ import { useApiClient } from '../api/useApiClient';
 import { ScrIn } from '../components/anim';
 import { avatarTint, initialsFor } from '../components/Avatar';
 import { SearchGlyph } from '../components/Glyphs';
+import '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
 
 // New-conversation screen, ported 1:1 from the posé prototype (isNewChat
 // screen): a sticky header with a back chevron + "New conversation" title
 // and a "Name or phone number" search field, then a CONTACTS list of
-// name-tinted avatars with a phone/"no number" subline. Typing runs the
-// real /customers?search name+phone lookup (per customer_routes: this is
-// exactly the endpoint that screen uses) and each hit opens that
+// name-tinted avatars with a phone/"no number" subline. Copy is the
+// design's new_chat*/contacts/no_number/regular keys via i18n. Typing runs
+// the real /customers?search name+phone lookup (per customer_routes: this
+// is exactly the endpoint that screen uses) and each hit opens that
 // customer's sheet; with no query it lists the people you already have
 // conversations with, tapping straight into the existing chat.
-const L = {
-  new_chat: 'New conversation',
-  new_chat_ph: 'Name or phone number',
-  contacts: 'Contacts',
-  no_number: 'No number on file',
-  regular: 'Regular',
-  search_none: 'No matches',
-} as const;
 
 type NewChatNav = NativeStackNavigationProp<InboxStackParamList, 'NewChat'>;
 
@@ -49,6 +44,7 @@ interface Pick {
 }
 
 export function NewChatScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NewChatNav>();
@@ -70,26 +66,26 @@ export function NewChatScreen() {
   const picks: Pick[] = searching
     ? results.map((c) => ({
         key: c.customer_id,
-        name: c.display_name ?? 'Unknown',
-        sub: c.phone_number || L.no_number,
+        name: c.display_name ?? t('app_unknown'),
+        sub: c.phone_number || t('no_number'),
         mono: !!c.phone_number,
         regular: isRegular((c as SearchHit).tags),
         onPress: () =>
           navigation.navigate('CustomerSheet', {
             customerId: c.customer_id,
-            customerName: c.display_name ?? 'Unknown',
+            customerName: c.display_name ?? t('app_unknown'),
           }),
       }))
     : conversations.map((c) => ({
         key: c.conversation_id,
-        name: c.customer_name ?? 'Unknown',
-        sub: L.no_number,
+        name: c.customer_name ?? t('app_unknown'),
+        sub: t('no_number'),
         mono: false,
         regular: false,
         onPress: () =>
           navigation.navigate('Conversation', {
             conversationId: c.conversation_id,
-            customerName: c.customer_name ?? 'Unknown',
+            customerName: c.customer_name ?? t('app_unknown'),
           }),
       }));
 
@@ -111,13 +107,13 @@ export function NewChatScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable
             onPress={() => navigation.goBack()}
-            accessibilityLabel="Back"
+            accessibilityLabel={t('onb_back')}
             hitSlop={8}
             style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
           >
             <Text style={{ fontSize: 27, color: colors.sage, marginTop: -3 }}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
           </Pressable>
-          <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.new_chat}</Text>
+          <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{t('new_chat')}</Text>
         </View>
         <View
           style={{
@@ -140,7 +136,7 @@ export function NewChatScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder={L.new_chat_ph}
+            placeholder={t('new_chat_ph')}
             placeholderTextColor={colors.t3}
             autoCapitalize="none"
             autoCorrect={false}
@@ -162,7 +158,7 @@ export function NewChatScreen() {
             color: colors.t3,
           }}
         >
-          {L.contacts}
+          {t('contacts')}
         </Text>
 
         {searchLoading ? (
@@ -171,7 +167,7 @@ export function NewChatScreen() {
           </View>
         ) : noResults ? (
           <Text style={{ paddingVertical: 32, paddingHorizontal: 24, textAlign: 'center', color: colors.t3, fontFamily: fonts.body, fontSize: 13.5 }}>
-            {L.search_none}
+            {t('search_none')}
           </Text>
         ) : (
           picks.map((p) => <ContactRow key={p.key} pick={p} />)
@@ -182,6 +178,7 @@ export function NewChatScreen() {
 }
 
 function ContactRow({ pick }: { pick: Pick }) {
+  const { t } = useTranslation();
   const tint = avatarTint(pick.name);
   return (
     <Pressable
@@ -230,7 +227,7 @@ function ContactRow({ pick }: { pick: Pick }) {
               color: colors.clay,
             }}
           >
-            {L.regular}
+            {t('regular')}
           </Text>
         </View>
       )}
