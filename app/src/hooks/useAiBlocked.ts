@@ -5,11 +5,12 @@ import { useApiClient } from '../api/useApiClient';
 
 // The blocked-AI gate (handoff README, "implement this precisely"): the
 // AI is unavailable without at least one ACTIVE service or without a
-// non-blank address. One derivation for every surface - pill, banners,
-// kill-switch row, conversation suppressions, approval badges, calendar
-// degradation - so no screen can disagree with another. Semantics mirror
-// the backend's tenant_ai_blocked (zero active services OR btrim(address)
-// = '') exactly.
+// street AND a city on the structured address (postcode and access notes
+// are optional - ADDRESS_CHANGE.md section 5). One derivation for every
+// surface - pill, banners, kill-switch row, conversation suppressions,
+// approval badges, calendar degradation - so no screen can disagree with
+// another. Semantics mirror the backend's tenant_ai_blocked (zero active
+// services OR btrim(addr_street) = '' OR btrim(addr_city) = '') exactly.
 export type AiBlockedReason = 'services' | 'address';
 
 export function useAiBlocked(): {
@@ -40,7 +41,7 @@ export function useAiBlocked(): {
   // list_services, include_inactive omitted), so an empty list means no
   // active service exists - the exact gate condition.
   const noServices = services !== undefined && services.length === 0;
-  const noAddress = tenant !== undefined && !(tenant.business_address ?? '').trim();
+  const noAddress = tenant !== undefined && (!(tenant.addr_street ?? '').trim() || !(tenant.addr_city ?? '').trim());
   return {
     blocked: noServices || noAddress,
     reason: noServices ? 'services' : noAddress ? 'address' : null,

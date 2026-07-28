@@ -8,11 +8,14 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchBookingDetail, updateBooking } from '../api/bookings';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, SheetUp } from '../components/anim';
+import { TeardropDot } from '../components/Glyphs';
 import '../i18n';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
 import { colors, em, fonts } from '../theme';
+import { addressLine } from '../utils/address';
 import { calendarStateOf, isPastSlot } from '../utils/bookingDisplay';
 import { useAiBlocked } from '../hooks/useAiBlocked';
 
@@ -85,6 +88,13 @@ export function BookingDetailScreen() {
   const queryKey = ['booking', bookingId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
   const { blocked: aiBlocked } = useAiBlocked();
+  // The address row reads the CURRENT studio address, not a booking
+  // snapshot (that snapshot only exists in the customer history list -
+  // ADDRESS_CHANGE.md section 6): a booking's location is always "wherever
+  // the studio is today", never frozen at confirmation time.
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
+  const hasAddress = !!(tenant?.addr_street?.trim() && tenant?.addr_city?.trim());
+  const addressValue = addressLine(tenant?.addr_street, tenant?.addr_zip, tenant?.addr_city);
 
   // "when" formatters follow the app language, not the device locale.
   const lang = i18n.language;
@@ -143,6 +153,16 @@ export function BookingDetailScreen() {
         </Pressable>
         <Text style={styles.service}>{data.service_name ?? t('app_unknown_service')}</Text>
         <Text style={styles.when}>{whenLabel(data.starts_at, t, dayFmt, timeFmt)}</Text>
+
+        {/* Hidden entirely when the provider has no address on file
+            (ADDRESS_CHANGE.md section 6), not just when it is loading. */}
+        {hasAddress && (
+          <View style={styles.addressRow} testID="booking-address-row">
+            <TeardropDot size={9} color={colors.sage} />
+            <Text style={styles.addressText}>{addressValue}</Text>
+            <Text style={styles.addressSrc}>{t('addr_from_settings')}</Text>
+          </View>
+        )}
 
         <BookingActions
           bookingId={bookingId}
@@ -354,6 +374,33 @@ const styles = StyleSheet.create({
     color: colors.sage,
     fontFamily: fonts.bodySemibold,
     marginTop: 6,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    backgroundColor: colors.s1,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  addressText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    fontFamily: fonts.bodySemibold,
+    color: colors.tx,
+  },
+  addressSrc: {
+    flexShrink: 0,
+    fontSize: 10,
+    fontFamily: fonts.bodyBold,
+    letterSpacing: em(10, 0.04),
+    textTransform: 'uppercase',
+    color: colors.sage,
   },
   actions: {
     marginTop: 16,

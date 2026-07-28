@@ -59,7 +59,7 @@ describe('CalendarScreen', () => {
     // Tenant has an address but zero active services -> blocked-AI gate on.
     (useApiClient as jest.Mock).mockReturnValue({
       get: jest.fn((path: string) => {
-        if (path === '/tenant') return Promise.resolve({ business_name: 'Studio', business_address: '12 rue', app_locale: 'en' });
+        if (path === '/tenant') return Promise.resolve({ business_name: 'Studio', addr_street: '12 rue', addr_city: 'Paris', app_locale: 'en' });
         if (path.startsWith('/services')) return Promise.resolve({ services: [] });
         return Promise.resolve({});
       }),

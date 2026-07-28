@@ -8,12 +8,14 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, Text
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
 import { fetchCustomerDetail, useUpdateCustomer } from '../api/customer';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { PressScale, ScrIn } from '../components/anim';
 import { BookingHistoryList } from '../components/BookingHistoryList';
 import '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
+import { addressLine } from '../utils/address';
 import { historyStats } from '../utils/bookingDisplay';
 
 // Customer sheet, ported 1:1 from the posé prototype (isCustomer screen):
@@ -91,6 +93,12 @@ export function CustomerSheetScreen() {
     queryKey: ['customer', customerId],
     queryFn: () => fetchCustomerDetail(client, customerId),
   });
+  // The history list needs the CURRENT studio address to fall back on for
+  // rows with no snapshot, and to judge whether a snapshot is PREVIOUS
+  // (ADDRESS_CHANGE.md section 7) - same tenant query every other address
+  // consumer uses, so it is already warm from the ['tenant'] cache.
+  const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
+  const currentAddress = addressLine(tenant?.addr_street, tenant?.addr_zip, tenant?.addr_city);
 
   // The "client since" date follows the app language, not the device locale.
   const lang = i18n.language;
@@ -176,7 +184,7 @@ export function CustomerSheetScreen() {
 
         <ScrIn delay={STEP * 6} style={{ paddingHorizontal: 18, paddingTop: 18 }}>
           <SectionLabel>{t('history')}</SectionLabel>
-          <BookingHistoryList bookings={data.bookings} />
+          <BookingHistoryList bookings={data.bookings} currentAddress={currentAddress} />
         </ScrIn>
       </ScrollView>
     </View>

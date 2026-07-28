@@ -17,7 +17,6 @@ export interface TenantSettings {
   business_name: string;
   owner_name: string | null;
   role: string | null;
-  city: string | null;
   app_locale: string;
   languages: string[];
   default_language: string;
@@ -29,8 +28,13 @@ export interface TenantSettings {
   quiet_hours: QuietHours | null;
   ai_personality: AiPersonality | null;
   ai_globally_paused: boolean;
-  business_address: string | null;
-  access_info: string | null;
+  // Structured studio address (ADDRESS_CHANGE.md): the single source of a
+  // booking address. Superseded business_address / access_info / city are
+  // gone - the API no longer returns or accepts them.
+  addr_street: string | null;
+  addr_city: string | null;
+  addr_zip: string | null;
+  addr_access_txt: string | null;
   share_address_on_confirm: boolean;
   address_visibility: 'private' | 'public';
   // Flat AI-personality fields (a parallel backend workstream adds the

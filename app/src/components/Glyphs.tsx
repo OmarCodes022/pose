@@ -156,6 +156,29 @@ export function MapPinGlyph({
   );
 }
 
+// Small solid teardrop (border-radius 50% 50% 50% 0, rotated -45deg), no
+// inner dot - the address/zone marker used across the structured-address
+// screens (settings preview card, onboarding zone chip, booking detail row,
+// history rows). `opacity` matches the design's per-use fade (e.g. history
+// rows draw it at .75).
+export function TeardropDot({ size, color, opacity = 1 }: { size: number; color: string; opacity?: number }) {
+  const r = size / 2;
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: color,
+        borderTopLeftRadius: r,
+        borderTopRightRadius: r,
+        borderBottomRightRadius: r,
+        transform: [{ rotate: '-45deg' }],
+        opacity,
+      }}
+    />
+  );
+}
+
 // Telephone handset: a 13px outline with the earpiece corner squared,
 // tilted 8deg like the design's call-log card.
 export function HandsetGlyph({ color }: { color: string }) {

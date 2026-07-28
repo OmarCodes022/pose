@@ -27,7 +27,6 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     business_name: 'Chez Test',
     owner_name: null,
     role: null,
-    city: null,
     app_locale: 'fr',
     languages: ['fr'],
     default_language: 'fr',
@@ -39,8 +38,10 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
-    business_address: '12 rue des Lilas',
-    access_info: null,
+    addr_street: '12 rue des Lilas',
+    addr_city: 'Paris',
+    addr_zip: '75011',
+    addr_access_txt: null,
     share_address_on_confirm: false,
     address_visibility: 'private',
     ...overrides,
@@ -263,7 +264,7 @@ describe('ApprovalCard - state A (pending decision)', () => {
 });
 
 describe('ApprovalCard - booking summary', () => {
-  it('renders Service/When/Price/Preferences rows from the booking, service and contact records', async () => {
+  it('renders Service/When/Where/Price/Preferences rows from the booking, service, tenant and contact records', async () => {
     await renderCard(
       <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
     );
@@ -271,12 +272,34 @@ describe('ApprovalCard - booking summary', () => {
     await waitFor(() => expect(screen.getByText('Massage suédois · 60 min')).toBeTruthy());
     expect(screen.getByText('Booking summary')).toBeTruthy();
     expect(screen.getByText('Today · 15:00')).toBeTruthy();
+    expect(screen.getByText('12 rue des Lilas, 75011 Paris')).toBeTruthy();
     expect(screen.getByText('70 €')).toBeTruthy();
     // The Régulier tag is filtered out of preferences.
     expect(screen.getByText('Pression forte')).toBeTruthy();
     expect(screen.queryByText(/Régulier/)).toBeNull();
     expect(screen.queryByText('Missing')).toBeNull();
     expect(screen.queryByText('Check')).toBeNull();
+  });
+
+  it('shows the Where row as MISSING with bs_where_none copy when the studio has no address', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ addr_street: null, addr_city: null }));
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Massage suédois · 60 min')).toBeTruthy());
+    expect(screen.getByText('Not asked yet')).toBeTruthy();
+    expect(screen.getByText('Missing')).toBeTruthy();
+  });
+
+  it('shows the Where row as MISSING when only the city is on file (street alone is not enough)', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ addr_street: null, addr_city: 'Paris' }));
+    await renderCard(
+      <ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} customerId="cust1" onActionComplete={onActionComplete} />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Massage suédois · 60 min')).toBeTruthy());
+    expect(screen.getByText('Not asked yet')).toBeTruthy();
   });
 
   it('shows the amber MISSING tag with muted copy when the contact has no preferences', async () => {
@@ -429,15 +452,19 @@ describe('ApprovalCard - state B (path already chosen)', () => {
 const NOTE = 'Address is shared automatically once you approve';
 
 describe('ApprovalCard - address auto-share note', () => {
-  it('shows the note in private mode with a business_address on a pending-decision card', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'private', business_address: '12 rue des Lilas' }));
+  it('shows the note in private mode with a street + city on file on a pending-decision card', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(
+      tenantSettings({ address_visibility: 'private', addr_street: '12 rue des Lilas', addr_city: 'Paris' }),
+    );
     await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     await waitFor(() => expect(screen.getByText(NOTE)).toBeTruthy());
   });
 
   it('hides the note in public mode', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'public', business_address: '12 rue des Lilas' }));
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(
+      tenantSettings({ address_visibility: 'public', addr_street: '12 rue des Lilas', addr_city: 'Paris' }),
+    );
     await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     // Let the tenant query resolve, then assert the note never appears.
@@ -445,8 +472,20 @@ describe('ApprovalCard - address auto-share note', () => {
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
-  it('hides the note when there is no business_address, even in private mode', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue(tenantSettings({ address_visibility: 'private', business_address: null }));
+  it('hides the note when there is no address, even in private mode', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(
+      tenantSettings({ address_visibility: 'private', addr_street: null, addr_city: null }),
+    );
+    await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
+
+    await waitFor(() => expect(screen.getByText('Approve')).toBeTruthy());
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('hides the note when only the street is on file (city alone completes it, street alone does not)', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue(
+      tenantSettings({ address_visibility: 'private', addr_street: '12 rue des Lilas', addr_city: null }),
+    );
     await renderCard(<ApprovalCard conversationId="c1" draft={pendingDecisionDraft()} onActionComplete={onActionComplete} />);
 
     await waitFor(() => expect(screen.getByText('Approve')).toBeTruthy());
@@ -471,6 +510,7 @@ describe('ApprovalCard - French locale (no fallback leakage)', () => {
     expect(screen.getByText('Récapitulatif')).toBeTruthy();
     expect(screen.getByText('Prestation')).toBeTruthy();
     expect(screen.getByText('Quand')).toBeTruthy();
+    expect(screen.getByText('Lieu')).toBeTruthy();
     expect(screen.getByText('Tarif')).toBeTruthy();
     expect(screen.getByText('Valider')).toBeTruthy();
     expect(screen.getByText('Refuser')).toBeTruthy();

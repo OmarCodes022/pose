@@ -21,7 +21,6 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     business_name: 'Studio Test',
     owner_name: null,
     role: null,
-    city: null,
     app_locale: 'en',
     languages: ['fr', 'en'],
     default_language: 'fr',
@@ -33,8 +32,10 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
-    business_address: '12 rue des Lilas, 75011 Paris',
-    access_info: null,
+    addr_street: '12 rue des Lilas',
+    addr_city: 'Paris',
+    addr_zip: '75011',
+    addr_access_txt: null,
     share_address_on_confirm: false,
     address_visibility: 'private',
     ...overrides,
@@ -237,7 +238,7 @@ describe('SettingsScreen', () => {
   });
 
   it('Finish setup routes to Address when the address is the gap', async () => {
-    mockClient(tenantSettings({ business_address: null }));
+    mockClient(tenantSettings({ addr_street: null }));
     await renderSettingsHome();
 
     await waitFor(() => expect(screen.getByTestId('ai-finish-setup')).toBeTruthy());
@@ -272,22 +273,23 @@ describe('SettingsScreen', () => {
     expect(screen.queryByText('Sent only after a client confirms')).toBeNull();
   });
 
-  it('shows the studio role and city as the profile subtitle from real data', async () => {
-    mockClient(tenantSettings({ role: 'Massage therapist', city: 'Lyon' }));
+  it('shows the studio role ALONE as the profile subtitle from real data (no city half)', async () => {
+    mockClient(tenantSettings({ role: 'Massage therapist' }));
     await renderSettingsHome();
 
-    await waitFor(() => expect(screen.getByText('Massage therapist · Lyon')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Massage therapist')).toBeTruthy());
+    expect(screen.queryByText(/Massage therapist ·/)).toBeNull();
   });
 
-  it('falls back gracefully when role and city are null', async () => {
-    mockClient(tenantSettings({ role: null, city: null }));
+  it('falls back gracefully when role is null', async () => {
+    mockClient(tenantSettings({ role: null }));
     await renderSettingsHome();
 
-    await waitFor(() => expect(screen.getByText('Add your role and city')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Add your role')).toBeTruthy());
   });
 
-  it('editing the profile persists business_name, role and city', async () => {
-    const { patch } = mockClient(tenantSettings({ business_name: 'Studio Test', role: null, city: null }));
+  it('editing the profile persists business_name and role, with no city field to fill', async () => {
+    const { patch } = mockClient(tenantSettings({ business_name: 'Studio Test', role: null }));
     await renderSettingsHome();
 
     await waitFor(() => expect(screen.getByTestId('edit-profile')).toBeTruthy());
@@ -296,18 +298,16 @@ describe('SettingsScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('profile-role')).toBeTruthy());
+    expect(screen.queryByTestId('profile-city')).toBeNull();
     await act(async () => {
       fireEvent.changeText(screen.getByTestId('profile-name'), 'Chez Amélie');
       fireEvent.changeText(screen.getByTestId('profile-role'), 'Massage therapist');
-      fireEvent.changeText(screen.getByTestId('profile-city'), 'Paris');
     });
     await act(async () => {
       fireEvent.press(screen.getByTestId('profile-save'));
     });
 
-    await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith('/tenant', { business_name: 'Chez Amélie', role: 'Massage therapist', city: 'Paris' }),
-    );
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/tenant', { business_name: 'Chez Amélie', role: 'Massage therapist' }));
   });
 
   it('tapping Sign out calls signOut', async () => {

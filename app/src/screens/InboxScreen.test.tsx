@@ -17,7 +17,6 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     business_name: 'Chez Test',
     owner_name: null,
     role: null,
-    city: null,
     app_locale: 'fr',
     languages: ['fr'],
     default_language: 'fr',
@@ -29,10 +28,12 @@ function tenantSettings(overrides: Partial<TenantSettings> = {}): TenantSettings
     quiet_hours: null,
     ai_personality: null,
     ai_globally_paused: false,
-    // A real address by default: a null address (with the services query
-    // answered) trips the blocked-AI gate, which its own tests opt into.
-    business_address: '12 rue des Lilas, 75011 Paris',
-    access_info: null,
+    // A real address by default: a blank street/city (with the services
+    // query answered) trips the blocked-AI gate, which its own tests opt into.
+    addr_street: '12 rue des Lilas',
+    addr_city: 'Paris',
+    addr_zip: '75011',
+    addr_access_txt: null,
     share_address_on_confirm: false,
     address_visibility: 'private',
     ...overrides,
@@ -523,9 +524,12 @@ describe('InboxScreen - search hides the notices', () => {
 });
 
 describe('InboxScreen - blocked AI gate', () => {
+  // `address` doubles as both addr_street and addr_city: null trips the
+  // gate (either half blank is enough - useAiBlocked requires both), a
+  // string satisfies it.
   function mockBlockedClient({ services, address }: { services: unknown[]; address: string | null }) {
     const get = jest.fn((path: string) => {
-      if (path === '/tenant') return Promise.resolve(tenantSettings({ business_address: address }));
+      if (path === '/tenant') return Promise.resolve(tenantSettings({ addr_street: address, addr_city: address }));
       if (path === '/services') return Promise.resolve({ services });
       if (path === '/conversations')
         return Promise.resolve({

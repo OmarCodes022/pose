@@ -8,9 +8,14 @@ import '../i18n';
 import { colors, em, fonts, radius } from '../theme';
 import { historyBucketOf, type HistoryBucket } from '../utils/bookingDisplay';
 import { ScrIn } from './anim';
+import { TeardropDot } from './Glyphs';
 
 export interface BookingHistoryListProps {
   bookings: CustomerBooking[];
+  /** The CURRENT studio addressLine() (utils/address), or "" when the
+   * provider has no address on file. Used for rows whose booking carries no
+   * `addr` snapshot, and to decide whether a snapshot counts as PREVIOUS. */
+  currentAddress: string;
 }
 
 // Ported from the posé customer sheet's past-visits list: each visit is a
@@ -82,7 +87,18 @@ function priceLine(booking: CustomerBooking, bucket: HistoryBucket): string {
   return `${min} €`;
 }
 
-export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.Element {
+// The past-visit address line (ADDRESS_CHANGE.md section 7): a booking
+// without its own `addr` snapshot shows the CURRENT studio address in the
+// muted t2 (never had a snapshot to differ from, so never a chip); a
+// booking with a snapshot shows it in t3 and gets the PREVIOUS chip, but
+// only when that snapshot actually differs from where the studio is today
+// - an unchanged studio should not look like it moved.
+function addressRowOf(booking: CustomerBooking, currentAddress: string): { line: string; color: string; previous: boolean } {
+  if (booking.addr == null) return { line: currentAddress || '—', color: colors.t2, previous: false };
+  return { line: booking.addr, color: colors.t3, previous: booking.addr !== currentAddress };
+}
+
+export function BookingHistoryList({ bookings, currentAddress }: BookingHistoryListProps): JSX.Element {
   const { t, i18n } = useTranslation();
   // Row dates follow the app language, not the device locale.
   const lang = i18n.language;
@@ -105,6 +121,7 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
     <View style={{ gap: 8 }}>
       {bookings.map((booking, index) => {
         const bucket = historyBucketOf(booking.state, booking.ends_at, now);
+        const addr = addressRowOf(booking, currentAddress);
         return (
           <ScrIn
             key={booking.booking_id}
@@ -128,6 +145,29 @@ export function BookingHistoryList({ bookings }: BookingHistoryListProps): JSX.E
               <Text style={{ fontSize: 12, color: colors.t3, marginTop: 1, fontFamily: fonts.body }}>
                 {formatStartsAt(booking.starts_at, t, shortDate, timeOnly)}
               </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5 }}>
+                <TeardropDot size={6} color={addr.color} opacity={0.75} />
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 11, fontFamily: fonts.bodySemibold, color: addr.color }}>
+                  {addr.line}
+                </Text>
+                {addr.previous && (
+                  <View
+                    style={{
+                      flexShrink: 0,
+                      paddingVertical: 1,
+                      paddingHorizontal: 5,
+                      borderRadius: 5,
+                      backgroundColor: colors.s2,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                    }}
+                  >
+                    <Text style={{ fontSize: 9.5, fontFamily: fonts.bodyBold, letterSpacing: em(9.5, 0.05), textTransform: 'uppercase', color: colors.t3 }}>
+                      {t('addr_prev')}
+                    </Text>
+                  </View>
+                )}
+              </View>
             </View>
             {/* Right column: price (13px/600/t2) above the status pill,
                 as in the prototype's past rows. */}

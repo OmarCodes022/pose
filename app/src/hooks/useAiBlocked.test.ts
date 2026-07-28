@@ -24,8 +24,8 @@ function wrapper({ children }: { children: ReactNode }) {
 const service = { service_id: 's1', active: true };
 
 describe('useAiBlocked', () => {
-  it('not blocked with an active service and an address', async () => {
-    mockGet({ business_address: '12 rue des Lilas' }, [service]);
+  it('not blocked with an active service and a street + city', async () => {
+    mockGet({ addr_street: '12 rue des Lilas', addr_city: 'Paris' }, [service]);
     const { result } = await renderHook(() => useAiBlocked(), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.blocked).toBe(false);
@@ -33,21 +33,42 @@ describe('useAiBlocked', () => {
   });
 
   it('blocked with reason services when the active-services list is empty', async () => {
-    mockGet({ business_address: '12 rue des Lilas' }, []);
+    mockGet({ addr_street: '12 rue des Lilas', addr_city: 'Paris' }, []);
     const { result } = await renderHook(() => useAiBlocked(), { wrapper });
     await waitFor(() => expect(result.current.blocked).toBe(true));
     expect(result.current.reason).toBe('services');
   });
 
-  it('blocked with reason address when the address is whitespace-only', async () => {
-    mockGet({ business_address: '   ' }, [service]);
+  it('blocked with reason address when both street and city are whitespace-only', async () => {
+    mockGet({ addr_street: '   ', addr_city: '   ' }, [service]);
     const { result } = await renderHook(() => useAiBlocked(), { wrapper });
     await waitFor(() => expect(result.current.blocked).toBe(true));
     expect(result.current.reason).toBe('address');
   });
 
+  it('blocked with reason address when the street is set but the city is blank', async () => {
+    mockGet({ addr_street: '12 rue des Lilas', addr_city: '' }, [service]);
+    const { result } = await renderHook(() => useAiBlocked(), { wrapper });
+    await waitFor(() => expect(result.current.blocked).toBe(true));
+    expect(result.current.reason).toBe('address');
+  });
+
+  it('blocked with reason address when the city is set but the street is blank', async () => {
+    mockGet({ addr_street: '', addr_city: 'Paris' }, [service]);
+    const { result } = await renderHook(() => useAiBlocked(), { wrapper });
+    await waitFor(() => expect(result.current.blocked).toBe(true));
+    expect(result.current.reason).toBe('address');
+  });
+
+  it('not blocked when postcode and access notes are both absent - they are optional', async () => {
+    mockGet({ addr_street: '12 rue des Lilas', addr_city: 'Paris', addr_zip: null, addr_access_txt: null }, [service]);
+    const { result } = await renderHook(() => useAiBlocked(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.blocked).toBe(false);
+  });
+
   it('services wins as the routing reason when both gaps exist', async () => {
-    mockGet({ business_address: null }, []);
+    mockGet({ addr_street: null, addr_city: null }, []);
     const { result } = await renderHook(() => useAiBlocked(), { wrapper });
     await waitFor(() => expect(result.current.blocked).toBe(true));
     expect(result.current.reason).toBe('services');

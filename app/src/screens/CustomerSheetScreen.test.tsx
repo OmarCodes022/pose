@@ -5,12 +5,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { Linking } from 'react-native';
 import type { CustomerDetail } from '../api/customer';
 import { fetchCustomerDetail } from '../api/customer';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import i18n from '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { CustomerSheetScreen } from './CustomerSheetScreen';
 
 jest.mock('../api/useApiClient');
+jest.mock('../api/tenant');
 // Partial mock: the fetch is stubbed per-test, but useUpdateCustomer (and
 // the updateCustomer it wraps) stay REAL so the optimistic cache write +
 // rollback path is exercised - persistence is asserted on client.patch.
@@ -47,6 +49,9 @@ beforeEach(() => {
   jest.resetAllMocks();
   patchMock = jest.fn().mockResolvedValue({});
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: patchMock });
+  // Default studio address for the history list's "no snapshot" fallback;
+  // individual tests override this when the address itself is under test.
+  (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: '12 rue des Lilas', addr_city: 'Paris', addr_zip: '75011' });
 });
 
 afterEach(() => {
@@ -130,11 +135,11 @@ describe('CustomerSheetScreen', () => {
         expired_count: 9,
         visit_count: 9,
         bookings: [
-          { booking_id: 'b1', service_name: 'Suédois', starts_at: '2026-01-05T10:00:00Z', ends_at: '2026-01-05T11:00:00Z', state: 'completed' },
-          { booking_id: 'b2', service_name: 'Suédois', starts_at: '2026-02-05T10:00:00Z', ends_at: '2026-02-05T11:00:00Z', state: 'completed' },
-          { booking_id: 'b3', service_name: 'Suédois', starts_at: '2026-03-05T10:00:00Z', ends_at: '2026-03-05T11:00:00Z', state: 'no_show' },
-          { booking_id: 'b4', service_name: 'Suédois', starts_at: '2026-04-05T10:00:00Z', ends_at: '2026-04-05T11:00:00Z', state: 'cancelled' },
-          { booking_id: 'b5', service_name: 'Suédois', starts_at: '2036-05-05T10:00:00Z', ends_at: '2036-05-05T11:00:00Z', state: 'confirmed' },
+          { booking_id: 'b1', service_name: 'Suédois', starts_at: '2026-01-05T10:00:00Z', ends_at: '2026-01-05T11:00:00Z', state: 'completed', addr: null },
+          { booking_id: 'b2', service_name: 'Suédois', starts_at: '2026-02-05T10:00:00Z', ends_at: '2026-02-05T11:00:00Z', state: 'completed', addr: null },
+          { booking_id: 'b3', service_name: 'Suédois', starts_at: '2026-03-05T10:00:00Z', ends_at: '2026-03-05T11:00:00Z', state: 'no_show', addr: null },
+          { booking_id: 'b4', service_name: 'Suédois', starts_at: '2026-04-05T10:00:00Z', ends_at: '2026-04-05T11:00:00Z', state: 'cancelled', addr: null },
+          { booking_id: 'b5', service_name: 'Suédois', starts_at: '2036-05-05T10:00:00Z', ends_at: '2036-05-05T11:00:00Z', state: 'confirmed', addr: null },
         ],
       }),
     );
@@ -159,6 +164,21 @@ describe('CustomerSheetScreen', () => {
     await renderCustomerSheet();
 
     await waitFor(() => expect(screen.getByText('No past visits yet')).toBeTruthy());
+  });
+
+  it('passes the CURRENT studio address down to the history list for a booking with no snapshot', async () => {
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: '5 rue Oberkampf', addr_city: 'Paris', addr_zip: '75011' });
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({
+        bookings: [
+          { booking_id: 'b1', service_name: 'Haircut', starts_at: '2026-01-05T10:00:00Z', ends_at: '2026-01-05T10:30:00Z', state: 'completed', addr: null },
+        ],
+      }),
+    );
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('5 rue Oberkampf, 75011 Paris')).toBeTruthy());
   });
 
   it('adds a tag through the editor: the chip appears optimistically and the PATCH persists it', async () => {

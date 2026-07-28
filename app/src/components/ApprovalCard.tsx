@@ -14,6 +14,7 @@ import { WEEKDAY_KEYS } from './conversation/meta';
 import { MapPinGlyph } from './Glyphs';
 import i18n from '../i18n';
 import { colors, em, fonts, radius, shadows } from '../theme';
+import { addressLine } from '../utils/address';
 
 interface ApprovalCardProps {
   conversationId: string;
@@ -100,11 +101,15 @@ export function ApprovalCard({ conversationId, draft, customerId, customerMessag
     queryFn: () => fetchCustomerDetail(client, customerId as string),
     enabled: !!customerId,
   });
+  // "Has an address" is the same street-AND-city rule as the AI gate
+  // (useAiBlocked) everywhere else in the app - postcode/access notes are
+  // optional and never make an incomplete address count as present.
+  const hasAddress = !!(tenant?.addr_street?.trim() && tenant?.addr_city?.trim());
   // The "shared automatically" note only holds in private mode with an
   // address on file, matching the backend's address_share follow-up:
   // public mode never attaches the address to a confirmation, and with no
   // address there is nothing to send.
-  const showAddressNote = (tenant?.address_visibility ?? 'private') === 'private' && !!tenant?.business_address;
+  const showAddressNote = (tenant?.address_visibility ?? 'private') === 'private' && hasAddress;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [showProposeInput, setShowProposeInput] = useState(false);
@@ -174,10 +179,15 @@ export function ApprovalCard({ conversationId, draft, customerId, customerMessag
   const eveningPref = prefs.some((t) => /soir|evening/i.test(t));
   const whenConflict = eveningPref && !!startsAt && new Date(startsAt).getHours() < 18;
   const priceValue = serviceRecord ? priceLabel(serviceRecord.price_min, serviceRecord.price_max) : null;
+  // "Where" is the tenant's current structured address, not anything the
+  // draft or booking carries - there is one studio, one address
+  // (ADDRESS_CHANGE.md section 6).
+  const whereValue = hasAddress ? addressLine(tenant?.addr_street, tenant?.addr_zip, tenant?.addr_city) : t('bs_where_none');
   const summaryRows: SummaryRow[] = bookingId
     ? [
         { label: t('bs_service'), value: serviceValue ?? t('app_value_unset'), missing: !serviceValue },
         { label: t('bs_when'), value: whenValue ?? t('app_value_unset'), missing: !whenValue, conflict: whenConflict },
+        { label: t('bs_where'), value: whereValue, missing: !hasAddress },
         { label: t('bs_price'), value: priceValue ?? t('app_value_unset'), missing: !priceValue },
         { label: t('bs_prefs'), value: prefs.length ? prefs.join(' · ') : t('bs_prefs_none'), missing: prefs.length === 0 },
       ]

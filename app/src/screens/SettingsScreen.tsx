@@ -78,8 +78,9 @@ export function SettingsScreen() {
   const avatarLetter = businessName.trim().charAt(0).toUpperCase() || 'L';
   const appLang = LANG_LABELS[tenant?.app_locale ?? 'en'] ?? 'English';
   const ws = waStatus(wa, t);
-  // "Role · City" from real data, falling back gracefully when either is null.
-  const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || t('app_profile_placeholder');
+  // Role only now (ADDRESS_CHANGE.md section 1): city was decorative and
+  // unsourced, so the profile subtitle no longer shows one.
+  const subtitle = tenant?.role || t('app_profile_placeholder');
 
   // The blocked-AI gate, from the shared hook so every surface agrees.
   const { reason: blockedReason } = useAiBlocked();
@@ -197,9 +198,10 @@ export function SettingsScreen() {
   );
 }
 
-// Bottom-sheet editor for the studio profile: name (business_name), role
-// and city. Saves all three via updateTenantSettings; role / city persist
-// as null when blank.
+// Bottom-sheet editor for the studio profile: name (business_name) and
+// role. Saves both via updateTenantSettings; role persists as null when
+// blank. City was removed from the profile entirely (ADDRESS_CHANGE.md
+// section 1) - the tenant no longer has a city column to edit.
 function ProfileEditSheet({
   client,
   tenant,
@@ -215,7 +217,6 @@ function ProfileEditSheet({
   const queryClient = useQueryClient();
   const [name, setName] = useState(tenant.business_name);
   const [role, setRole] = useState(tenant.role ?? '');
-  const [city, setCity] = useState(tenant.city ?? '');
   const [submitting, setSubmitting] = useState(false);
   const canSave = name.trim().length > 0 && !submitting;
 
@@ -226,7 +227,6 @@ function ProfileEditSheet({
       await updateTenantSettings(client, {
         business_name: name.trim(),
         role: role.trim() || null,
-        city: city.trim() || null,
       });
       void queryClient.invalidateQueries({ queryKey: ['tenant'] });
       onSaved();
@@ -251,8 +251,6 @@ function ProfileEditSheet({
         <TextInput testID="profile-name" style={fieldStyle} value={name} onChangeText={setName} placeholder={t('app_profile_name_ph')} placeholderTextColor={colors.t3} />
         <Text style={[labelStyle, { marginTop: 12 }]}>{t('app_profile_role')}</Text>
         <TextInput testID="profile-role" style={fieldStyle} value={role} onChangeText={setRole} placeholder={t('app_profile_role_ph')} placeholderTextColor={colors.t3} />
-        <Text style={[labelStyle, { marginTop: 12 }]}>{t('app_profile_city')}</Text>
-        <TextInput testID="profile-city" style={fieldStyle} value={city} onChangeText={setCity} placeholder={t('app_profile_city_ph')} placeholderTextColor={colors.t3} />
         <View style={{ flexDirection: 'row', gap: 9, marginTop: 16 }}>
           <PressableScale
             onPress={onClose}

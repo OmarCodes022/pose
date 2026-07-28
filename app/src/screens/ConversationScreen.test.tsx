@@ -103,7 +103,7 @@ beforeEach(() => {
   (markConversationRead as jest.Mock).mockResolvedValue(undefined);
   // The blocked-AI gate reads tenant + services; default to a healthy setup
   // (address on file, one active service) so only the blocked tests trip it.
-  (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, business_address: '12 rue des Lilas', address_visibility: 'private' });
+  (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, addr_street: '12 rue des Lilas', addr_city: 'Paris', address_visibility: 'private' });
   (fetchServices as jest.Mock).mockResolvedValue([{ service_id: 's1', active: true }]);
   // resetAllMocks wipes the expo-audio factory implementations; re-prime them.
   (useAudioPlayer as jest.Mock).mockReturnValue(mockAudioPlayer);
@@ -179,7 +179,7 @@ describe('ConversationScreen', () => {
   });
 
   it('hides the typing indicator and shows AI-off when the global kill switch is on', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: true, business_address: '12 rue des Lilas' });
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: true, addr_street: '12 rue des Lilas', addr_city: 'Paris' });
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -1302,7 +1302,7 @@ describe('ConversationScreen', () => {
   });
 
   it('shows the danger strip and suppresses typing/flow when the AI is blocked (no address)', async () => {
-    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, business_address: null });
+    (fetchTenantSettings as jest.Mock).mockResolvedValue({ ai_globally_paused: false, addr_street: null, addr_city: null });
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
