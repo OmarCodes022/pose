@@ -503,5 +503,15 @@
   "app_wa_start_over": "Começar de novo",
   "app_wa_starting_link": "Iniciando a conexão…",
   "app_wa_taking_long": "Isto está demorando mais que o esperado.",
-  "app_wa_waiting_code": "Aguardando um código…"
+  "app_wa_waiting_code": "Aguardando um código…",
+  "addr_street": "Rua",
+  "addr_city": "Cidade",
+  "addr_zip": "CEP",
+  "addr_zone": "Zona",
+  "addr_prev": "Anterior",
+  "addr_derived": "O que a IA envia",
+  "addr_from_settings": "Seu estúdio",
+  "addr_incomplete": "Adicione rua e cidade para ligar a IA.",
+  "bs_where": "Local",
+  "bs_where_none": "Ainda não perguntado"
 }

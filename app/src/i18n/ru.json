@@ -504,5 +504,15 @@
   "app_wa_start_over": "Начать заново",
   "app_wa_starting_link": "Начинаем привязку…",
   "app_wa_taking_long": "Это занимает больше времени, чем ожидалось.",
-  "app_wa_waiting_code": "Ожидание кода…"
+  "app_wa_waiting_code": "Ожидание кода…",
+  "addr_street": "Улица",
+  "addr_city": "Город",
+  "addr_zip": "Индекс",
+  "addr_zone": "Район",
+  "addr_prev": "Прежний",
+  "addr_derived": "Что отправляет ИИ",
+  "addr_from_settings": "Ваша студия",
+  "addr_incomplete": "Добавьте улицу и город, чтобы включить ИИ.",
+  "bs_where": "Место",
+  "bs_where_none": "Ещё не спрошено"
 }

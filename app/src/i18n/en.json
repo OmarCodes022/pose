@@ -503,5 +503,15 @@
   "app_wa_start_over": "Start over",
   "app_wa_starting_link": "Starting the link...",
   "app_wa_taking_long": "This is taking longer than expected.",
-  "app_wa_waiting_code": "Waiting for a code..."
+  "app_wa_waiting_code": "Waiting for a code...",
+  "addr_street": "Street",
+  "addr_city": "City",
+  "addr_zip": "Postcode",
+  "addr_zone": "Zone",
+  "addr_prev": "Previous",
+  "addr_derived": "What the AI sends",
+  "addr_from_settings": "Your studio",
+  "addr_incomplete": "Add a street and city to switch the AI on.",
+  "bs_where": "Where",
+  "bs_where_none": "Not asked yet"
 }

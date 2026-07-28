@@ -7,10 +7,12 @@ from agent_runner.address_share import send_address_followup_if_private
 
 
 def _seed(conn, tenant_id, conversation_id, customer_id, *, visibility, address, access_info=None):
+    # `address` is the whole studio street line (structured city/zip left
+    # blank); the shared formatter renders it as-is.
     with tenant_scope(conn, tenant_id):
         conn.execute(
             "INSERT INTO tenants (id, business_name, languages, default_language, timezone, "
-            "address_visibility, business_address, access_info) "
+            "address_visibility, addr_street, addr_access_txt) "
             "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s, %s, %s)",
             (tenant_id, Jsonb(["fr"]), visibility, address, access_info),
         )

@@ -87,13 +87,13 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
     conversation_id = str(lang_row[1]) if lang_row else None
 
     booking_rows = conn.execute(
-        "SELECT b.id, s.labels, s.price_min, s.price_max, b.starts_at, b.ends_at, b.state "
+        "SELECT b.id, s.labels, s.price_min, s.price_max, b.starts_at, b.ends_at, b.state, b.addr "
         "FROM bookings b JOIN services s ON s.id = b.service_id AND s.tenant_id = b.tenant_id "
         "WHERE b.tenant_id = %s AND b.customer_id = %s ORDER BY b.starts_at DESC",
         (tenant_id, customer_id),
     ).fetchall()
     bookings = []
-    for booking_id, labels, price_min, price_max, starts_at, ends_at, state in booking_rows:
+    for booking_id, labels, price_min, price_max, starts_at, ends_at, state, addr in booking_rows:
         label = (labels or {}).get(default_language) or next(iter((labels or {}).values()), {})
         bookings.append(
             {
@@ -106,6 +106,9 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
                 "starts_at": starts_at.isoformat(),
                 "ends_at": ends_at.isoformat(),
                 "state": state,
+                # The address the booking was confirmed with (null = use the
+                # current studio address). Drives the history "PREVIOUS" chip.
+                "addr": addr,
             }
         )
 

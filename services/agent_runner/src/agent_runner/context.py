@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
+from shared.address import format_address_line
 from shared.db import tenant_scope
 from shared.language import LanguageGate
 
@@ -54,7 +55,7 @@ def load_conversation_context(
 
         tenant_row = conn.execute(
             "SELECT business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused, "
-            "address_visibility, business_address, access_info "
+            "address_visibility, addr_street, addr_zip, addr_city, addr_access_txt "
             "FROM tenants WHERE id = %s",
             (tenant_id,),
         ).fetchone()
@@ -66,9 +67,13 @@ def load_conversation_context(
             default_language,
             ai_globally_paused,
             address_visibility,
-            business_address,
-            access_info,
+            addr_street,
+            addr_zip,
+            addr_city,
+            addr_access_txt,
         ) = tenant_row
+        business_address = format_address_line(addr_street, addr_zip, addr_city) or None
+        access_info = addr_access_txt
 
         if inbound_text is not None:
             gate = LanguageGate(whitelist=languages, default_language=default_language)

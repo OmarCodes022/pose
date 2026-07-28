@@ -80,22 +80,38 @@ def test_fetch_tenant_settings_exposes_role_and_city_as_null_by_default(db_conn)
         settings = fetch_tenant_settings(db_conn, str(tenant_id))
 
     assert settings["role"] is None
-    assert settings["city"] is None
+    assert settings["addr_street"] is None
+    assert settings["addr_city"] is None
 
 
-def test_handle_update_tenant_request_updates_role_and_city(db_conn):
+def test_handle_update_tenant_request_updates_role_and_structured_address(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
 
     result = handle_update_tenant_request(
         db_conn,
-        _event(cognito_sub, method="PATCH", body=json.dumps({"role": "Massage therapist", "city": "Paris"})),
+        _event(
+            cognito_sub,
+            method="PATCH",
+            body=json.dumps(
+                {
+                    "role": "Massage therapist",
+                    "addr_street": "12 rue des Lilas",
+                    "addr_city": "Paris",
+                    "addr_zip": "75011",
+                    "addr_access_txt": "Digicode 24B12",
+                }
+            ),
+        ),
     )
 
     assert result["statusCode"] == 200
     body = json.loads(result["body"])
     assert body["role"] == "Massage therapist"
-    assert body["city"] == "Paris"
+    assert body["addr_street"] == "12 rue des Lilas"
+    assert body["addr_city"] == "Paris"
+    assert body["addr_zip"] == "75011"
+    assert body["addr_access_txt"] == "Digicode 24B12"
 
 
 def test_handle_update_tenant_request_updates_quiet_hours_and_ai_personality(db_conn):
