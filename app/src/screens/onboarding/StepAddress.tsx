@@ -4,14 +4,20 @@ import { Text, TextInput, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } from '../../api/tenant';
 import { useApiClient } from '../../api/useApiClient';
 import { PressableScale } from '../../components/anim';
+import { TeardropDot } from '../../components/Glyphs';
 import { colors, fonts, radius } from '../../theme';
+import { zoneFrom } from '../../utils/address';
 import { useOnboardingCopy } from './copy';
 import { BackSkipRow, FieldLabel, fieldInput, PrimaryButton, StepIntro } from './shared';
 
-// Step 4 - Address & access: the two inputs plus the Private/Public radio
-// cards (the same safety choice the Address settings screen exposes,
-// writing tenant.address_visibility). Continue persists whatever was
-// entered; Skip leaves the tenant defaults untouched.
+// Step 4 - Address & access: the same four structured fields as the
+// Address settings screen (ADDRESS_CHANGE.md section 2 - street full
+// width, city + postcode side by side, access notes full width), plus just
+// the sage zone chip from zoneFrom() (no full derived-preview card - that
+// is Settings-only per section 4), then the Private/Public radio cards
+// (the same safety choice the Address settings screen exposes, writing
+// tenant.address_visibility). Continue persists whatever was entered; Skip
+// leaves the tenant defaults untouched.
 
 type Visibility = 'private' | 'public';
 
@@ -59,9 +65,11 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
 
-  const [address, setAddress] = useState('');
+  const [street, setStreet] = useState('');
+  const [city, setCity] = useState('');
+  const [zip, setZip] = useState('');
   const [access, setAccess] = useState('');
-  const [edited, setEdited] = useState({ address: false, access: false });
+  const [edited, setEdited] = useState({ street: false, city: false, zip: false, access: false });
   const [visibility, setVisibility] = useState<Visibility | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,16 +81,21 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
   const [seeded, setSeeded] = useState(false);
   if (!seeded && data) {
     setSeeded(true);
-    if (!edited.address) setAddress(data.business_address ?? '');
-    if (!edited.access) setAccess(data.access_info ?? '');
+    if (!edited.street) setStreet(data.addr_street ?? '');
+    if (!edited.city) setCity(data.addr_city ?? '');
+    if (!edited.zip) setZip(data.addr_zip ?? '');
+    if (!edited.access) setAccess(data.addr_access_txt ?? '');
   }
 
   const effectiveVisibility: Visibility = visibility ?? data?.address_visibility ?? 'private';
+  const zone = zoneFrom(zip, city);
 
   async function handleContinue() {
     const update: TenantSettingsUpdate = {};
-    if (address.trim() !== (data?.business_address ?? '')) update.business_address = address.trim() || null;
-    if (access.trim() !== (data?.access_info ?? '')) update.access_info = access.trim() || null;
+    if (street.trim() !== (data?.addr_street ?? '')) update.addr_street = street.trim() || null;
+    if (city.trim() !== (data?.addr_city ?? '')) update.addr_city = city.trim() || null;
+    if (zip.trim() !== (data?.addr_zip ?? '')) update.addr_zip = zip.trim() || null;
+    if (access.trim() !== (data?.addr_access_txt ?? '')) update.addr_access_txt = access.trim() || null;
     if (visibility !== null && visibility !== data?.address_visibility) update.address_visibility = visibility;
 
     if (Object.keys(update).length === 0) {
@@ -109,18 +122,49 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
 
         <View style={{ marginTop: 18, gap: 14 }}>
           <View>
-            <FieldLabel>{L.addr_studio}</FieldLabel>
+            <FieldLabel>{L.addr_street}</FieldLabel>
             <TextInput
               style={{ ...fieldInput, paddingVertical: 12, fontSize: 14 }}
-              value={address}
+              value={street}
               onChangeText={(t) => {
-                setEdited((e) => (e.address ? e : { ...e, address: true }));
-                setAddress(t);
+                setEdited((e) => (e.street ? e : { ...e, street: true }));
+                setStreet(t);
               }}
-              placeholder="12 rue des Lilas, 75011 Paris"
+              placeholder="12 rue des Lilas"
               placeholderTextColor={colors.t3}
-              accessibilityLabel={L.addr_studio}
+              accessibilityLabel={L.addr_street}
             />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1.7, minWidth: 0 }}>
+              <FieldLabel>{L.addr_city}</FieldLabel>
+              <TextInput
+                style={{ ...fieldInput, paddingVertical: 12, fontSize: 14 }}
+                value={city}
+                onChangeText={(t) => {
+                  setEdited((e) => (e.city ? e : { ...e, city: true }));
+                  setCity(t);
+                }}
+                placeholder="Paris"
+                placeholderTextColor={colors.t3}
+                accessibilityLabel={L.addr_city}
+              />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <FieldLabel>{L.addr_zip}</FieldLabel>
+              <TextInput
+                style={{ ...fieldInput, paddingVertical: 12, fontSize: 14, fontFamily: fonts.mono }}
+                value={zip}
+                onChangeText={(t) => {
+                  setEdited((e) => (e.zip ? e : { ...e, zip: true }));
+                  setZip(t);
+                }}
+                placeholder="75011"
+                placeholderTextColor={colors.t3}
+                keyboardType="number-pad"
+                accessibilityLabel={L.addr_zip}
+              />
+            </View>
           </View>
           <View>
             <FieldLabel>{L.addr_access}</FieldLabel>
@@ -136,6 +180,39 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
               accessibilityLabel={L.addr_access}
             />
           </View>
+          {!!zone && (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingVertical: 10,
+                paddingHorizontal: 13,
+                borderRadius: radius.input,
+                backgroundColor: colors.sageDim,
+                borderWidth: 1,
+                borderColor: 'rgba(168,198,160,0.3)',
+              }}
+            >
+              <TeardropDot size={8} color={colors.sage} />
+              <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.sage, lineHeight: 12.5 * 1.4 }}>
+                {zone}
+              </Text>
+              <Text
+                style={{
+                  flexShrink: 0,
+                  fontSize: 10,
+                  fontFamily: fonts.bodyBold,
+                  letterSpacing: 0.6,
+                  textTransform: 'uppercase',
+                  color: colors.sage,
+                  opacity: 0.7,
+                }}
+              >
+                {L.addr_zone}
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={{ marginTop: 18, marginBottom: 9 }}>

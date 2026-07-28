@@ -2,22 +2,29 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, Text, TextInput, View } from 'react-native';
-import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
+import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn, PressableScale } from '../components/anim';
+import { TeardropDot } from '../components/Glyphs';
 import { ScreenHeader } from '../components/ScreenHeader';
 import '../i18n';
-import { colors, fonts, label, radius, text } from '../theme';
+import { colors, em, fonts, label, radius, text } from '../theme';
+import { addressLine, zoneFrom } from '../utils/address';
 
-// Address & access (isAddress): the studio address, arrival notes, and the
-// design's two radio cards - the same pair as onboarding step 4 - deciding
-// who can get the address. Both write the single tenant flag
-// address_visibility: 'private' (sent only after a client confirms) or
-// 'public' (the AI shares it on request). While the address is missing the
-// screen opens with the blocked-AI danger card naming the gap. Copy comes
-// from the i18n resources (design set_addr / addr_* / onb_addr_* keys).
+// Address & access (isAddress), rebuilt for the structured address
+// (ADDRESS_CHANGE.md section 2): street full width, city (flex 1.7) +
+// postcode (flex 1, mono) side by side, access notes full width - plus the
+// derived preview card (section 4: addrLine() body, the sage zone badge
+// from zoneFrom(), an incomplete-address footer when street or city is
+// blank) and the design's two radio cards deciding who can get the
+// address. Both write the single tenant flag address_visibility: 'private'
+// (sent only after a client confirms) or 'public' (the AI shares it on
+// request). While street or city is missing the screen opens with the
+// blocked-AI danger card naming the gap. Copy comes from the i18n resources
+// (design set_addr / addr_* / onb_addr_* keys).
 
 type Visibility = 'private' | 'public';
+type AddrField = 'addr_street' | 'addr_city' | 'addr_zip' | 'addr_access_txt';
 
 export function AddressScreen() {
   const { t } = useTranslation();
@@ -25,7 +32,9 @@ export function AddressScreen() {
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
 
-  const [address, setAddress] = useState('');
+  const [street, setStreet] = useState('');
+  const [city, setCity] = useState('');
+  const [zip, setZip] = useState('');
   const [access, setAccess] = useState('');
   const [visibility, setVisibility] = useState<Visibility>('private');
   // Sync the editable fields from freshly-fetched tenant data during render
@@ -35,14 +44,25 @@ export function AddressScreen() {
   const [syncedData, setSyncedData] = useState(data);
   if (data !== syncedData) {
     setSyncedData(data);
-    setAddress(data?.business_address ?? '');
-    setAccess(data?.access_info ?? '');
+    setStreet(data?.addr_street ?? '');
+    setCity(data?.addr_city ?? '');
+    setZip(data?.addr_zip ?? '');
+    setAccess(data?.addr_access_txt ?? '');
     setVisibility(data?.address_visibility ?? 'private');
   }
 
-  async function save(update: Parameters<typeof updateTenantSettings>[1]) {
+  async function save(update: TenantSettingsUpdate) {
     await updateTenantSettings(client, update);
     void queryClient.invalidateQueries({ queryKey: ['tenant'] });
+  }
+
+  // Optimistic per-field save: the typed value is already on screen (a
+  // controlled input), so there is nothing to flip forward - just write the
+  // one field and roll the text back to the last-known-saved value if the
+  // PATCH fails.
+  function saveField(field: AddrField, value: string, previous: string, setValue: (v: string) => void) {
+    if (value === previous) return;
+    save({ [field]: value.trim() || null }).catch(() => setValue(previous));
   }
 
   // Optimistic radio: flip locally, write the one flag, roll back on error.
@@ -53,7 +73,19 @@ export function AddressScreen() {
     save({ address_visibility: next }).catch(() => setVisibility(previous));
   }
 
-  const noAddress = data !== undefined && !data.business_address?.trim();
+  // The real AI gate (useAiBlocked's rule): street AND city both non-blank.
+  // Driven by the last-synced server data, not the live fields, so the
+  // banner only ever reports the address actually on file.
+  const noAddress = data !== undefined && (!data.addr_street?.trim() || !data.addr_city?.trim());
+
+  // The derived preview reflects what is on screen right now (live fields),
+  // so it updates as the provider types - before any field is saved.
+  const derivedLine = addressLine(street, zip, city);
+  const zone = zoneFrom(zip, city);
+  const hasZone = !!zone;
+  const hasAccess = !!access.trim();
+  const incomplete = !street.trim() || !city.trim();
+
   const fieldStyle = {
     backgroundColor: colors.field,
     borderWidth: 1,
@@ -65,6 +97,7 @@ export function AddressScreen() {
     color: colors.tx,
     fontFamily: fonts.body,
   } as const;
+  const fieldLabel = [label, { marginBottom: 6 }];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -91,34 +124,125 @@ export function AddressScreen() {
           </FadeSlideIn>
         )}
         <View style={{ padding: 18, paddingTop: 16, gap: 16 }}>
-          <FadeSlideIn delay={40}>
-            <Text style={[label, { marginBottom: 6 }]}>{t('addr_studio')}</Text>
-            <TextInput
-              style={fieldStyle}
-              value={address}
-              onChangeText={setAddress}
-              onEndEditing={() => {
-                if (address !== (data?.business_address ?? '')) void save({ business_address: address.trim() || null });
-              }}
-              placeholder={t('app_addr_ph')}
-              placeholderTextColor={colors.t3}
-            />
+          <FadeSlideIn delay={40} style={{ gap: 12 }}>
+            <View>
+              <Text style={fieldLabel}>{t('addr_street')}</Text>
+              <TextInput
+                style={fieldStyle}
+                value={street}
+                onChangeText={setStreet}
+                onEndEditing={() => saveField('addr_street', street, data?.addr_street ?? '', setStreet)}
+                placeholder="12 rue des Lilas"
+                placeholderTextColor={colors.t3}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1.7, minWidth: 0 }}>
+                <Text style={fieldLabel}>{t('addr_city')}</Text>
+                <TextInput
+                  style={fieldStyle}
+                  value={city}
+                  onChangeText={setCity}
+                  onEndEditing={() => saveField('addr_city', city, data?.addr_city ?? '', setCity)}
+                  placeholder="Paris"
+                  placeholderTextColor={colors.t3}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={fieldLabel}>{t('addr_zip')}</Text>
+                <TextInput
+                  style={[fieldStyle, { fontFamily: fonts.mono }]}
+                  value={zip}
+                  onChangeText={setZip}
+                  onEndEditing={() => saveField('addr_zip', zip, data?.addr_zip ?? '', setZip)}
+                  placeholder="75011"
+                  placeholderTextColor={colors.t3}
+                  keyboardType="number-pad"
+                />
+              </View>
+            </View>
+            <View>
+              <Text style={fieldLabel}>{t('addr_access')}</Text>
+              <TextInput
+                style={fieldStyle}
+                value={access}
+                onChangeText={setAccess}
+                onEndEditing={() => saveField('addr_access_txt', access, data?.addr_access_txt ?? '', setAccess)}
+                placeholder={t('app_access_ph')}
+                placeholderTextColor={colors.t3}
+              />
+            </View>
           </FadeSlideIn>
-          <FadeSlideIn delay={60}>
-            <Text style={[label, { marginBottom: 6 }]}>{t('addr_access')}</Text>
-            <TextInput
-              style={[fieldStyle, { minHeight: 76, fontSize: 14, color: colors.t2, lineHeight: 19.6, textAlignVertical: 'top' }]}
-              value={access}
-              onChangeText={setAccess}
-              onEndEditing={() => {
-                if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null });
+
+          <FadeSlideIn
+            delay={70}
+            style={{ borderRadius: radius.card, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                paddingVertical: 9,
+                paddingHorizontal: 13,
+                backgroundColor: colors.s2,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.line,
               }}
-              multiline
-              placeholder={t('app_access_ph')}
-              placeholderTextColor={colors.t3}
-            />
+            >
+              <Text
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 10.5,
+                  fontFamily: fonts.bodyBold,
+                  letterSpacing: em(10.5, 0.08),
+                  textTransform: 'uppercase',
+                  color: colors.t3,
+                }}
+              >
+                {t('addr_derived')}
+              </Text>
+              {hasZone && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                  <TeardropDot size={7} color={colors.sage} />
+                  <Text style={{ fontSize: 11.5, fontFamily: fonts.bodyBold, color: colors.sage }}>{zone}</Text>
+                </View>
+              )}
+            </View>
+            <View style={{ paddingTop: 12, paddingHorizontal: 13, paddingBottom: 13 }}>
+              <Text style={{ fontSize: 14.5, fontFamily: fonts.bodySemibold, lineHeight: 14.5 * 1.45, color: colors.tx }}>
+                {derivedLine || '—'}
+              </Text>
+              {hasAccess && (
+                <Text style={{ fontSize: 12.5, color: colors.t3, marginTop: 4, lineHeight: 12.5 * 1.4, fontFamily: fonts.body }}>
+                  {access}
+                </Text>
+              )}
+            </View>
+            {incomplete && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingVertical: 10,
+                  paddingHorizontal: 13,
+                  backgroundColor: 'rgba(229,143,130,0.1)',
+                  borderTopWidth: 1,
+                  borderTopColor: 'rgba(229,143,130,0.25)',
+                }}
+              >
+                <View style={{ width: 7, height: 7, borderRadius: radius.round, backgroundColor: colors.danger }} />
+                <Text style={{ flex: 1, fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.danger, lineHeight: 16.8 }}>
+                  {t('addr_incomplete')}
+                </Text>
+              </View>
+            )}
           </FadeSlideIn>
-          <FadeSlideIn delay={90}>
+
+          <FadeSlideIn delay={100}>
             <Text style={[label, { marginBottom: 9 }]}>{t('onb_addr_mode')}</Text>
             <View style={{ gap: 9 }}>
               <RadioCard
