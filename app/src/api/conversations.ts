@@ -1,4 +1,6 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient } from './client';
+import { useApiClient } from './useApiClient';
 
 // Matches services/api's conversation_routes.list_conversations exactly.
 export type AiStatus = 'auto' | 'paused' | 'manual';
@@ -20,6 +22,15 @@ export interface ConversationSummary {
   last_message_at: string | null;
   unread_count: number;
   ai_status: AiStatus;
+  // Per-conversation flags being added by the parallel backend work
+  // (absent from the currently-deployed API, hence optional): an explicit
+  // approval signal plus the four inbox row actions. `unread_marked` is a
+  // manual mark-unread/read override on top of unread_count.
+  needs_approval?: boolean | null;
+  pinned?: boolean | null;
+  muted?: boolean | null;
+  archived?: boolean | null;
+  unread_marked?: boolean | null;
 }
 
 interface ConversationsResponse {
@@ -29,4 +40,54 @@ interface ConversationsResponse {
 export async function fetchConversations(client: ApiClient): Promise<ConversationSummary[]> {
   const result = await client.get<ConversationsResponse>('/conversations');
   return result.conversations;
+}
+
+// ---------------------------------------------------------------------------
+// Conversation flags (pin / mute / archive / mark-unread), per the backend
+// contract being built in parallel: PATCH /conversations/{id} accepts a
+// partial set of these booleans. Until that backend ships the PATCH may be
+// rejected; the mutation below applies the change optimistically to the
+// ['conversations'] cache and rolls it back on error, so the UI behaves
+// correctly either way.
+
+export interface ConversationFlagsPatch {
+  pinned?: boolean;
+  muted?: boolean;
+  archived?: boolean;
+  unread_marked?: boolean;
+}
+
+export async function updateConversationFlags(
+  client: ApiClient,
+  conversationId: string,
+  patch: ConversationFlagsPatch,
+): Promise<void> {
+  await client.patch<unknown>(`/conversations/${conversationId}`, patch);
+}
+
+interface ConversationFlagsVars {
+  conversationId: string;
+  patch: ConversationFlagsPatch;
+}
+
+export function useConversationFlagsMutation() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ conversationId, patch }: ConversationFlagsVars) =>
+      updateConversationFlags(client, conversationId, patch),
+    onMutate: async ({ conversationId, patch }: ConversationFlagsVars) => {
+      await queryClient.cancelQueries({ queryKey: ['conversations'] });
+      const previous = queryClient.getQueryData<ConversationSummary[]>(['conversations']);
+      queryClient.setQueryData<ConversationSummary[]>(['conversations'], (rows) =>
+        rows?.map((row) => (row.conversation_id === conversationId ? { ...row, ...patch } : row)),
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(['conversations'], context.previous);
+      }
+    },
+  });
 }
