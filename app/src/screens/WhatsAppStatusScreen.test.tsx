@@ -55,7 +55,7 @@ describe('WhatsAppStatusScreen', () => {
     expect(screen.getByText('Link WhatsApp')).toBeTruthy();
   });
 
-  it('shows the linked hero - number, "Active just now", reply-only card, Re-link device, Simulate a disconnection', async () => {
+  it('shows the linked hero - number, "Active just now", reply-only card, Re-link device', async () => {
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
       phone_number: '+33600000001',
       status: 'linked',
@@ -73,26 +73,9 @@ describe('WhatsAppStatusScreen', () => {
     // A 'linked' status can outlive the worker behind it (the silent
     // reconnect gap), so Re-link stays available even here.
     expect(screen.getByText('Re-link device')).toBeTruthy();
-    expect(screen.getByText('Simulate a disconnection')).toBeTruthy();
-  });
-
-  it('lets a linked session preview the disconnected view via "Simulate a disconnection"', async () => {
-    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
-      phone_number: '+33600000001',
-      status: 'linked',
-      last_seen_at: '2026-01-01T10:00:00Z',
-      qr_code: null,
-      pairing_code: null, pairing_code_created_at: null,
-    });
-
-    await renderWhatsAppStatus();
-
-    await waitFor(() => expect(screen.getByText('Simulate a disconnection')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(screen.getByText('Simulate a disconnection'));
-    });
-    await waitFor(() => expect(screen.getByText('Disconnected')).toBeTruthy());
-    expect(screen.getByText('Reconnect')).toBeTruthy();
+    // The design's demo-only "Simulate a disconnection" link is deliberately
+    // not shipped (owner request).
+    expect(screen.queryByText('Simulate a disconnection')).toBeNull();
   });
 
   it('shows a disconnected hero with an explainer and a Reconnect button', async () => {

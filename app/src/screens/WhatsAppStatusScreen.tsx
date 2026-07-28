@@ -15,7 +15,7 @@ import { colors, fonts, radius } from '../theme';
 // WhatsApp link/status, matched to the posé design (isWhatsApp screen): its
 // own header, then one of three states from the reference screenshots -
 // LINKED (✓ badge, number, "Active just now", reply-only card, Re-link
-// device, Simulate a disconnection), DISCONNECTED (broken-link badge,
+// device), DISCONNECTED (broken-link badge,
 // Reconnect), and SCAN-TO-LINK (QR + "link with a code instead" code with a
 // live expiry countdown, Save). All backend behaviour is unchanged from the
 // relink rewrite - only the presentation now matches the design.
@@ -241,12 +241,6 @@ export function WhatsAppStatusScreen() {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  // The design's "Simulate a disconnection" link is a local, demo-only
-  // override (the prototype flips its own state; there is no backend
-  // disconnect endpoint). It lets QA preview the disconnected view from a
-  // linked session; a real status change from the poll always wins.
-  const [simulateDisconnect, setSimulateDisconnect] = useState(false);
-
   const { data, isLoading, isError } = useQuery({
     queryKey: WA_SESSION_QUERY_KEY,
     queryFn: () => fetchWaSessionStatus(client),
@@ -270,7 +264,6 @@ export function WhatsAppStatusScreen() {
   const handleLink = useCallback(async () => {
     setIsLinking(true);
     setLinkError(null);
-    setSimulateDisconnect(false);
     try {
       await requestWaSessionLink(client, phoneNumber.trim() || undefined);
       await queryClient.invalidateQueries({ queryKey: WA_SESSION_QUERY_KEY });
@@ -343,12 +336,12 @@ export function WhatsAppStatusScreen() {
     );
   }
 
-  const disconnected = data.status === 'disconnected' || data.status === 'banned' || simulateDisconnect;
+  const disconnected = data.status === 'disconnected' || data.status === 'banned';
 
   // DISCONNECTED (design waDiscView): broken-link badge, the last-active
   // line, a plain-language explainer, and a solid Reconnect button.
   if (disconnected) {
-    const title = simulateDisconnect ? 'Disconnected' : (STATUS_TITLE[data.status ?? 'disconnected'] ?? 'Disconnected');
+    const title = STATUS_TITLE[data.status ?? 'disconnected'] ?? 'Disconnected';
     const active = lastActiveLabel(data.last_seen_at);
     return frame(
       <>
@@ -368,8 +361,10 @@ export function WhatsAppStatusScreen() {
   }
 
   // LINKED (design waNotLink): ✓ badge, number, "Active just now", the
-  // reply-only reassurance card, Re-link device, and the demo-only
-  // "Simulate a disconnection" link.
+  // reply-only reassurance card, Re-link device. The design's demo-only
+  // "Simulate a disconnection" link is deliberately not shipped (owner
+  // request): flipping a live provider's screen into a fake outage has no
+  // production value.
   if (data.status === 'linked') {
     return frame(
       <>
@@ -392,9 +387,6 @@ export function WhatsAppStatusScreen() {
         <View style={styles.relinkWrap}>
           <OutlineButton title="Re-link device" onPress={() => void handleLink()} disabled={isLinking} />
         </View>
-        <PressableScale onPress={() => setSimulateDisconnect(true)} style={styles.simWrap} hitSlop={8}>
-          <Text style={styles.simText}>Simulate a disconnection</Text>
-        </PressableScale>
       </>,
     );
   }
@@ -595,16 +587,6 @@ const styles = StyleSheet.create({
   },
   reconnectWrap: {
     marginTop: 22,
-  },
-  simWrap: {
-    marginTop: 12,
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  simText: {
-    fontFamily: fonts.bodySemibold,
-    fontSize: 12.5,
-    color: colors.t3,
   },
   // Not-linked fallback card (off-design, keeps a number field).
   linkCard: {
