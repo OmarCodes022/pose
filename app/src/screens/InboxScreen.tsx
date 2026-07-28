@@ -11,10 +11,10 @@ import {
   type ConversationFlagsPatch,
   type ConversationSummary,
 } from '../api/conversations';
-import { fetchServices } from '../api/services';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
+import { useAiBlocked } from '../hooks/useAiBlocked';
 import { AiPill, type AiPillState } from '../components/AiPill';
 import { Entrance, PulseDot, usePressScale } from '../components/anim';
 import { ApprovalBanner } from '../components/ApprovalBanner';
@@ -40,15 +40,15 @@ import { colors, em, fonts, radius } from '../theme';
 // renders English, matching the prototype's default locale.
 const L = {
   inbox: 'Inbox',
-  inbox_offline: 'WhatsApp disconnected — your AI is offline',
+  inbox_offline: 'WhatsApp disconnected - your AI is offline',
   wa_reconnect: 'Reconnect',
   ai_on: 'AI on',
   ai_paused: 'AI paused',
   ai_unavail: 'AI unavailable',
   ai_blocked_cta: 'Finish setup',
-  ai_blocked_svc: 'AI off — no services yet',
-  ai_blocked_addr: 'AI off — no address yet',
-  ai_blocked_both: 'AI off — setup unfinished',
+  ai_blocked_svc: 'AI off - no services yet',
+  ai_blocked_addr: 'AI off - no address yet',
+  ai_blocked_both: 'AI off - setup unfinished',
   ai_blocked_why:
     'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
   paused_sub: 'You are answering every chat yourself',
@@ -122,25 +122,13 @@ export function InboxScreen() {
     refetchInterval: 20000,
     refetchOnWindowFocus: true,
   });
-  // Active services gate half of the blocked-AI state; the inbox only needs
-  // to know whether any exist.
-  const { data: services } = useQuery({
-    queryKey: ['services'],
-    queryFn: () => fetchServices(client),
-    refetchOnWindowFocus: true,
-  });
 
   const flags = useConversationFlagsMutation();
   const setFlag = (conversationId: string, patch: ConversationFlagsPatch, onError?: () => void) =>
     flags.mutate({ conversationId, patch }, onError ? { onError } : undefined);
 
   const waOffline = wa?.status === 'disconnected' || wa?.status === 'banned';
-  // The blocked-AI gate (README): without at least one service or without an
-  // address the AI is completely unavailable. Still-loading data (undefined)
-  // never blocks.
-  const noServices = services !== undefined && services.length === 0;
-  const noAddress = tenant !== undefined && !(tenant.business_address ?? '').trim();
-  const aiBlocked = noServices || noAddress;
+  const { blocked: aiBlocked, noServices, noAddress } = useAiBlocked();
   const aiPausedFlag = tenant?.ai_globally_paused === true;
   const aiOn = !aiPausedFlag && !aiBlocked;
   const pillState: AiPillState = aiBlocked ? 'unavailable' : aiPausedFlag ? 'paused' : 'on';

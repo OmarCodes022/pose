@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchServices } from '../api/services';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
 import { fetchWaSessionStatus, type WaSessionStatus } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
+import { useAiBlocked } from '../hooks/useAiBlocked';
 import { useAuth } from '../auth/AuthContext';
 import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
 import type { SettingsStackParamList } from '../navigation/types';
@@ -40,8 +40,13 @@ const L = {
   cancel: 'Cancel',
   save: 'Save',
   app_language: 'App language',
-  kill_switch: 'AI kill switch',
-  kill_switch_sub: 'Pause the AI on every conversation',
+  // Owner-requested deviation from the design's "AI kill switch" label: a
+  // kill switch whose knob shows AI-state reads inverted (switch "on" should
+  // mean AI dead). State-labeled copy instead; toggle polarity unchanged
+  // (right/sage = AI replying, matching sage = AI working app-wide).
+  kill_switch: 'AI receptionist',
+  kill_on_sub: 'On - replying in every conversation',
+  kill_off_sub: 'Paused - you answer every chat yourself',
   ai_unavail: 'AI unavailable',
   ai_blocked_cta: 'Finish setup',
   ai_blocked_why:
@@ -101,7 +106,6 @@ export function SettingsScreen() {
 
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
   const { data: wa } = useQuery({ queryKey: ['wa-session'], queryFn: () => fetchWaSessionStatus(client) });
-  const { data: services } = useQuery({ queryKey: ['services', 'all'], queryFn: () => fetchServices(client, true) });
   const [editingProfile, setEditingProfile] = useState(false);
 
   const businessName = tenant?.business_name ?? ' ';
@@ -111,13 +115,10 @@ export function SettingsScreen() {
   // "Role · City" from real data, falling back gracefully when either is null.
   const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || L.profile_placeholder;
 
-  // The blocked-AI gate (design: aiBlocked = noServices || noAddress).
-  // Active services only - inactive ones cannot be booked, so they do not
-  // unblock the AI. Each side is derived only once its query has resolved,
-  // so the danger row never flashes while loading.
-  const noServices = services !== undefined && !services.some((s) => s.active);
-  const noAddress = tenant !== undefined && !tenant.business_address?.trim();
-  const blockedTarget: 'Services' | 'Address' | null = noServices ? 'Services' : noAddress ? 'Address' : null;
+  // The blocked-AI gate, from the shared hook so every surface agrees.
+  const { reason: blockedReason } = useAiBlocked();
+  const blockedTarget: 'Services' | 'Address' | null =
+    blockedReason === 'services' ? 'Services' : blockedReason === 'address' ? 'Address' : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -352,7 +353,7 @@ function KillSwitchCard({
           {blocked ? L.ai_unavail : L.kill_switch}
         </Text>
         <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, lineHeight: 16.8, fontFamily: fonts.body }}>
-          {blocked ? L.ai_blocked_why : L.kill_switch_sub}
+          {blocked ? L.ai_blocked_why : on ? L.kill_on_sub : L.kill_off_sub}
         </Text>
       </View>
       {blocked ? (

@@ -9,6 +9,7 @@ import type { BookingSummary } from '../api/bookings';
 import { fetchBookings } from '../api/bookings';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
+import { useAiBlocked } from '../hooks/useAiBlocked';
 import { PressableScale, ScrIn } from '../components/anim';
 import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
@@ -86,6 +87,7 @@ export function CalendarScreen() {
     queryKey: ['bookings', rangeFrom, rangeTo],
     queryFn: () => fetchBookings(client, rangeFrom, rangeTo),
   });
+  const { blocked: aiBlocked } = useAiBlocked();
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
   const { data: availability } = useQuery({ queryKey: ['availability'], queryFn: () => fetchAvailability(client) });
 
@@ -108,7 +110,7 @@ export function CalendarScreen() {
   // Whether any block on screen renders as the muted cancelled bucket
   // (real cancellations, or past holds degraded by the hard rule) - the
   // legend then explains that state too.
-  const showsCancelled = (data ?? []).some((b) => calendarStateOf(b.state, b.ends_at) === 'cancelled');
+  const showsCancelled = (data ?? []).some((b) => calendarStateOf(b.state, b.ends_at, new Date(), aiBlocked) === 'cancelled');
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
@@ -159,7 +161,7 @@ export function CalendarScreen() {
               <Text style={styles.errorText}>Could not load bookings.</Text>
             </View>
           ) : viewMode === 'day' ? (
-            <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} availabilityHours={availabilityHours} />
+            <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} availabilityHours={availabilityHours} aiBlocked={aiBlocked} />
           ) : (
             <WeekTimeline
               weekDates={datesInWeek(weekStart)}
@@ -167,6 +169,7 @@ export function CalendarScreen() {
               todayDate={todayKey}
               onPressBooking={goToBooking}
               onPressDay={goToDay}
+              aiBlocked={aiBlocked}
             />
           )}
 
@@ -187,7 +190,7 @@ export function CalendarScreen() {
             <View style={{ gap: 12 }}>
               <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
               <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
-              <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />
+              {!aiBlocked && <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />}
               {showsCancelled && <LegendRow swatch={<View style={[styles.swatch, styles.swatchCancelled]} />} text={L.exp_cancelled} />}
             </View>
           </View>

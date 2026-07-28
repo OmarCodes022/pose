@@ -51,6 +51,42 @@ function renderCalendar() {
 }
 
 describe('CalendarScreen', () => {
+  it('degrades awaiting blocks to tentative and hides the Awaiting legend while the AI is blocked', async () => {
+    // Tenant has an address but zero active services -> blocked-AI gate on.
+    (useApiClient as jest.Mock).mockReturnValue({
+      get: jest.fn((path: string) => {
+        if (path === '/tenant') return Promise.resolve({ business_name: 'Studio', business_address: '12 rue', app_locale: 'en' });
+        if (path.startsWith('/services')) return Promise.resolve({ services: [] });
+        return Promise.resolve({});
+      }),
+      post: jest.fn(),
+      patch: jest.fn(),
+    });
+    const startsAt = new Date(Date.now() + 60 * 60 * 1000);
+    const endsAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    (fetchBookings as jest.Mock).mockResolvedValue([
+      {
+        booking_id: 'b-awaiting',
+        customer_id: 'cust1',
+        customer_name: 'Jamal',
+        service_id: 's1',
+        service_name: 'Massage',
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+        state: 'confirmation_pending_approval',
+      },
+    ]);
+
+    renderCalendar();
+
+    await waitFor(() => expect(screen.getByTestId('booking-b-awaiting')).toBeTruthy());
+    // The would-be awaiting block renders as tentative (design section 10).
+    expect(screen.getByTestId('booking-b-awaiting').props.accessibilityLabel).toBe('tentative');
+    // And the legend no longer explains a state that cannot appear.
+    expect(screen.queryByText(/Awaiting you/)).toBeNull();
+    expect(screen.getByText(/Tentative/)).toBeTruthy();
+  });
+
   it('renders bookings for the selected day', async () => {
     (fetchBookings as jest.Mock).mockResolvedValue([
       {

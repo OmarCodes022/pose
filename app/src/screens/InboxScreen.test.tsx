@@ -543,7 +543,7 @@ describe('InboxScreen - blocked AI gate', () => {
     await renderInbox();
 
     await waitFor(() => expect(screen.getByText('AI unavailable')).toBeTruthy());
-    expect(screen.getByText('AI off — no services yet')).toBeTruthy();
+    expect(screen.getByText('AI off - no services yet')).toBeTruthy();
     expect(screen.getByText('Finish setup ›')).toBeTruthy();
     // The paused row would normally raise the approval surfaces; blocked mutes them all.
     expect(screen.queryByTestId('approval-banner')).toBeNull();
@@ -557,7 +557,7 @@ describe('InboxScreen - blocked AI gate', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('AI off — no address yet')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('AI off - no address yet')).toBeTruthy());
   });
 
   it('with neither: names the unfinished setup', async () => {
@@ -565,6 +565,6 @@ describe('InboxScreen - blocked AI gate', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('AI off — setup unfinished')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('AI off - setup unfinished')).toBeTruthy());
   });
 });

@@ -44,8 +44,16 @@ export function isPastSlot(endsAt: string, now: Date = new Date()): boolean {
 // no longer happen - the sweeper marks it expired server-side eventually;
 // the client degrades it to the muted cancelled bucket immediately,
 // regardless of what the data still says.
-export function calendarStateOf(state: string, endsAt: string, now: Date = new Date()): CalendarDisplayState {
-  const base = baseCalendarState(state);
+export function calendarStateOf(
+  state: string,
+  endsAt: string,
+  now: Date = new Date(),
+  aiBlocked = false,
+): CalendarDisplayState {
+  let base = baseCalendarState(state);
+  // Blocked-AI gate: with the AI unavailable nothing can be "awaiting your
+  // approval" - those holds degrade to tentative (design section 10).
+  if (base === 'awaiting' && aiBlocked) base = 'tentative';
   if ((base === 'tentative' || base === 'awaiting') && isPastSlot(endsAt, now)) return 'cancelled';
   return base;
 }
