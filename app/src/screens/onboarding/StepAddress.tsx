@@ -5,7 +5,7 @@ import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } 
 import { useApiClient } from '../../api/useApiClient';
 import { PressableScale } from '../../components/anim';
 import { colors, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 import { BackSkipRow, FieldLabel, fieldInput, PrimaryButton, StepIntro } from './shared';
 
 // Step 4 - Address & access: the two inputs plus the Private/Public radio
@@ -54,6 +54,7 @@ function RadioCard({ title, desc, selected, onPress }: { title: string; desc: st
 }
 
 export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; onBack: () => void; onSkip: () => void }) {
+  const L = useOnboardingCopy();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
@@ -95,7 +96,7 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
       void queryClient.invalidateQueries({ queryKey: ['tenant'] });
       onNext();
     } catch {
-      setError('Could not save your address. Try again.');
+      setError(L.save_address_error);
     } finally {
       setBusy(false);
     }

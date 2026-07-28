@@ -1,3 +1,11 @@
+// Hermes (the JS engine on Expo 57 / RN 0.86) still ships no
+// Intl.PluralRules - its Intl covers Collator/DateTimeFormat/NumberFormat
+// only (facebook/hermes#1462) - and i18next resolves the v4 plural
+// suffixes (new_msgs_one/_few/_many) through Intl.PluralRules. This
+// polyfill is conditional: a no-op where the native API is complete
+// (Node/Jest), installing itself only on engines that lack it.
+import 'intl-pluralrules';
+
 import { createInstance } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 

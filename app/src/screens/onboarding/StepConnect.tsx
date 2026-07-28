@@ -6,7 +6,7 @@ import { fetchWaSessionStatus, requestWaSessionLink } from '../../api/waSession'
 import { useApiClient } from '../../api/useApiClient';
 import { colors, em, fonts } from '../../theme';
 import { PAIRING_CODE_TTL_SECONDS } from '../WhatsAppStatusScreen';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 import { BackSkipRow, PrimaryButton } from './shared';
 
 // Step 8 - Connect WhatsApp: the real link flow. A per-tenant worker is
@@ -31,8 +31,11 @@ function useCodeCountdown(code: string | null, createdAt: string | null): number
 }
 
 export function StepConnect({ onFinish, onBack }: { onFinish: () => void; onBack: () => void }) {
+  const L = useOnboardingCopy();
   const client = useApiClient();
-  const [launchError, setLaunchError] = useState<string | null>(null);
+  // A flag rather than a message: the copy is resolved at render time so
+  // it follows the app language (and the launch effect stays off L).
+  const [launchFailed, setLaunchFailed] = useState(false);
 
   const { data } = useQuery({
     queryKey: ['wa-session'],
@@ -45,7 +48,7 @@ export function StepConnect({ onFinish, onBack }: { onFinish: () => void; onBack
   useEffect(() => {
     let alive = true;
     requestWaSessionLink(client).catch(() => {
-      if (alive) setLaunchError('Could not start the WhatsApp link. You can connect later from Settings.');
+      if (alive) setLaunchFailed(true);
     });
     return () => {
       alive = false;
@@ -70,7 +73,7 @@ export function StepConnect({ onFinish, onBack }: { onFinish: () => void; onBack
         ) : (
           <View style={{ height: 190, marginTop: 22, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
             <ActivityIndicator color={colors.sage} />
-            {!hasSurface && <Text style={{ fontFamily: fonts.body, fontSize: 12.5, color: colors.t3 }}>Preparing your link...</Text>}
+            {!hasSurface && <Text style={{ fontFamily: fonts.body, fontSize: 12.5, color: colors.t3 }}>{L.wa_preparing}</Text>}
           </View>
         )}
 
@@ -82,8 +85,8 @@ export function StepConnect({ onFinish, onBack }: { onFinish: () => void; onBack
             {L.wa_expires.replace('{n}', String(secondsLeft))}
           </Text>
         ) : null}
-        {launchError ? (
-          <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12.5, color: colors.danger, textAlign: 'center', marginTop: 14, maxWidth: 280 }}>{launchError}</Text>
+        {launchFailed ? (
+          <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 12.5, color: colors.danger, textAlign: 'center', marginTop: 14, maxWidth: 280 }}>{L.wa_launch_error}</Text>
         ) : null}
       </View>
 

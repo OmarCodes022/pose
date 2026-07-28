@@ -5,7 +5,7 @@ import { fetchFlowSteps, updateFlowStep } from '../../api/flow';
 import { useApiClient } from '../../api/useApiClient';
 import { AnimatedToggle } from '../../components/anim';
 import { colors, fonts, radius } from '../../theme';
-import { FLOW_LABELS, L } from './copy';
+import { useFlowLabels, useOnboardingCopy } from './copy';
 import { BackSkipRow, CustomizeButton, PrimaryButton, StepIntro, StepLoading, StepLoadError } from './shared';
 
 // Step 6 - Conversation flow: the tenant's real AI script steps, numbered,
@@ -15,6 +15,8 @@ import { BackSkipRow, CustomizeButton, PrimaryButton, StepIntro, StepLoading, St
 // backend; the list renders whatever the tenant really has.
 
 export function StepFlow({ onNext, onBack, onSkip }: { onNext: () => void; onBack: () => void; onSkip: () => void }) {
+  const L = useOnboardingCopy();
+  const FLOW_LABELS = useFlowLabels();
   const client = useApiClient();
   const queryClient = useQueryClient();
   // Same key as the real FlowEditor screen.
@@ -31,7 +33,7 @@ export function StepFlow({ onNext, onBack, onSkip }: { onNext: () => void; onBac
       await updateFlowStep(client, stepId, { enabled: !enabled });
       void queryClient.invalidateQueries({ queryKey: ['flow-steps'] });
     } catch {
-      setError('Could not update this step. Try again.');
+      setError(L.flow_update_error);
     }
   }
 
@@ -43,7 +45,7 @@ export function StepFlow({ onNext, onBack, onSkip }: { onNext: () => void; onBac
         {isLoading ? (
           <StepLoading />
         ) : isError ? (
-          <StepLoadError text="Could not load the flow." />
+          <StepLoadError text={L.load_flow_error} />
         ) : (
           <View style={{ marginTop: 18, gap: 8 }}>
             {steps.map((step, index) => (

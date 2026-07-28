@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { fetchServices, type Service } from '../../api/services';
 import { useApiClient } from '../../api/useApiClient';
 import { colors, em, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 import { BackSkipRow, CustomizeButton, ListCard, PrimaryButton, StepIntro, StepLoading, StepLoadError } from './shared';
 
 // Step 2 - Services, read-only. Real /services data (inactive included):
@@ -14,17 +14,20 @@ import { BackSkipRow, CustomizeButton, ListCard, PrimaryButton, StepIntro, StepL
 // Services screen; back returns to this step.
 
 // Same meta derivation as the real Services screen ("60 min · 70 €",
-// ranges as "130–160 €").
-function metaLabel(service: Service): string {
-  if (service.price_min === null) return `${service.duration_min} min`;
+// ranges as "130–160 €"). The currency symbol tracks the business, not the
+// app language, so it stays literal; the minutes unit is a design string
+// (unit_min - "мин" in Russian), so it comes in translated from the caller.
+function metaLabel(service: Service, unitMin: string): string {
+  if (service.price_min === null) return `${service.duration_min} ${unitMin}`;
   const price =
     service.price_max !== null && service.price_max !== service.price_min
       ? `${service.price_min}–${service.price_max} €`
       : `${service.price_min} €`;
-  return `${service.duration_min} min · ${price}`;
+  return `${service.duration_min} ${unitMin} · ${price}`;
 }
 
 export function StepServices({ onNext, onBack, onSkip, onCustomize }: { onNext: () => void; onBack: () => void; onSkip: () => void; onCustomize: () => void }) {
+  const L = useOnboardingCopy();
   const client = useApiClient();
   // Same key as the real Services screen, so edits made there (via
   // Customize) invalidate straight into this step on return.
@@ -45,7 +48,7 @@ export function StepServices({ onNext, onBack, onSkip, onCustomize }: { onNext: 
         {isLoading ? (
           <StepLoading />
         ) : isError ? (
-          <StepLoadError text="Could not load services." />
+          <StepLoadError text={L.load_services_error} />
         ) : (
           <>
             {services.length > 0 && (
@@ -66,9 +69,9 @@ export function StepServices({ onNext, onBack, onSkip, onCustomize }: { onNext: 
                   >
                     <View style={{ width: 7, height: 7, borderRadius: radius.round, backgroundColor: service.active ? colors.sage : colors.line2 }} />
                     <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.bodySemibold, fontSize: 14, color: colors.tx }}>
-                      {service.name ?? 'Untitled service'}
+                      {service.name ?? L.untitled_service}
                     </Text>
-                    <Text style={{ fontFamily: fonts.body, fontSize: 13, color: colors.t2 }}>{metaLabel(service)}</Text>
+                    <Text style={{ fontFamily: fonts.body, fontSize: 13, color: colors.t2 }}>{metaLabel(service, L.unit_min)}</Text>
                     {!service.active && (
                       <Text
                         style={{

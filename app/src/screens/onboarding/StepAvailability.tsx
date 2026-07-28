@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { fetchAvailability } from '../../api/availability';
 import { useApiClient } from '../../api/useApiClient';
 import { colors, fonts } from '../../theme';
-import { L, WEEKDAY_LABELS } from './copy';
+import { useOnboardingCopy, useWeekdayLabels } from './copy';
 import { BackSkipRow, CustomizeButton, ListCard, PrimaryButton, StepIntro, StepLoading, StepLoadError } from './shared';
 
 // Step 3 - Availability, read-only. The real weekly rules as one row per
@@ -12,6 +12,8 @@ import { BackSkipRow, CustomizeButton, ListCard, PrimaryButton, StepIntro, StepL
 // the real Hours screen; back returns to this step.
 
 export function StepAvailability({ onNext, onBack, onSkip, onCustomize }: { onNext: () => void; onBack: () => void; onSkip: () => void; onCustomize: () => void }) {
+  const L = useOnboardingCopy();
+  const WEEKDAY_LABELS = useWeekdayLabels();
   const client = useApiClient();
   // Same key as the real Hours screen, so edits made there invalidate
   // straight into this step on return.
@@ -28,7 +30,7 @@ export function StepAvailability({ onNext, onBack, onSkip, onCustomize }: { onNe
         {isLoading ? (
           <StepLoading />
         ) : isError || !data ? (
-          <StepLoadError text="Could not load hours." />
+          <StepLoadError text={L.load_hours_error} />
         ) : (
           <ListCard>
             {WEEKDAY_LABELS.map((label, weekday) => {

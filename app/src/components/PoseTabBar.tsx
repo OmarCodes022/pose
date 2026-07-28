@@ -1,4 +1,5 @@
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { useTranslation } from 'react-i18next';
 import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../theme';
@@ -9,7 +10,9 @@ import { colors, fonts } from '../theme';
 // but that is device chrome - the README says to use the platform's own -
 // so here the safe-area inset provides that space instead. Replaces React
 // Navigation's default bar via the Tab.Navigator `tabBar` prop.
-const LABELS: Record<string, string> = { InboxStack: 'Inbox', Calendar: 'Calendar', Settings: 'Settings' };
+// Labels resolve through i18n (the prototype's inbox/calendar/settings
+// keys); an unknown route falls back to its raw route name.
+const LABEL_KEYS: Record<string, string> = { InboxStack: 'inbox', Calendar: 'calendar', Settings: 'settings' };
 
 function InboxIcon({ color }: { color: string }) {
   return (
@@ -47,6 +50,7 @@ const ICONS: Record<string, (p: { color: string }) => React.JSX.Element> = {
 };
 
 export function PoseTabBar({ state, navigation }: BottomTabBarProps) {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   return (
     <View style={{ backgroundColor: colors.s2, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 9, paddingHorizontal: 24, paddingBottom: Math.max(insets.bottom, 4) }}>
@@ -68,7 +72,7 @@ export function PoseTabBar({ state, navigation }: BottomTabBarProps) {
               style={{ flex: 1, alignItems: 'center', gap: 5, paddingTop: 2 }}
             >
               <Icon color={color} />
-              <Text style={{ fontSize: 10.5, fontFamily: fonts.bodySemibold, color }}>{LABELS[route.name] ?? route.name}</Text>
+              <Text style={{ fontSize: 10.5, fontFamily: fonts.bodySemibold, color }}>{LABEL_KEYS[route.name] ? t(LABEL_KEYS[route.name]) : route.name}</Text>
             </Pressable>
           );
         })}
