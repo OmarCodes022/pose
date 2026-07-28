@@ -21,6 +21,7 @@ describe('fetchCustomerDetail', () => {
           starts_at: '2026-01-05T10:00:00+00:00',
           ends_at: '2026-01-05T10:30:00+00:00',
           state: 'confirmed',
+          addr: '12 rue des Lilas, 75011 Paris',
         },
       ],
     };

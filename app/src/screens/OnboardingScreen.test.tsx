@@ -39,8 +39,10 @@ const TENANT = {
   quiet_hours: null,
   ai_personality: { tone: 'warm', length: 'short', tutoiement: true, emoji: true },
   ai_globally_paused: false,
-  business_address: null,
-  access_info: null,
+  addr_street: null,
+  addr_city: null,
+  addr_zip: null,
+  addr_access_txt: null,
   share_address_on_confirm: true,
   address_visibility: 'private',
 };
@@ -313,7 +315,7 @@ describe('OnboardingScreen', () => {
     expect(await screen.findByText('hours-screen')).toBeTruthy();
   });
 
-  it('step 4 persists address, access notes and the Public choice on Continue', async () => {
+  it('step 4 persists the four address fields and the Public choice on Continue', async () => {
     await renderOnboarding();
     await completeBasics();
     await pressLooksGood();
@@ -322,18 +324,25 @@ describe('OnboardingScreen', () => {
 
     await waitFor(() => expect(screen.getByText('Where do clients come?')).toBeTruthy());
     await act(async () => {
-      fireEvent.changeText(screen.getByPlaceholderText('12 rue des Lilas, 75011 Paris'), '12 rue des Lilas, 75011 Paris');
+      fireEvent.changeText(screen.getByPlaceholderText('12 rue des Lilas'), '12 rue des Lilas');
+      fireEvent.changeText(screen.getByPlaceholderText('Paris'), 'Paris');
+      fireEvent.changeText(screen.getByPlaceholderText('75011'), '75011');
       fireEvent.changeText(screen.getByPlaceholderText('Digicode 24B12 · 3e étage'), 'Digicode 24B12');
       fireEvent.press(screen.getByText('Public · AI shares on request'));
     });
+    // The sage zone chip appears once the fields resolve to a zone (75011 ->
+    // Paris 11e) - onboarding shows just the chip, no full preview card.
+    await waitFor(() => expect(screen.getByText('Paris 11e')).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText('Continue'));
     });
 
     await waitFor(() =>
       expect(updateTenantSettings).toHaveBeenCalledWith(expect.anything(), {
-        business_address: '12 rue des Lilas, 75011 Paris',
-        access_info: 'Digicode 24B12',
+        addr_street: '12 rue des Lilas',
+        addr_city: 'Paris',
+        addr_zip: '75011',
+        addr_access_txt: 'Digicode 24B12',
         address_visibility: 'public',
       }),
     );

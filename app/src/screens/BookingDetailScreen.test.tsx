@@ -5,12 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
 import { fetchBookingDetail, updateBooking, type BookingDetail } from '../api/bookings';
+import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
 import { BookingDetailScreen } from './BookingDetailScreen';
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/bookings');
+jest.mock('../api/tenant');
 
 const CalendarStack = createNativeStackNavigator<CalendarStackParamList>();
 const Tab = createBottomTabNavigator<RootTabParamList>();
@@ -51,6 +53,10 @@ function InboxRouteProbe({ route }: BottomTabScreenProps<RootTabParamList, 'Inbo
 beforeEach(() => {
   jest.resetAllMocks();
   (useApiClient as jest.Mock).mockReturnValue({ get: jest.fn(), post: jest.fn(), patch: jest.fn() });
+  // Default: a complete studio address (not the blocked-AI gap under test
+  // elsewhere), so aiBlocked stays false exactly as it did before the
+  // tenant query existed - the status-label tests below depend on that.
+  (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: '12 rue des Lilas', addr_city: 'Paris', addr_zip: '75011' });
 });
 
 afterEach(() => {
@@ -226,5 +232,38 @@ describe('BookingDetailScreen', () => {
     });
 
     await waitFor(() => expect(screen.getByText('new-booking:2026-03-05')).toBeTruthy());
+  });
+
+  describe('address row', () => {
+    it('shows the CURRENT studio address (joined) with the "Your studio" source label', async () => {
+      (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
+      (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: '12 rue des Lilas', addr_city: 'Paris', addr_zip: '75011' });
+
+      await renderBookingDetail();
+
+      await waitFor(() => expect(screen.getByTestId('booking-address-row')).toBeTruthy());
+      expect(screen.getByText('12 rue des Lilas, 75011 Paris')).toBeTruthy();
+      expect(screen.getByText('Your studio')).toBeTruthy();
+    });
+
+    it('is hidden entirely when the provider has no address (street missing)', async () => {
+      (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
+      (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: null, addr_city: 'Paris', addr_zip: '75011' });
+
+      await renderBookingDetail();
+
+      await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+      expect(screen.queryByTestId('booking-address-row')).toBeNull();
+    });
+
+    it('is hidden entirely when the provider has no address (city missing)', async () => {
+      (fetchBookingDetail as jest.Mock).mockResolvedValue(baseBooking());
+      (fetchTenantSettings as jest.Mock).mockResolvedValue({ addr_street: '12 rue des Lilas', addr_city: null, addr_zip: '75011' });
+
+      await renderBookingDetail();
+
+      await waitFor(() => expect(screen.getByText('Haircut')).toBeTruthy());
+      expect(screen.queryByTestId('booking-address-row')).toBeNull();
+    });
   });
 });
