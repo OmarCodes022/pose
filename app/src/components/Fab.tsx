@@ -1,5 +1,5 @@
 import { Animated, Pressable, type StyleProp, type ViewStyle } from 'react-native';
-import { colors, radius } from '../theme';
+import { colors, radius, shadows } from '../theme';
 import { usePressScale } from './anim';
 
 // The posé floating action button: a 54px sage disc with a soft drop
@@ -39,11 +39,8 @@ export function Fab({
             backgroundColor: colors.sage,
             alignItems: 'center',
             justifyContent: 'center',
-            shadowColor: '#000',
-            shadowOpacity: 0.45,
-            shadowRadius: 18,
-            shadowOffset: { width: 0, height: 6 },
-            elevation: 8,
+            // The design's bottom-sheet/FAB shadow, 0 6px 18px rgba(0,0,0,.45).
+            boxShadow: shadows.sheet,
           },
           press.style,
         ]}
