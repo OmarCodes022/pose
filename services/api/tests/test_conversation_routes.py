@@ -15,12 +15,14 @@ from api.conversation_routes import (
 
 
 def _seed_tenant(conn, tenant_id, business_address=None):
+    # The gate needs street AND city; the single test arg fills both, so a
+    # real value unblocks, None/blank blocks (matching the old behaviour).
     cognito_sub = f"sub-{uuid.uuid4()}"
     with tenant_scope(conn, tenant_id):
         conn.execute(
             "INSERT INTO tenants (id, business_name, languages, default_language, timezone, cognito_sub, "
-            "business_address) VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s, %s)",
-            (tenant_id, Jsonb(["fr"]), cognito_sub, business_address),
+            "addr_street, addr_city) VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris', %s, %s, %s)",
+            (tenant_id, Jsonb(["fr"]), cognito_sub, business_address, business_address),
         )
     return cognito_sub
 

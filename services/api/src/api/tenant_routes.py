@@ -20,7 +20,6 @@ _PATCHABLE_FIELDS = {
     "business_name",
     "owner_name",
     "role",
-    "city",
     "app_locale",
     "languages",
     "default_language",
@@ -32,11 +31,13 @@ _PATCHABLE_FIELDS = {
     "quiet_hours",
     "ai_personality",
     "ai_globally_paused",
-    "business_address",
-    "access_info",
-    # Superseded by address_visibility (migration 0013) but left patchable
-    # so nothing that still writes it breaks; it no longer drives behavior.
-    "share_address_on_confirm",
+    # Structured studio address (ADDRESS_CHANGE.md): the single source of a
+    # booking address. The legacy business_address / access_info columns are
+    # no longer patchable - the app writes only these four.
+    "addr_street",
+    "addr_city",
+    "addr_zip",
+    "addr_access_txt",
     "address_visibility",
     "tone",
     "msg_len",
@@ -52,10 +53,10 @@ _MSG_LENS = {"short", "medium", "detailed"}
 
 def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT business_name, owner_name, role, city, app_locale, languages, default_language, timezone, "
+        "SELECT business_name, owner_name, role, app_locale, languages, default_language, timezone, "
         "confirmation_window_min, approval_timeout_min, approval_timeout_behavior, overbook_ratio, "
         "quiet_hours, ai_personality, ai_globally_paused, "
-        "business_address, access_info, share_address_on_confirm, address_visibility, "
+        "addr_street, addr_city, addr_zip, addr_access_txt, address_visibility, "
         "tone, msg_len FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
@@ -65,7 +66,6 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         business_name,
         owner_name,
         role,
-        city,
         app_locale,
         languages,
         default_language,
@@ -77,9 +77,10 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         quiet_hours,
         ai_personality,
         ai_globally_paused,
-        business_address,
-        access_info,
-        share_address_on_confirm,
+        addr_street,
+        addr_city,
+        addr_zip,
+        addr_access_txt,
         address_visibility,
         tone,
         msg_len,
@@ -88,7 +89,6 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "business_name": business_name,
         "owner_name": owner_name,
         "role": role,
-        "city": city,
         "app_locale": app_locale,
         "languages": list(languages or []),
         "default_language": default_language,
@@ -100,9 +100,10 @@ def fetch_tenant_settings(conn: psycopg.Connection, tenant_id: str) -> dict[str,
         "quiet_hours": quiet_hours,
         "ai_personality": ai_personality,
         "ai_globally_paused": ai_globally_paused,
-        "business_address": business_address,
-        "access_info": access_info,
-        "share_address_on_confirm": share_address_on_confirm,
+        "addr_street": addr_street,
+        "addr_city": addr_city,
+        "addr_zip": addr_zip,
+        "addr_access_txt": addr_access_txt,
         "address_visibility": address_visibility,
         "tone": tone,
         "msg_len": msg_len,

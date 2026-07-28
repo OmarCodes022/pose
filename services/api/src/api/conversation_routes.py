@@ -24,13 +24,15 @@ PresignGet = Callable[[str], str]
 
 def tenant_ai_blocked(conn: psycopg.Connection, tenant_id: str) -> bool:
     """The posé blocked-AI gate: without at least one active service or
-    without a business address the AI cannot run at all, and every
-    approval surface must go quiet together (design README, "The
-    blocked-AI gate"). Derived, never stored, so it can't go stale.
+    without a studio address the AI cannot run at all, and every approval
+    surface must go quiet together (design README, "The blocked-AI gate").
+    An address counts as present only when street AND city are both filled
+    (ADDRESS_CHANGE.md section 5); postcode and access notes are optional.
+    Derived, never stored, so it can't go stale.
     """
     row = conn.execute(
         "SELECT EXISTS (SELECT 1 FROM services s WHERE s.tenant_id = t.id AND s.active), "
-        "btrim(coalesce(t.business_address, '')) <> '' "
+        "btrim(coalesce(t.addr_street, '')) <> '' AND btrim(coalesce(t.addr_city, '')) <> '' "
         "FROM tenants t WHERE t.id = %s",
         (tenant_id,),
     ).fetchone()
