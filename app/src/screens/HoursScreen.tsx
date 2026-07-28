@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import type { TFunction } from 'i18next';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -15,6 +17,7 @@ import {
 import { useApiClient } from '../api/useApiClient';
 import { Entrance, PressableScale } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
+import '../i18n';
 import { colors, em, fonts, label as labelStyle, radius } from '../theme';
 
 // Availability (isHours), in the posé dark visual language: a WEEKLY HOURS
@@ -23,40 +26,42 @@ import { colors, em, fonts, label as labelStyle, radius } from '../theme';
 // affordance. The read-only layout matches the reference screenshot; every
 // row/card is now also an inline editor (revealed on tap, same pattern as
 // AddException) wired to the real availability API. SPEC.md 3.2/10.5.
-const L = {
-  set_hours: 'Availability',
-  hours_weekly: 'Weekly hours',
-  hours_exceptions: 'Exceptions',
-  closed_day: 'Closed',
-} as const;
+// Copy comes from the i18n resources (design wd_*/hours_* keys plus app_*
+// additions); weekday and month names follow the app language.
 
-const WEEKDAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const WEEKDAY_KEYS = ['wd_mon', 'wd_tue', 'wd_wed', 'wd_thu', 'wd_fri', 'wd_sat', 'wd_sun'] as const;
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Month names in the app language for the exception cards; timeZone UTC
+// so the calendar date never shifts across the formatter's zone.
+function useMonthFormatter(): Intl.DateTimeFormat {
+  const { i18n } = useTranslation();
+  const lang = i18n.language;
+  return useMemo(() => new Intl.DateTimeFormat(lang, { month: 'short', timeZone: 'UTC' }), [lang]);
+}
 
 // The design shows a friendly date on each exception card ("25 Dec 2026")
 // rather than the raw ISO string. Falls back to the raw value if it does
 // not parse as YYYY-MM-DD.
-function formatDay(iso: string): string {
+function formatDay(iso: string, monthFmt: Intl.DateTimeFormat): string {
   const parts = iso.split('-').map(Number);
   const [y, m, d] = parts;
   if (parts.length !== 3 || !y || !m || !d || m < 1 || m > 12) return iso;
-  return `${d} ${MONTHS[m - 1]} ${y}`;
+  return `${d} ${monthFmt.format(new Date(Date.UTC(y, m - 1, d)))} ${y}`;
 }
 
-function exceptionRange(from: string, to: string): string {
-  return from === to ? formatDay(from) : `${formatDay(from)} – ${formatDay(to)}`;
+function exceptionRange(from: string, to: string, monthFmt: Intl.DateTimeFormat): string {
+  return from === to ? formatDay(from, monthFmt) : `${formatDay(from, monthFmt)} – ${formatDay(to, monthFmt)}`;
 }
 
 // Secondary line: the inclusive span in days, derived purely from the two
 // dates (availability_exceptions has no name field, unlike the design's
 // static mock which labels each holiday).
-function exceptionSpan(from: string, to: string): string {
+function exceptionSpan(from: string, to: string, t: TFunction): string {
   const a = Date.parse(from);
   const b = Date.parse(to);
   if (Number.isNaN(a) || Number.isNaN(b)) return '';
   const days = Math.round((b - a) / 86_400_000) + 1;
-  return days <= 1 ? '1 day' : `${days} days`;
+  return t('app_day_count', { count: days, n: days });
 }
 
 // Times move between the API ("09:00:00") and the editor ("09:00"). toHHMM
@@ -76,6 +81,7 @@ function toApiTime(value: string): string | null {
 }
 
 export function HoursScreen() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -87,11 +93,12 @@ export function HoursScreen() {
   });
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey });
+  const weekdayLabels = WEEKDAY_KEYS.map((key) => t(key));
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <ScreenHeader title={L.set_hours} />
+        <ScreenHeader title={t('set_hours')} />
       </Entrance>
       {isLoading ? (
         <Entrance style={{ paddingVertical: 48, alignItems: 'center' }}>
@@ -99,18 +106,18 @@ export function HoursScreen() {
         </Entrance>
       ) : isError || !data ? (
         <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load hours.</Text>
+          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_hours')}</Text>
         </Entrance>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
           <Entrance>
-            <SectionLabel text={L.hours_weekly} style={{ paddingTop: 16 }} />
+            <SectionLabel text={t('hours_weekly')} style={{ paddingTop: 16 }} />
           </Entrance>
           <Entrance delay={30}>
             <EditAllHours rules={data.weekly_rules} client={client} onChanged={invalidate} />
           </Entrance>
           <View style={{ paddingHorizontal: 18 }}>
-            {WEEKDAY_LABELS.map((label, weekday) => (
+            {weekdayLabels.map((label, weekday) => (
               <Entrance key={weekday} delay={40 + weekday * 35}>
                 <WeekdayRow
                   label={label}
@@ -123,16 +130,16 @@ export function HoursScreen() {
             ))}
           </View>
 
-          <Entrance delay={40 + WEEKDAY_LABELS.length * 35}>
-            <SectionLabel text={L.hours_exceptions} style={{ paddingTop: 20 }} />
+          <Entrance delay={40 + weekdayLabels.length * 35}>
+            <SectionLabel text={t('hours_exceptions')} style={{ paddingTop: 20 }} />
           </Entrance>
           <View style={{ paddingHorizontal: 18, gap: 9 }}>
             {data.exceptions.map((exception, index) => (
-              <Entrance key={exception.exception_id} delay={40 + (WEEKDAY_LABELS.length + index) * 35}>
+              <Entrance key={exception.exception_id} delay={40 + (weekdayLabels.length + index) * 35}>
                 <ExceptionRow exception={exception} client={client} onChanged={invalidate} />
               </Entrance>
             ))}
-            <Entrance delay={40 + (WEEKDAY_LABELS.length + data.exceptions.length) * 35}>
+            <Entrance delay={40 + (weekdayLabels.length + data.exceptions.length) * 35}>
               <AddException client={client} onChanged={invalidate} />
             </Entrance>
           </View>
@@ -148,13 +155,13 @@ type NormalisedInterval = { rule_id?: string; start_time: string; end_time: stri
 // Validates + normalises the editor's HH:MM drafts into the API's HH:MM:SS
 // shape (shared by the per-day editor and the Edit-all editor). Returns the
 // first validation error rather than throwing, so callers can surface it.
-function normaliseDrafts(drafts: Draft[]): { ok: true; values: NormalisedInterval[] } | { ok: false; error: string } {
+function normaliseDrafts(drafts: Draft[], t: TFunction): { ok: true; values: NormalisedInterval[] } | { ok: false; error: string } {
   const values: NormalisedInterval[] = [];
   for (const draft of drafts) {
     const start = toApiTime(draft.start);
     const end = toApiTime(draft.end);
-    if (!start || !end) return { ok: false, error: 'Use a valid 24h time like 09:00.' };
-    if (start >= end) return { ok: false, error: 'Each interval must close after it opens.' };
+    if (!start || !end) return { ok: false, error: t('app_err_time_format') };
+    if (start >= end) return { ok: false, error: t('app_err_interval_order') };
     values.push({ rule_id: draft.rule_id, start_time: start, end_time: end });
   }
   return { ok: true, values };
@@ -189,6 +196,7 @@ function IntervalEditor({
   onCancel: () => void;
   onSave: () => void;
 }) {
+  const { t } = useTranslation();
   function setDraft(index: number, patch: Partial<Draft>) {
     setDrafts((current) => current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
   }
@@ -199,7 +207,7 @@ function IntervalEditor({
       {note && <Text style={{ fontSize: 12.5, fontFamily: fonts.body, color: colors.amber }}>{note}</Text>}
 
       {drafts.length === 0 ? (
-        <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3 }}>{L.closed_day}</Text>
+        <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3 }}>{t('closed_day')}</Text>
       ) : (
         drafts.map((draft, index) => (
           <View key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -211,7 +219,7 @@ function IntervalEditor({
               onChangeText={(text) => setDraft(index, { start: text })}
               autoCapitalize="none"
               keyboardType="numbers-and-punctuation"
-              accessibilityLabel={`${labelPrefix} interval ${index + 1} start`}
+              accessibilityLabel={t('app_interval_start', { label: labelPrefix, n: index + 1 })}
             />
             <Text style={{ fontSize: 14, fontFamily: fonts.body, color: colors.t3 }}>–</Text>
             <TextInput
@@ -222,11 +230,11 @@ function IntervalEditor({
               onChangeText={(text) => setDraft(index, { end: text })}
               autoCapitalize="none"
               keyboardType="numbers-and-punctuation"
-              accessibilityLabel={`${labelPrefix} interval ${index + 1} end`}
+              accessibilityLabel={t('app_interval_end', { label: labelPrefix, n: index + 1 })}
             />
             <PressableScale
               onPress={() => setDrafts((current) => current.filter((_, i) => i !== index))}
-              accessibilityLabel={`Remove ${labelPrefix} interval ${index + 1}`}
+              accessibilityLabel={t('app_interval_remove', { label: labelPrefix, n: index + 1 })}
               style={{ width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
             >
               <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
@@ -239,14 +247,14 @@ function IntervalEditor({
         onPress={() => setDrafts((current) => [...current, { start: '', end: '' }])}
         style={{ paddingVertical: 9, borderRadius: 11, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center' }}
       >
-        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ Add interval</Text>
+        <Text style={{ fontSize: 13, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ {t('app_add_interval')}</Text>
       </PressableScale>
 
       {error && <Text style={{ fontSize: 13, color: colors.danger, fontFamily: fonts.body }}>{error}</Text>}
 
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <PressableScale onPress={onCancel} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{t('cancel')}</Text>
         </PressableScale>
         <PressableScale onPress={onSave} disabled={isSaving} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
           <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{drafts.length === 0 ? closedLabel : saveLabel}</Text>
@@ -274,6 +282,7 @@ function WeekdayRow({
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [isSaving, setIsSaving] = useState(false);
@@ -287,7 +296,7 @@ function WeekdayRow({
 
   async function handleSave() {
     // Normalise + validate every interval before touching the API.
-    const result = normaliseDrafts(drafts);
+    const result = normaliseDrafts(drafts, t);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -311,7 +320,7 @@ function WeekdayRow({
       setIsOpen(false);
       onChanged();
     } catch {
-      setError('Could not save these hours. Try again.');
+      setError(t('app_err_save_hours'));
     } finally {
       setIsSaving(false);
     }
@@ -326,7 +335,7 @@ function WeekdayRow({
         <Text style={{ width: 88, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2, paddingTop: 4 }}>{label}</Text>
         <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
           {rules.length === 0 ? (
-            <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{L.closed_day}</Text>
+            <Text style={{ fontSize: 13, fontFamily: fonts.serifItalic, color: colors.t3, paddingVertical: 4 }}>{t('closed_day')}</Text>
           ) : (
             rules.map((rule) => (
               <View
@@ -340,7 +349,7 @@ function WeekdayRow({
             ))
           )}
         </View>
-        <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.t3, paddingTop: 5 }}>Edit</Text>
+        <Text style={{ fontSize: 12, fontFamily: fonts.bodySemibold, color: colors.t3, paddingTop: 5 }}>{t('app_edit')}</Text>
       </PressableScale>
     );
   }
@@ -354,8 +363,8 @@ function WeekdayRow({
         setDrafts={setDrafts}
         error={error}
         isSaving={isSaving}
-        saveLabel="Save"
-        closedLabel="Set closed"
+        saveLabel={t('save')}
+        closedLabel={t('app_set_closed')}
         onCancel={() => setIsOpen(false)}
         onSave={() => void handleSave()}
       />
@@ -376,6 +385,7 @@ function EditAllHours({
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [isSaving, setIsSaving] = useState(false);
@@ -390,7 +400,7 @@ function EditAllHours({
   }
 
   async function handleSaveAll() {
-    const result = normaliseDrafts(drafts);
+    const result = normaliseDrafts(drafts, t);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -412,7 +422,7 @@ function EditAllHours({
       setIsOpen(false);
       onChanged();
     } catch {
-      setError('Could not save these hours. Try again.');
+      setError(t('app_err_save_hours'));
     } finally {
       setIsSaving(false);
     }
@@ -420,8 +430,8 @@ function EditAllHours({
 
   if (!isOpen) {
     return (
-      <PressableScale onPress={open} accessibilityLabel="Edit all days" style={{ alignSelf: 'flex-end', marginTop: -28, marginBottom: 6, paddingVertical: 4, paddingHorizontal: 18 }}>
-        <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: colors.sage }}>Edit all</Text>
+      <PressableScale onPress={open} accessibilityLabel={t('app_edit_all_days')} style={{ alignSelf: 'flex-end', marginTop: -28, marginBottom: 6, paddingVertical: 4, paddingHorizontal: 18 }}>
+        <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: 0.6, textTransform: 'uppercase', color: colors.sage }}>{t('app_edit_all')}</Text>
       </PressableScale>
     );
   }
@@ -429,15 +439,15 @@ function EditAllHours({
   return (
     <View style={{ marginHorizontal: 18, marginBottom: 6, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.s1 }}>
       <IntervalEditor
-        title="Edit all days"
-        labelPrefix="All days"
-        note="This overwrites the hours on every day of the week."
+        title={t('app_edit_all_days')}
+        labelPrefix={t('app_all_days')}
+        note={t('app_edit_all_note')}
         drafts={drafts}
         setDrafts={setDrafts}
         error={error}
         isSaving={isSaving}
-        saveLabel="Save all days"
-        closedLabel="Set all closed"
+        saveLabel={t('app_save_all_days')}
+        closedLabel={t('app_set_all_closed')}
         onCancel={() => setIsOpen(false)}
         onSave={() => void handleSaveAll()}
       />
@@ -457,6 +467,8 @@ function ExceptionRow({
   client: ReturnType<typeof useApiClient>;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
+  const monthFmt = useMonthFormatter();
   const closed = exception.kind === 'closed';
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -474,10 +486,10 @@ function ExceptionRow({
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}>
       <View style={{ flex: 1 }}>
         <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>
-          {exceptionRange(exception.date_from, exception.date_to)}
+          {exceptionRange(exception.date_from, exception.date_to, monthFmt)}
         </Text>
         <Text style={{ fontSize: 12.5, fontFamily: fonts.body, color: colors.t3, marginTop: 1 }}>
-          {exceptionSpan(exception.date_from, exception.date_to)}
+          {exceptionSpan(exception.date_from, exception.date_to, t)}
         </Text>
       </View>
       <Text
@@ -494,12 +506,12 @@ function ExceptionRow({
           overflow: 'hidden',
         }}
       >
-        {closed ? L.closed_day : 'Modified'}
+        {closed ? t('closed_day') : t('app_modified')}
       </Text>
       <PressableScale
         onPress={() => void handleDelete()}
         disabled={isDeleting}
-        accessibilityLabel={`Delete exception ${exceptionRange(exception.date_from, exception.date_to)}`}
+        accessibilityLabel={t('app_exception_delete', { range: exceptionRange(exception.date_from, exception.date_to, monthFmt) })}
         style={{ width: 32, height: 32, borderRadius: 9, borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
       >
         <Text style={{ fontSize: 16, color: colors.t2, fontFamily: fonts.body }}>×</Text>
@@ -512,6 +524,7 @@ function ExceptionRow({
 // form (default state stays collapsed → matches the reference); submitting
 // creates a real availability_exception.
 function AddException({ client, onChanged }: { client: ReturnType<typeof useApiClient>; onChanged: () => void }) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -543,7 +556,7 @@ function AddException({ client, onChanged }: { client: ReturnType<typeof useApiC
         onPress={() => setIsOpen(true)}
         style={{ paddingVertical: 12, borderRadius: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.line2, alignItems: 'center', marginTop: 2 }}
       >
-        <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ {L.hours_exceptions}</Text>
+        <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>+ {t('hours_exceptions')}</Text>
       </PressableScale>
     );
   }
@@ -555,16 +568,16 @@ function AddException({ client, onChanged }: { client: ReturnType<typeof useApiC
         <TextInput style={{ ...fieldStyle, flex: 1 }} placeholder="2026-12-25" placeholderTextColor={colors.t3} value={dateTo} onChangeText={setDateTo} autoCapitalize="none" />
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <KindChip label="Closed" active={kind === 'closed'} onPress={() => setKind('closed')} />
-        <KindChip label="Modified" active={kind === 'modified'} onPress={() => setKind('modified')} />
+        <KindChip label={t('closed_day')} active={kind === 'closed'} onPress={() => setKind('closed')} />
+        <KindChip label={t('app_modified')} active={kind === 'modified'} onPress={() => setKind('modified')} />
       </View>
-      {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not add this exception. Try again.</Text>}
+      {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>{t('app_err_add_exception')}</Text>}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <PressableScale onPress={() => setIsOpen(false)} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: colors.line2, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>Cancel</Text>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{t('cancel')}</Text>
         </PressableScale>
         <PressableScale onPress={() => void handleAdd()} disabled={isSubmitting} style={{ flex: 1, paddingVertical: 12, borderRadius: 11, backgroundColor: colors.sage, alignItems: 'center' }}>
-          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>Add exception</Text>
+          <Text style={{ fontSize: 13.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{t('app_add_exception')}</Text>
         </PressableScale>
       </View>
     </View>

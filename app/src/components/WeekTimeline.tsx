@@ -1,5 +1,8 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
+import '../i18n';
 import { colors, em, fonts } from '../theme';
 import { calendarStateOf, type CalendarDisplayState } from '../utils/bookingDisplay';
 
@@ -11,11 +14,6 @@ import { calendarStateOf, type CalendarDisplayState } from '../utils/bookingDisp
 // tapping a chip opens the booking. The prototype's week view is a chip
 // list, not a mini-timeline, so it does not reuse the day-view column
 // stacking - the day view keeps that.
-const weekdayFormatter = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-
-// Design copy (L.* English).
-const L = { closed: 'Closed' } as const;
 
 function dayNumber(dateKey: string): string {
   return dateKey.slice(8, 10);
@@ -53,6 +51,17 @@ export function WeekTimeline({
   onPressBooking: (bookingId: string) => void;
   onPressDay: (dateKey: string) => void;
 }) {
+  const { t, i18n } = useTranslation();
+  // Weekday abbreviations and chip times follow the app language, not
+  // the device locale; rebuilt when the provider switches language.
+  const lang = i18n.language;
+  const { weekdayFormatter, timeFormatter } = useMemo(
+    () => ({
+      weekdayFormatter: new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }),
+      timeFormatter: new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }),
+    }),
+    [lang],
+  );
   const now = new Date();
   return (
     <View style={styles.list}>
@@ -74,7 +83,7 @@ export function WeekTimeline({
             </View>
             <View style={styles.chips}>
               {dayBookings.length === 0 ? (
-                <Text style={styles.closed}>{L.closed}</Text>
+                <Text style={styles.closed}>{t('closed')}</Text>
               ) : (
                 dayBookings.map((booking) => {
                   const state = calendarStateOf(booking.state, booking.ends_at, now, aiBlocked);

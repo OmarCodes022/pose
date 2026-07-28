@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn, PressableScale } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
+import '../i18n';
 import { colors, fonts, label, radius, text } from '../theme';
 
 // Address & access (isAddress): the studio address, arrival notes, and the
@@ -12,24 +14,13 @@ import { colors, fonts, label, radius, text } from '../theme';
 // who can get the address. Both write the single tenant flag
 // address_visibility: 'private' (sent only after a client confirms) or
 // 'public' (the AI shares it on request). While the address is missing the
-// screen opens with the blocked-AI danger card naming the gap.
-const L = {
-  title: 'Address & access',
-  addr_studio: 'Studio address',
-  addr_access: 'Access notes',
-  addr_empty_title: 'No address yet',
-  ai_blocked_why:
-    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
-  onb_addr_mode: 'Who can get your address',
-  onb_addr_priv: 'Private · after confirmation',
-  onb_addr_priv_d: 'Hidden until a client confirms (~30 min before). No-shows never receive it. Recommended if you work from home.',
-  onb_addr_pub: 'Public · AI shares on request',
-  onb_addr_pub_d: 'The AI gives it to anyone who asks. Best for a shop or studio with a public storefront.',
-} as const;
+// screen opens with the blocked-AI danger card naming the gap. Copy comes
+// from the i18n resources (design set_addr / addr_* / onb_addr_* keys).
 
 type Visibility = 'private' | 'public';
 
 export function AddressScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client) });
@@ -77,7 +68,7 @@ export function AddressScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-      <ScreenHeader title={L.title} />
+      <ScreenHeader title={t('set_addr')} />
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
         {/* The design's blocked-AI empty state (prototype noAddress card). */}
         {noAddress && (
@@ -93,15 +84,15 @@ export function AddressScreen() {
               borderColor: 'rgba(229,143,130,0.3)',
             }}
           >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.addr_empty_title}</Text>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>{t('addr_empty_title')}</Text>
             <Text style={{ fontSize: 12.5, color: colors.t2, lineHeight: 18.75, marginTop: 5, fontFamily: fonts.body }}>
-              {L.ai_blocked_why}
+              {t('ai_blocked_why')}
             </Text>
           </FadeSlideIn>
         )}
         <View style={{ padding: 18, paddingTop: 16, gap: 16 }}>
           <FadeSlideIn delay={40}>
-            <Text style={[label, { marginBottom: 6 }]}>{L.addr_studio}</Text>
+            <Text style={[label, { marginBottom: 6 }]}>{t('addr_studio')}</Text>
             <TextInput
               style={fieldStyle}
               value={address}
@@ -109,12 +100,12 @@ export function AddressScreen() {
               onEndEditing={() => {
                 if (address !== (data?.business_address ?? '')) void save({ business_address: address.trim() || null });
               }}
-              placeholder="12 rue des Lilas, 75011 Paris"
+              placeholder={t('app_addr_ph')}
               placeholderTextColor={colors.t3}
             />
           </FadeSlideIn>
           <FadeSlideIn delay={60}>
-            <Text style={[label, { marginBottom: 6 }]}>{L.addr_access}</Text>
+            <Text style={[label, { marginBottom: 6 }]}>{t('addr_access')}</Text>
             <TextInput
               style={[fieldStyle, { minHeight: 76, fontSize: 14, color: colors.t2, lineHeight: 19.6, textAlignVertical: 'top' }]}
               value={access}
@@ -123,25 +114,25 @@ export function AddressScreen() {
                 if (access !== (data?.access_info ?? '')) void save({ access_info: access.trim() || null });
               }}
               multiline
-              placeholder="Digicode, floor, which door…"
+              placeholder={t('app_access_ph')}
               placeholderTextColor={colors.t3}
             />
           </FadeSlideIn>
           <FadeSlideIn delay={90}>
-            <Text style={[label, { marginBottom: 9 }]}>{L.onb_addr_mode}</Text>
+            <Text style={[label, { marginBottom: 9 }]}>{t('onb_addr_mode')}</Text>
             <View style={{ gap: 9 }}>
               <RadioCard
                 testID="addr-mode-private"
                 selected={visibility === 'private'}
-                title={L.onb_addr_priv}
-                desc={L.onb_addr_priv_d}
+                title={t('onb_addr_priv')}
+                desc={t('onb_addr_priv_d')}
                 onPress={() => pickVisibility('private')}
               />
               <RadioCard
                 testID="addr-mode-public"
                 selected={visibility === 'public'}
-                title={L.onb_addr_pub}
-                desc={L.onb_addr_pub_d}
+                title={t('onb_addr_pub')}
+                desc={t('onb_addr_pub_d')}
                 onPress={() => pickVisibility('public')}
               />
             </View>

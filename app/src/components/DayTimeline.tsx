@@ -1,5 +1,8 @@
+import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { BookingSummary } from '../api/bookings';
+import '../i18n';
 import { colors, em, fonts, radius } from '../theme';
 import { calendarStateOf, type CalendarDisplayState } from '../utils/bookingDisplay';
 import { layoutDayTimeline, timelineHourRange, type DayAvailabilityHours } from '../utils/timelineLayout';
@@ -21,11 +24,6 @@ const HOUR_LABEL_WIDTH = 44;
 const BLOCK_INSET = 8;
 const BLOCK_GAP = 6;
 const MIN_BLOCK_HEIGHT = 34;
-
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-
-// Design copy (L.* English).
-const L = { now_label: 'now', empty: 'No bookings for this day.' } as const;
 
 // Booking-block styling per display state, ported from the prototype's
 // dayLayout `S` map. Confirmed and awaiting carry a coloured left edge;
@@ -58,6 +56,11 @@ export function DayTimeline({
   aiBlocked?: boolean;
   availabilityHours?: DayAvailabilityHours | null;
 }) {
+  const { t, i18n } = useTranslation();
+  // Block times follow the app language (12h vs 24h etc.), not the
+  // device locale, so the timeline agrees with the rest of the UI.
+  const lang = i18n.language;
+  const timeFormatter = useMemo(() => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }), [lang]);
   const { startHour, endHour } = timelineHourRange(bookings, availabilityHours);
   const blocks = layoutDayTimeline(bookings);
   const totalMinutes = (endHour - startHour) * 60;
@@ -116,10 +119,10 @@ export function DayTimeline({
                     <Text style={styles.blockTime}>{timeFormatter.format(new Date(block.booking.starts_at))}</Text>
                   </View>
                   <Text style={styles.blockName} numberOfLines={1}>
-                    {block.booking.customer_name ?? 'Unknown'}
+                    {block.booking.customer_name ?? t('app_unknown_customer')}
                   </Text>
                   <Text style={styles.blockService} numberOfLines={1}>
-                    {block.booking.service_name ?? 'Unknown service'}
+                    {block.booking.service_name ?? t('app_unknown_service')}
                   </Text>
                 </Pressable>
               );
@@ -129,14 +132,14 @@ export function DayTimeline({
             <View testID="now-line" style={[styles.nowLine, { top: nowTop }]}>
               <View style={styles.nowDot} />
               <View style={styles.nowBar} />
-              <Text style={styles.nowLabel}>{L.now_label}</Text>
+              <Text style={styles.nowLabel}>{t('now_label')}</Text>
             </View>
           )}
         </View>
       </View>
       {bookings.length === 0 && (
         <View style={styles.emptyState}>
-          <Text style={styles.emptyText}>{L.empty}</Text>
+          <Text style={styles.emptyText}>{t('app_cal_empty_day')}</Text>
         </View>
       )}
     </View>

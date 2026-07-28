@@ -1,7 +1,9 @@
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import type { TFunction } from 'i18next';
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBooking } from '../api/bookings';
@@ -9,6 +11,7 @@ import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, ScrIn } from '../components/anim';
+import '../i18n';
 import type { CalendarStackParamList } from '../navigation/types';
 import { colors, em, fonts } from '../theme';
 
@@ -17,20 +20,10 @@ import { colors, em, fonts } from '../theme';
 // bookings skip the AI flow" note, and a sage Create button. All data is
 // the real API (customer search, services, createBooking); the provider
 // is never blocked by the AI flow - this goes straight to a confirmed
-// booking.
-const L = {
-  new_booking: 'New booking',
-  nb_service: 'Service',
-  nb_customer: 'Customer',
-  nb_date: 'Date',
-  nb_time: 'Time',
-  nb_create: 'Create booking',
-  nb_note: 'Manual bookings skip the AI flow - you’re never blocked.',
-} as const;
+// booking. Copy comes from the i18n resources (design nb_* keys plus
+// app_* additions).
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-
-function dateLabelOf(startsAt: string): string {
+function dateLabelOf(startsAt: string, dateFmt: Intl.DateTimeFormat): string {
   const key = startsAt.slice(0, 10);
   return dateFmt.format(new Date(`${key}T00:00:00Z`));
 }
@@ -43,18 +36,22 @@ function timeLabelOf(startsAt: string): string {
 // Design shows the service as "name · 60 min" (screens/newBooking.html);
 // duration_min is on the Service so we render it, falling back to the
 // name alone when it is missing.
-function serviceLabelOf(service: Service): string {
-  const name = service.name ?? 'Unknown service';
+function serviceLabelOf(service: Service, t: TFunction): string {
+  const name = service.name ?? t('app_unknown_service');
   return service.duration_min ? `${name} · ${service.duration_min} min` : name;
 }
 
 export function NewBookingScreen() {
+  const { t, i18n } = useTranslation();
   const route = useRoute<RouteProp<CalendarStackParamList, 'NewBooking'>>();
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'NewBooking'>>();
   const { initialDate } = route.params;
   const client = useApiClient();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
+  // The date field follows the app language, not the device locale.
+  const lang = i18n.language;
+  const dateFmt = useMemo(() => new Intl.DateTimeFormat(lang, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }), [lang]);
 
   const [searchText, setSearchText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -109,16 +106,16 @@ export function NewBookingScreen() {
         <PressableScale onPress={() => navigation.goBack()} scaleTo={0.9} style={styles.backBtn}>
           <Text style={styles.backGlyph}>{Platform.OS === 'android' ? '←' : '‹'}</Text>
         </PressableScale>
-        <Text style={styles.headerTitle}>{L.new_booking}</Text>
+        <Text style={styles.headerTitle}>{t('new_booking')}</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {/* Service - a single picker field (design) that expands to the
             list of services on tap. */}
         <View>
-          <Text style={styles.fieldLabel}>{L.nb_service}</Text>
+          <Text style={styles.fieldLabel}>{t('nb_service')}</Text>
           <PressableScale onPress={() => setServicePickerOpen((open) => !open)} scaleTo={0.99} style={styles.field}>
-            <Text style={styles.fieldValue}>{activeService ? serviceLabelOf(activeService) : 'Select a service'}</Text>
+            <Text style={styles.fieldValue}>{activeService ? serviceLabelOf(activeService, t) : t('app_select_service')}</Text>
             <Text style={styles.chevron}>{servicePickerOpen ? '⌄' : '›'}</Text>
           </PressableScale>
           {servicePickerOpen && (
@@ -135,7 +132,7 @@ export function NewBookingScreen() {
                     scaleTo={0.99}
                     style={styles.pickerRow}
                   >
-                    <Text style={styles.fieldValue}>{serviceLabelOf(service)}</Text>
+                    <Text style={styles.fieldValue}>{serviceLabelOf(service, t)}</Text>
                     {isActive && <Text style={styles.pickerCheck}>✓</Text>}
                   </PressableScale>
                 );
@@ -146,17 +143,17 @@ export function NewBookingScreen() {
 
         {/* Customer */}
         <View>
-          <Text style={styles.fieldLabel}>{L.nb_customer}</Text>
+          <Text style={styles.fieldLabel}>{t('nb_customer')}</Text>
           {selectedCustomer ? (
             <PressableScale onPress={() => setSelectedCustomer(null)} scaleTo={0.99} style={styles.field}>
               <Text style={styles.fieldValue}>{selectedCustomer.display_name ?? selectedCustomer.phone_number}</Text>
-              <Text style={styles.changeText}>Change</Text>
+              <Text style={styles.changeText}>{t('app_change')}</Text>
             </PressableScale>
           ) : (
             <View style={{ gap: 8 }}>
               <TextInput
                 style={styles.input}
-                placeholder="Search by name or phone"
+                placeholder={t('app_search_customer_ph')}
                 placeholderTextColor={colors.t3}
                 value={searchText}
                 onChangeText={setSearchText}
@@ -175,13 +172,13 @@ export function NewBookingScreen() {
         {/* Date + Time */}
         <View style={styles.dateTimeRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.fieldLabel}>{L.nb_date}</Text>
+            <Text style={styles.fieldLabel}>{t('nb_date')}</Text>
             <View style={styles.field}>
-              <Text style={styles.fieldValue}>{dateLabelOf(startsAt)}</Text>
+              <Text style={styles.fieldValue}>{dateLabelOf(startsAt, dateFmt)}</Text>
             </View>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.fieldLabel}>{L.nb_time}</Text>
+            <Text style={styles.fieldLabel}>{t('nb_time')}</Text>
             <View style={styles.field}>
               <Text style={styles.fieldValue}>{timeLabelOf(startsAt)}</Text>
             </View>
@@ -191,13 +188,13 @@ export function NewBookingScreen() {
         {/* Note */}
         <View style={styles.note}>
           <View style={styles.noteDot} />
-          <Text style={styles.noteText}>{L.nb_note}</Text>
+          <Text style={styles.noteText}>{t('nb_note')}</Text>
         </View>
 
-        {hasError && <Text style={styles.error}>Could not create this booking. Try again.</Text>}
+        {hasError && <Text style={styles.error}>{t('app_err_create_booking')}</Text>}
 
         <PressableScale onPress={() => void handleCreate()} disabled={!canCreate} restOpacity={canCreate ? 1 : 0.5} style={styles.createBtn}>
-          <Text style={styles.createText}>{L.nb_create}</Text>
+          <Text style={styles.createText}>{t('nb_create')}</Text>
         </PressableScale>
       </ScrollView>
     </ScrIn>

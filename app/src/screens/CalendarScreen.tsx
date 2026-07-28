@@ -1,7 +1,8 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchAvailability } from '../api/availability';
@@ -13,6 +14,7 @@ import { useAiBlocked } from '../hooks/useAiBlocked';
 import { PressableScale, ScrIn } from '../components/anim';
 import { DayTimeline } from '../components/DayTimeline';
 import { WeekTimeline } from '../components/WeekTimeline';
+import '../i18n';
 import type { CalendarStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
 import { calendarStateOf } from '../utils/bookingDisplay';
@@ -24,29 +26,17 @@ import { addDays, datesInWeek, mondayOfWeek, toDateKey } from '../utils/week';
 // either the day timeline (DayTimeline) or the week chip list
 // (WeekTimeline), a manual New booking button, and the "what the colours
 // mean" legend. All data is the real bookings API; only presentation is
-// the design's.
+// the design's. Copy comes from the i18n resources; the prototype's
+// legend has no cancelled entry (its demo day never shows one), so
+// `app_exp_cancelled` is app copy in the same voice, shown only when a
+// cancelled block is on screen so the legend explains every state shown.
 type ViewMode = 'day' | 'week';
 
-// Design copy (L.* English). The prototype's legend has no cancelled
-// entry (its demo day never shows one); `exp_cancelled` is app copy in
-// the same voice, shown only when a cancelled block is on screen so the
-// legend explains every state shown.
-const L = {
-  calendar: 'Calendar',
-  cal_day: 'Day',
-  cal_week: 'Week',
-  today: 'Today',
-  new_booking: 'New booking',
-  states_title: 'What the colours mean',
-  exp_confirmed: 'Confirmed - the client replied to confirm, so the slot is locked and the AI won’t give it away.',
-  exp_tentative: 'Tentative - a slot the AI is holding while it waits for the client to confirm. It can still fall through.',
-  exp_awaiting: 'Awaiting you - the AI needs your approval before it confirms this booking.',
-  exp_cancelled: 'Cancelled - this booking was called off or fell through, so the slot is free again.',
-} as const;
-
-const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
-const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const dayNumFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', timeZone: 'UTC' });
+type DateNavFormatters = {
+  weekday: Intl.DateTimeFormat;
+  monthDay: Intl.DateTimeFormat;
+  dayNum: Intl.DateTimeFormat;
+};
 
 // Weekday index for a date key, 0=Mon..6=Sun to match availability
 // rules' `weekday`. Derived in UTC so it agrees with the UTC date-key
@@ -56,25 +46,38 @@ function mondayWeekdayOf(dateKey: string): number {
   return (utcDay + 6) % 7;
 }
 
-function dayLabel(dateKey: string): string {
+function dayLabel(dateKey: string, fmt: DateNavFormatters): string {
   const d = new Date(`${dateKey}T00:00:00Z`);
-  return `${weekdayFmt.format(d)} · ${monthDayFmt.format(d)}`;
+  return `${fmt.weekday.format(d)} · ${fmt.monthDay.format(d)}`;
 }
 
-function weekLabel(startKey: string, endKey: string): string {
+function weekLabel(startKey: string, endKey: string, fmt: DateNavFormatters): string {
   const start = new Date(`${startKey}T00:00:00Z`);
   const end = new Date(`${endKey}T00:00:00Z`);
   const sameMonth = startKey.slice(0, 7) === endKey.slice(0, 7);
-  const endLabel = sameMonth ? dayNumFmt.format(end) : monthDayFmt.format(end);
-  return `${monthDayFmt.format(start)} – ${endLabel}`;
+  const endLabel = sameMonth ? fmt.dayNum.format(end) : fmt.monthDay.format(end);
+  return `${fmt.monthDay.format(start)} – ${endLabel}`;
 }
 
 export function CalendarScreen() {
+  const { t, i18n } = useTranslation();
   const navigation = useNavigation<NativeStackNavigationProp<CalendarStackParamList, 'CalendarList'>>();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const [viewMode, setViewMode] = useState<ViewMode>('day');
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
+
+  // Weekday/month names in the date nav follow the app language, not the
+  // device locale; rebuilt when the provider switches language.
+  const lang = i18n.language;
+  const fmt = useMemo<DateNavFormatters>(
+    () => ({
+      weekday: new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }),
+      monthDay: new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+      dayNum: new Intl.DateTimeFormat(lang, { day: 'numeric', timeZone: 'UTC' }),
+    }),
+    [lang],
+  );
 
   const weekStart = mondayOfWeek(selectedDate);
   const weekEnd = addDays(weekStart, 6);
@@ -121,14 +124,14 @@ export function CalendarScreen() {
           <View style={styles.header}>
             <View>
               <Text style={styles.eyebrow}>{tenant?.business_name ?? ' '}</Text>
-              <Text style={styles.title}>{L.calendar}</Text>
+              <Text style={styles.title}>{t('calendar')}</Text>
             </View>
             <View style={styles.toggle}>
               <PressableScale onPress={() => setViewMode('day')} style={[styles.toggleBtn, viewMode === 'day' && styles.toggleBtnActive]}>
-                <Text style={[styles.toggleText, viewMode === 'day' && styles.toggleTextActive]}>{L.cal_day}</Text>
+                <Text style={[styles.toggleText, viewMode === 'day' && styles.toggleTextActive]}>{t('cal_day')}</Text>
               </PressableScale>
               <PressableScale onPress={() => setViewMode('week')} style={[styles.toggleBtn, viewMode === 'week' && styles.toggleBtnActive]}>
-                <Text style={[styles.toggleText, viewMode === 'week' && styles.toggleTextActive]}>{L.cal_week}</Text>
+                <Text style={[styles.toggleText, viewMode === 'week' && styles.toggleTextActive]}>{t('cal_week')}</Text>
               </PressableScale>
             </View>
           </View>
@@ -139,10 +142,10 @@ export function CalendarScreen() {
               <Text style={styles.navGlyph}>‹</Text>
             </PressableScale>
             <View style={styles.dateLabelRow}>
-              <Text style={styles.dateLabel}>{viewMode === 'day' ? dayLabel(selectedDate) : weekLabel(weekStart, weekEnd)}</Text>
+              <Text style={styles.dateLabel}>{viewMode === 'day' ? dayLabel(selectedDate, fmt) : weekLabel(weekStart, weekEnd, fmt)}</Text>
               {isToday && (
                 <View style={styles.todayPill}>
-                  <Text style={styles.todayPillText}>{L.today}</Text>
+                  <Text style={styles.todayPillText}>{t('today')}</Text>
                 </View>
               )}
             </View>
@@ -158,7 +161,7 @@ export function CalendarScreen() {
             </View>
           ) : isError ? (
             <View style={styles.center}>
-              <Text style={styles.errorText}>Could not load bookings.</Text>
+              <Text style={styles.errorText}>{t('app_err_load_bookings')}</Text>
             </View>
           ) : viewMode === 'day' ? (
             <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} availabilityHours={availabilityHours} aiBlocked={aiBlocked} />
@@ -177,7 +180,7 @@ export function CalendarScreen() {
           <View style={styles.newBookingWrap}>
             <PressableScale onPress={() => navigation.navigate('NewBooking', { initialDate: selectedDate })} style={styles.newBookingBtn}>
               <Text style={styles.newBookingPlus}>+</Text>
-              <Text style={styles.newBookingText}>{L.new_booking}</Text>
+              <Text style={styles.newBookingText}>{t('new_booking')}</Text>
             </PressableScale>
           </View>
 
@@ -186,12 +189,12 @@ export function CalendarScreen() {
               is actually on screen, so the legend explains every state
               shown without inventing a permanent fourth row. */}
           <View style={styles.legend}>
-            <Text style={styles.legendTitle}>{L.states_title}</Text>
+            <Text style={styles.legendTitle}>{t('states_title')}</Text>
             <View style={{ gap: 12 }}>
-              <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={L.exp_confirmed} />
-              <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={L.exp_tentative} />
-              {!aiBlocked && <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={L.exp_awaiting} />}
-              {showsCancelled && <LegendRow swatch={<View style={[styles.swatch, styles.swatchCancelled]} />} text={L.exp_cancelled} />}
+              <LegendRow swatch={<View style={[styles.swatch, styles.swatchConfirmed]} />} text={t('exp_confirmed')} />
+              <LegendRow swatch={<View style={[styles.swatch, styles.swatchTentative]} />} text={t('exp_tentative')} />
+              {!aiBlocked && <LegendRow swatch={<View style={[styles.swatch, styles.swatchAwaiting]} />} text={t('exp_awaiting')} />}
+              {showsCancelled && <LegendRow swatch={<View style={[styles.swatch, styles.swatchCancelled]} />} text={t('app_exp_cancelled')} />}
             </View>
           </View>
         </ScrIn>

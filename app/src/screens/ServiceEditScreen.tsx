@@ -2,6 +2,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createService, deleteService, fetchServices, updateService, type Service, type ServiceLabel } from '../api/services';
@@ -9,6 +10,7 @@ import { fetchTenantSettings, type TenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { AnimatedToggle, Entrance, PressableScale } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
+import '../i18n';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 
@@ -18,21 +20,8 @@ import { colors, fonts, radius } from '../theme';
 // a sage Save button (plus a Save action in the header). SPEC.md 10.5 keeps
 // per-language labels: the badge cycles the tenant's configured languages
 // (real services.labels + tenant.languages), editing one language at a time.
-// No serviceId in route params = create; one = edit.
-const L = {
-  svc_new: 'New service',
-  svc_edit: 'Edit service',
-  svc_labels: 'Name & description',
-  svc_duration: 'Duration (min)',
-  svc_buffer: 'Buffer (min)',
-  svc_price: 'Price (€)',
-  svc_ainotes: 'Instructions for the AI',
-  svc_active_toggle: 'Active — offered to clients',
-  save: 'Save',
-  svc_delete: 'Delete service',
-  svc_delete_confirm: 'Tap again to delete',
-  svc_delete_blocked: 'This service has bookings and can’t be deleted. Turn it off (Active) instead.',
-} as const;
+// No serviceId in route params = create; one = edit. Copy comes from the
+// i18n resources (design svc_* keys plus app_* additions).
 
 type Label = { name: string; desc: string };
 
@@ -69,6 +58,7 @@ function labelsFromMap(map: Record<string, Label>): Record<string, ServiceLabel>
 }
 
 export function ServiceEditScreen() {
+  const { t } = useTranslation();
   const route = useRoute<RouteProp<SettingsStackParamList, 'ServiceEdit'>>();
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'ServiceEdit'>>();
   const insets = useSafeAreaInsets();
@@ -99,9 +89,9 @@ export function ServiceEditScreen() {
   if (serviceId && !existing) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.s0 }}>
-        <ScreenHeader title={L.svc_edit} />
+        <ScreenHeader title={t('svc_edit')} />
         <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not find this service.</Text>
+          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_service_missing')}</Text>
         </View>
       </View>
     );
@@ -137,6 +127,7 @@ function ServiceForm({
   onBack: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [labelMap, setLabelMap] = useState<Record<string, Label>>(() => labelMapFromService(languages, existing));
   const [langIndex, setLangIndex] = useState(0);
   const [durationMin, setDurationMin] = useState(existing ? String(existing.duration_min) : '');
@@ -198,7 +189,7 @@ function ServiceForm({
       onSaved();
     } catch {
       // Most likely a 409: the service has bookings and can't be hard-deleted.
-      setDeleteError(L.svc_delete_blocked);
+      setDeleteError(t('app_svc_delete_blocked'));
       setConfirmDelete(false);
     } finally {
       setIsSubmitting(false);
@@ -214,7 +205,7 @@ function ServiceForm({
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
         <ScreenHeader
-          title={existing ? L.svc_edit : L.svc_new}
+          title={existing ? t('svc_edit') : t('svc_new')}
           onBack={onBack}
           right={
             <PressableScale
@@ -224,7 +215,7 @@ function ServiceForm({
               baseOpacity={canSave ? 1 : 0.999}
               style={{ paddingVertical: 6, paddingHorizontal: 8 }}
             >
-              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSave ? colors.sage : colors.t3 }}>{L.save}</Text>
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: canSave ? colors.sage : colors.t3 }}>{t('save')}</Text>
             </PressableScale>
           }
         />
@@ -234,19 +225,19 @@ function ServiceForm({
           {/* Name & description — one language at a time, switched by the badge (SPEC.md 10.5) */}
           <View style={{ gap: 7 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <SectionLabel text={L.svc_labels} />
+              <SectionLabel text={t('svc_labels')} />
               <LanguageBadge lang={currentLang} onPress={cycleLanguage} switchable={languages.length > 1} />
             </View>
             <TextInput
               style={fieldStyle}
-              placeholder="Name"
+              placeholder={t('app_svc_name_ph')}
               placeholderTextColor={colors.t3}
               value={currentLabel.name}
               onChangeText={(value) => updateLabel('name', value)}
             />
             <TextInput
               style={{ ...fieldStyle, fontSize: 13.5, lineHeight: 19, color: colors.t2, minHeight: 52, textAlignVertical: 'top' }}
-              placeholder="Description"
+              placeholder={t('svc_desc')}
               placeholderTextColor={colors.t3}
               multiline
               value={currentLabel.desc}
@@ -257,22 +248,22 @@ function ServiceForm({
           {/* Duration / Buffer / Price — one row of three (design isServiceEdit) */}
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1, gap: 6 }}>
-              <SectionLabel text={L.svc_duration} />
+              <SectionLabel text={t('svc_duration')} />
               <TextInput style={fieldStyle} placeholder="60" placeholderTextColor={colors.t3} keyboardType="number-pad" value={durationMin} onChangeText={setDurationMin} />
             </View>
             <View style={{ flex: 1, gap: 6 }}>
-              <SectionLabel text={L.svc_buffer} />
+              <SectionLabel text={t('svc_buffer')} />
               <TextInput style={fieldStyle} placeholder="0" placeholderTextColor={colors.t3} keyboardType="number-pad" value={bufferMin} onChangeText={setBufferMin} />
             </View>
             <View style={{ flex: 1, gap: 6 }}>
-              <SectionLabel text={L.svc_price} />
+              <SectionLabel text={t('svc_price')} />
               <TextInput style={fieldStyle} placeholder="70" placeholderTextColor={colors.t3} keyboardType="decimal-pad" value={priceMin} onChangeText={setPriceMin} />
             </View>
           </View>
 
           {/* AI instructions */}
           <View style={{ gap: 6 }}>
-            <SectionLabel text={L.svc_ainotes} />
+            <SectionLabel text={t('svc_ainotes')} />
             <TextInput
               style={{ ...fieldStyle, minHeight: 52, fontSize: 13.5, lineHeight: 19, color: colors.t2, textAlignVertical: 'top' }}
               multiline
@@ -289,12 +280,12 @@ function ServiceForm({
               activeScale={0.99}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, paddingHorizontal: 15, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line }}
             >
-              <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{L.svc_active_toggle}</Text>
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.tx }}>{t('svc_active_toggle')}</Text>
               <Toggle on={active} />
             </PressableScale>
           )}
 
-          {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>Could not save this service. Try again.</Text>}
+          {hasError && <Text style={{ fontSize: 13.5, color: colors.danger, fontFamily: fonts.body }}>{t('app_err_save_service')}</Text>}
 
           <PressableScale
             testID="save-service"
@@ -302,7 +293,7 @@ function ServiceForm({
             disabled={!canSave}
             style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: canSave ? colors.sage : colors.s2, alignItems: 'center' }}
           >
-            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{L.save}</Text>
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: canSave ? colors.bg : colors.t3 }}>{t('save')}</Text>
           </PressableScale>
 
           {/* Delete only exists when editing an existing service. Two-tap
@@ -318,7 +309,7 @@ function ServiceForm({
                 style={{ paddingVertical: 13, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.danger, alignItems: 'center' }}
               >
                 <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.danger }}>
-                  {confirmDelete ? L.svc_delete_confirm : L.svc_delete}
+                  {confirmDelete ? t('app_svc_delete_confirm') : t('app_svc_delete')}
                 </Text>
               </PressableScale>
             </View>
