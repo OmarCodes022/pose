@@ -3,6 +3,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Animated, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -24,6 +25,7 @@ import { MessageGlyph, SearchGlyph } from '../components/Glyphs';
 import { ArchiveGlyph, MarkGlyph, MuteGlyph, PinGlyph } from '../components/InboxGlyphs';
 import { SwipeActionsRow, type SwipeAction } from '../components/SwipeActionsRow';
 import { Toast } from '../components/Toast';
+import '../i18n';
 import type { InboxStackParamList, RootTabParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
 
@@ -32,44 +34,11 @@ import { colors, em, fonts, radius } from '../theme';
 // field, the WhatsApp-offline and blocked-AI banners, the amber paused
 // notice, the "awaiting your approval" card, All/Unread/Archived filter
 // chips, the conversation list with snap-scroll swipe actions
-// (Pin/Mute/Unread/Archive), an undo toast, and a sage compose FAB. All
-// copy is the design's English strings; all data is the real API
-// (conversations, tenant, wa-session, services).
-
-// Design copy (L.* English, verbatim). i18n is a separate concern; the app
-// renders English, matching the prototype's default locale.
-const L = {
-  inbox: 'Inbox',
-  inbox_offline: 'WhatsApp disconnected - your AI is offline',
-  wa_reconnect: 'Reconnect',
-  ai_on: 'AI on',
-  ai_paused: 'AI paused',
-  ai_unavail: 'AI unavailable',
-  ai_blocked_cta: 'Finish setup',
-  ai_blocked_svc: 'AI off - no services yet',
-  ai_blocked_addr: 'AI off - no address yet',
-  ai_blocked_both: 'AI off - setup unfinished',
-  ai_blocked_why:
-    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
-  paused_sub: 'You are answering every chat yourself',
-  ai_resume: 'Resume',
-  needs_summary: '{n} awaiting your approval',
-  search_ph: 'Search conversations',
-  search_none: 'No matches',
-  f_all: 'All',
-  f_unread: 'Unread',
-  archived: 'Archived',
-  pin: 'Pin',
-  unpin: 'Unpin',
-  mute: 'Mute',
-  unmute: 'Unmute',
-  mark_unread: 'Unread',
-  mark_read: 'Read',
-  archive: 'Archive',
-  unarchive: 'Unarchive',
-  toast_archived: 'Conversation archived',
-  undo: 'Undo',
-} as const;
+// (Pin/Mute/Unread/Archive), an undo toast, and a sage compose FAB. Copy
+// resolves through i18n: design keys where the prototype has them, app_*
+// keys for the deliberate deviations (hyphens for the design's em dashes
+// in the offline/blocked banners) and for app-only states; all data is the
+// real API (conversations, tenant, wa-session, services).
 
 // The explicit approval flag is being added by the parallel backend work;
 // until it arrives, a paused AI is the closest signal that the owner's
@@ -80,6 +49,7 @@ type InboxNav = NativeStackNavigationProp<InboxStackParamList, 'InboxList'>;
 type Filter = 'all' | 'unread' | 'needs' | 'archived';
 
 export function InboxScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
@@ -192,7 +162,7 @@ export function InboxScreen() {
     const wasArchived = item.archived === true;
     setFlag(id, { archived: !wasArchived }, () => setToast(null));
     if (!wasArchived) {
-      showToast(L.toast_archived, () => {
+      showToast(t('toast_archived'), () => {
         setFlag(id, { archived: false });
         setToast(null);
       });
@@ -214,7 +184,7 @@ export function InboxScreen() {
     return [
       {
         key: 'pin',
-        label: pinned ? L.unpin : L.pin,
+        label: pinned ? t('unpin') : t('pin'),
         color: colors.blue,
         bg: colors.blueDim,
         width: 70,
@@ -224,7 +194,7 @@ export function InboxScreen() {
       },
       {
         key: 'mute',
-        label: muted ? L.unmute : L.mute,
+        label: muted ? t('unmute') : t('mute'),
         color: colors.amber,
         bg: colors.amberDim,
         width: 70,
@@ -234,7 +204,7 @@ export function InboxScreen() {
       },
       {
         key: 'mark',
-        label: isUnread ? L.mark_read : L.mark_unread,
+        label: isUnread ? t('mark_read') : t('mark_unread'),
         color: colors.sage,
         bg: colors.sageDim,
         width: 70,
@@ -244,7 +214,7 @@ export function InboxScreen() {
       },
       {
         key: 'archive',
-        label: item.archived === true ? L.unarchive : L.archive,
+        label: item.archived === true ? t('unarchive') : t('archive'),
         color: colors.clay,
         bg: colors.clayDim,
         width: 74,
@@ -269,19 +239,19 @@ export function InboxScreen() {
             <Text numberOfLines={1} style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: em(11, 0.16), textTransform: 'uppercase', color: colors.t3 }}>
               {tenant?.business_name ?? ' '}
             </Text>
-            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 31, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.inbox}</Text>
+            <Text style={{ fontFamily: fonts.serifMedium, fontSize: 31, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{t('inbox')}</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 2 }}>
             <AiPill
               testID="global-ai-kill-switch"
               state={pillState}
-              label={aiBlocked ? L.ai_unavail : aiOn ? L.ai_on : L.ai_paused}
+              label={aiBlocked ? t('ai_unavail') : aiOn ? t('ai_pill_on') : t('ai_pill_off')}
               onPress={() => (aiBlocked ? goBlockedSetup() : void toggleAi())}
               disabled={aiBlocked ? false : toggling || !tenant}
             />
             <Pressable
               onPress={goSettings}
-              accessibilityLabel="Settings"
+              accessibilityLabel={t('settings')}
               style={{ width: 42, height: 42, borderRadius: radius.round, backgroundColor: colors.clayDim, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}
             >
               <Text style={{ fontFamily: fonts.serifMedium, fontSize: 18, color: colors.clay }}>
@@ -298,12 +268,12 @@ export function InboxScreen() {
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder={L.search_ph}
+              placeholder={t('search_ph')}
               placeholderTextColor={colors.t3}
               style={{ flex: 1, minWidth: 0, fontSize: 14, fontFamily: fonts.body, color: colors.tx, padding: 0 }}
             />
             {searching && (
-              <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search" hitSlop={8}>
+              <Pressable onPress={() => setQuery('')} accessibilityLabel={t('app_clear_search')} hitSlop={8}>
                 <Text style={{ color: colors.t3, fontSize: 15, fontFamily: fonts.body }}>✕</Text>
               </Pressable>
             )}
@@ -318,8 +288,8 @@ export function InboxScreen() {
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.card, backgroundColor: colors.dangerDim, borderWidth: 1, borderColor: colors.dangerBorder }}
             >
               <PulseDot size={8} color={colors.danger} duration={1600} />
-              <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.inbox_offline}</Text>
-              <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.wa_reconnect} ›</Text>
+              <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{t('app_inbox_offline')}</Text>
+              <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{t('wa_reconnect')} ›</Text>
             </Pressable>
           </Entrance>
         )}
@@ -335,11 +305,11 @@ export function InboxScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <PulseDot size={8} color={colors.danger} duration={1600} />
                 <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodyBold, color: colors.danger }}>
-                  {noServices && noAddress ? L.ai_blocked_both : noServices ? L.ai_blocked_svc : L.ai_blocked_addr}
+                  {noServices && noAddress ? t('app_ai_blocked_both') : noServices ? t('app_ai_blocked_svc') : t('app_ai_blocked_addr')}
                 </Text>
-                <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.ai_blocked_cta} ›</Text>
+                <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{t('ai_blocked_cta')} ›</Text>
               </View>
-              <Text style={{ fontSize: 12, fontFamily: fonts.body, color: colors.t2, lineHeight: 12 * 1.45 }}>{L.ai_blocked_why}</Text>
+              <Text style={{ fontSize: 12, fontFamily: fonts.body, color: colors.t2, lineHeight: 12 * 1.45 }}>{t('ai_blocked_why')}</Text>
             </Pressable>
           </Entrance>
         )}
@@ -354,8 +324,8 @@ export function InboxScreen() {
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, paddingHorizontal: 14, borderRadius: radius.card, backgroundColor: colors.amberDim, borderWidth: 1, borderColor: 'rgba(226,192,138,0.32)' }}
             >
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.amber }} />
-              <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.amber }}>{L.paused_sub}</Text>
-              <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.amber }}>{L.ai_resume} ›</Text>
+              <Text style={{ flex: 1, fontSize: 12.5, fontFamily: fonts.bodySemibold, color: colors.amber }}>{t('paused_sub')}</Text>
+              <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.amber }}>{t('ai_resume')} ›</Text>
             </Pressable>
           </Entrance>
         )}
@@ -366,7 +336,7 @@ export function InboxScreen() {
             <ApprovalBanner
               testID="approval-banner"
               count={needsCount}
-              label={L.needs_summary.replace('{n}', String(needsCount))}
+              label={t('needs_summary', { n: needsCount })}
               active={filter === 'needs'}
               onPress={() => setFilter((f) => (f === 'needs' ? 'all' : 'needs'))}
             />
@@ -376,11 +346,11 @@ export function InboxScreen() {
         {/* Filter chips (Archived only exists while something is archived) */}
         {!searching && (
           <Entrance delay={90} style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>
-            <FilterChip label={L.f_all} active={filter === 'all'} onPress={() => setFilter('all')} />
-            <FilterChip label={L.f_unread} active={filter === 'unread'} onPress={() => setFilter('unread')} />
+            <FilterChip label={t('f_all')} active={filter === 'all'} onPress={() => setFilter('all')} />
+            <FilterChip label={t('f_unread')} active={filter === 'unread'} onPress={() => setFilter('unread')} />
             {archivedCount > 0 && (
               <FilterChip
-                label={`${L.archived} · ${archivedCount}`}
+                label={`${t('archived')} · ${archivedCount}`}
                 active={filter === 'archived'}
                 onPress={() => setFilter('archived')}
               />
@@ -395,16 +365,16 @@ export function InboxScreen() {
           </View>
         ) : isError ? (
           <Pressable onPress={() => void refetch()} style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load conversations. Tap to retry.</Text>
+            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_load_error_conversations')}</Text>
           </Pressable>
         ) : visible.length === 0 ? (
           searching ? (
             <Text style={{ paddingVertical: 38, paddingHorizontal: 24, textAlign: 'center', color: colors.t3, fontFamily: fonts.body, fontSize: 13.5 }}>
-              {L.search_none}
+              {t('search_none')}
             </Text>
           ) : filter === 'all' ? (
             <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-              <Text style={{ color: colors.t3, fontFamily: fonts.body }}>{isRefetching ? 'Refreshing…' : 'No conversations yet.'}</Text>
+              <Text style={{ color: colors.t3, fontFamily: fonts.body }}>{isRefetching ? t('app_refreshing') : t('app_no_conversations')}</Text>
             </View>
           ) : null
         ) : (
@@ -425,7 +395,7 @@ export function InboxScreen() {
                     muted={muted}
                     needsYou={needs}
                     onPress={() =>
-                      navigation.navigate('Conversation', { conversationId: id, customerName: item.customer_name ?? 'Unknown' })
+                      navigation.navigate('Conversation', { conversationId: id, customerName: item.customer_name ?? t('app_unknown') })
                     }
                   />
                 </SwipeActionsRow>
@@ -437,14 +407,14 @@ export function InboxScreen() {
 
       <Fab
         onPress={goNewChat}
-        accessibilityLabel="New conversation"
+        accessibilityLabel={t('new_chat')}
         testID="inbox-new-chat"
         style={{ position: 'absolute', right: 18, bottom: 16 }}
       >
         <MessageGlyph />
       </Fab>
 
-      {toast && <Toast testID="inbox-toast" msg={toast.msg} undoLabel={L.undo} onUndo={toast.undo} bottom={20} />}
+      {toast && <Toast testID="inbox-toast" msg={toast.msg} undoLabel={t('undo')} onUndo={toast.undo} bottom={20} />}
     </View>
   );
 }

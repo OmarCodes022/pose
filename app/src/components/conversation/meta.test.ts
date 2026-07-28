@@ -86,7 +86,7 @@ describe('statusTicks', () => {
     expect(statusTicks(msg({ status: 'sent' }))).toEqual({ text: '✓', color: colors.t3 });
     expect(statusTicks(msg({ status: 'delivered' }))).toEqual({ text: '✓✓', color: colors.t3 });
     expect(statusTicks(msg({ status: 'read' }))).toEqual({ text: '✓✓', color: colors.sage });
-    expect(statusTicks(msg({ status: 'failed' }))).toEqual({ text: 'Failed', color: colors.danger });
+    expect(statusTicks(msg({ status: 'failed' }))).toEqual({ text: 'Failed', color: colors.danger, failed: true });
     expect(statusTicks(msg({ status: null, wa_message_id: 'wa1' }))).toEqual({ text: '✓✓', color: colors.t3 });
     expect(statusTicks(msg({ status: null, wa_message_id: null }))).toEqual({ text: '✓', color: colors.t3 });
   });

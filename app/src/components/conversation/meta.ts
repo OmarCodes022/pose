@@ -1,34 +1,33 @@
 import type { ConversationMessage } from '../../api/conversationDetail';
+import i18n from '../../i18n';
 import { colors } from '../../theme';
 
 // Shared conversation-thread facts, ported 1:1 from the posé prototype's
 // renderVals(). Every colour/copy decision the bubbles, dividers, quote
 // blocks and composer share lives here so the pieces cannot drift apart.
-
-// L_EN strings used across the thread (verbatim from the prototype).
-export const THREAD_COPY = {
-  msg_deleted: 'You deleted this message',
-  edited: 'edited',
-  new_msgs: (n: number) => `${n} new messages`,
-  new_msg_one: '1 new message',
-  today: 'Today',
-  yesterday: 'Yesterday',
-  call_missed: 'Missed call',
-  call_incoming: 'Incoming call',
-  call_outgoing: 'Outgoing call',
-} as const;
+// Copy resolves through i18n at call time; the components that render these
+// values re-render on language change via their own useTranslation() hooks.
 
 // Author -> bubble treatment (design: renderVals c[] tuple). Customer sits
 // left on --s1; the two "our side" authors sit right, tinted sage (AI) or
 // clay (you), each with an uppercase label above the bubble.
 export const BUBBLE: Record<
   ConversationMessage['author'],
-  { align: 'flex-start' | 'flex-end'; bg: string; border: string; label: string | null; labelColor: string }
+  { align: 'flex-start' | 'flex-end'; bg: string; border: string; labelColor: string }
 > = {
-  customer: { align: 'flex-start', bg: colors.s1, border: colors.line, label: null, labelColor: colors.t3 },
-  agent: { align: 'flex-end', bg: colors.sageDim, border: 'rgba(168,198,160,0.32)', label: 'posé AI', labelColor: colors.sage },
-  provider: { align: 'flex-end', bg: colors.clayDim, border: 'rgba(221,165,136,0.32)', label: 'You', labelColor: colors.clay },
+  customer: { align: 'flex-start', bg: colors.s1, border: colors.line, labelColor: colors.t3 },
+  agent: { align: 'flex-end', bg: colors.sageDim, border: 'rgba(168,198,160,0.32)', labelColor: colors.sage },
+  provider: { align: 'flex-end', bg: colors.clayDim, border: 'rgba(221,165,136,0.32)', labelColor: colors.clay },
 };
+
+// The uppercase author label above a bubble. "posé AI" is the product name
+// and stays as-is in every locale (the prototype hardcodes it verbatim in
+// all five languages); the provider label localizes.
+export function bubbleLabel(author: ConversationMessage['author']): string | null {
+  if (author === 'agent') return 'posé AI';
+  if (author === 'provider') return i18n.t('app_you');
+  return null;
+}
 
 export function formatMessageTime(iso: string): string {
   const d = new Date(iso);
@@ -36,7 +35,10 @@ export function formatMessageTime(iso: string): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+// Weekday name keys in Date#getDay() order (Sunday-first); the values are
+// the design's wd_mon..wd_sun strings, so weekday labels localize with the
+// current i18n language and stay byte-exact with the prototype copy.
+export const WEEKDAY_KEYS = ['wd_sun', 'wd_mon', 'wd_tue', 'wd_wed', 'wd_thu', 'wd_fri', 'wd_sat'] as const;
 
 // A message's calendar day, keyed for grouping.
 export function dayKey(iso: string): string {
@@ -54,9 +56,9 @@ export function dayLabel(iso: string): string {
   const today = new Date();
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diffDays = Math.round((startOf(today) - startOf(d)) / 86400000);
-  if (diffDays === 0) return THREAD_COPY.today;
-  if (diffDays === 1) return THREAD_COPY.yesterday;
-  if (diffDays > 1 && diffDays < 7) return WEEKDAYS[d.getDay()];
+  if (diffDays === 0) return i18n.t('today');
+  if (diffDays === 1) return i18n.t('yesterday');
+  if (diffDays > 1 && diffDays < 7) return i18n.t(WEEKDAY_KEYS[d.getDay()]);
   return `${d.getDate().toString().padStart(2, '0')}-${(d.getMonth() + 1).toString().padStart(2, '0')}`;
 }
 
@@ -74,18 +76,18 @@ export function firstUnreadMessageId(messages: ConversationMessage[], unreadCoun
 // A one-line summary of a message, used by the reply-quote preview and the
 // in-bubble quoted snippet.
 export function messagePreview(m: ConversationMessage): string {
-  if (m.deleted_at) return THREAD_COPY.msg_deleted;
+  if (m.deleted_at) return i18n.t('msg_deleted');
   switch (m.kind) {
     case 'image':
-      return m.content || 'Photo';
+      return m.content || i18n.t('att_photo');
     case 'audio':
-      return 'Voice note';
+      return i18n.t('app_voice_note');
     case 'document':
-      return m.content || 'Document';
+      return m.content || i18n.t('att_doc');
     case 'location':
-      return 'Location';
+      return i18n.t('att_loc');
     case 'system':
-      return m.content === 'missed_call' ? THREAD_COPY.call_missed : 'System message';
+      return m.content === 'missed_call' ? i18n.t('call_missed') : i18n.t('app_system_message');
     default:
       return m.content ?? '';
   }
@@ -95,18 +97,19 @@ export function messagePreview(m: ConversationMessage): string {
 // (design: qmetaOf - customer quotes are blue and labelled with the name,
 // the AI sage, you clay).
 export function quoteMeta(m: ConversationMessage, customerName?: string): { label: string; color: string } {
-  if (m.author === 'customer') return { label: customerName || 'Customer', color: colors.blue };
+  if (m.author === 'customer') return { label: customerName || i18n.t('app_customer'), color: colors.blue };
   if (m.author === 'agent') return { label: 'posé AI', color: colors.sage };
-  return { label: 'You', color: colors.clay };
+  return { label: i18n.t('app_you'), color: colors.clay };
 }
 
 // Per-message delivery ticks from `status`: ✓ sent, ✓✓ delivered (t3),
-// ✓✓ read (sage), failed flagged. Falls back to the WhatsApp-confirmed
-// heuristic for messages predating the status column (status null).
-export function statusTicks(m: ConversationMessage): { text: string; color: string } {
+// ✓✓ read (sage), failed flagged (the `failed` marker carries the meaning
+// so renderers never compare localized text). Falls back to the
+// WhatsApp-confirmed heuristic for messages predating the status column.
+export function statusTicks(m: ConversationMessage): { text: string; color: string; failed?: true } {
   switch (m.status) {
     case 'failed':
-      return { text: 'Failed', color: colors.danger };
+      return { text: i18n.t('app_failed'), color: colors.danger, failed: true };
     case 'read':
       return { text: '✓✓', color: colors.sage };
     case 'delivered':
