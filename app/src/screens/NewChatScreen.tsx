@@ -5,13 +5,13 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversations } from '../api/conversations';
-import { searchCustomers } from '../api/customer';
+import { searchCustomers, type CustomerSearchResult } from '../api/customer';
 import { useApiClient } from '../api/useApiClient';
 import { ScrIn } from '../components/anim';
 import { avatarTint, initialsFor } from '../components/Avatar';
 import { SearchGlyph } from '../components/Glyphs';
 import type { InboxStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, em, fonts, radius } from '../theme';
 
 // New-conversation screen, ported 1:1 from the posé prototype (isNewChat
 // screen): a sticky header with a back chevron + "New conversation" title
@@ -26,18 +26,25 @@ const L = {
   new_chat_ph: 'Name or phone number',
   contacts: 'Contacts',
   no_number: 'No number on file',
-  // REGULAR badge intentionally omitted: neither the conversation summary
-  // nor the customer-search payload returns tags, so there is no honest
-  // signal for it. See DESIGN_TODO3_inbox.md (backend gap).
+  regular: 'Regular',
   search_none: 'No matches',
 } as const;
 
 type NewChatNav = NativeStackNavigationProp<InboxStackParamList, 'NewChat'>;
 
+// The prototype flags regulars off the contact's tags. The deployed
+// customer-search payload does not include tags yet, so they are read as
+// an optional extra field; absent tags simply mean no badge.
+type SearchHit = CustomerSearchResult & { tags?: string[] | null };
+const isRegular = (tags?: string[] | null) => (tags ?? []).some((t) => /régulier|regular/i.test(t));
+
 interface Pick {
   key: string;
   name: string;
   sub: string;
+  /** Phone numbers render in JetBrains Mono; the no-number fallback does not. */
+  mono: boolean;
+  regular: boolean;
   onPress: () => void;
 }
 
@@ -65,6 +72,8 @@ export function NewChatScreen() {
         key: c.customer_id,
         name: c.display_name ?? 'Unknown',
         sub: c.phone_number || L.no_number,
+        mono: !!c.phone_number,
+        regular: isRegular((c as SearchHit).tags),
         onPress: () =>
           navigation.navigate('CustomerSheet', {
             customerId: c.customer_id,
@@ -75,6 +84,8 @@ export function NewChatScreen() {
         key: c.conversation_id,
         name: c.customer_name ?? 'Unknown',
         sub: L.no_number,
+        mono: false,
+        regular: false,
         onPress: () =>
           navigation.navigate('Conversation', {
             conversationId: c.conversation_id,
@@ -119,8 +130,10 @@ export function NewChatScreen() {
             borderRadius: 12,
             paddingVertical: 9,
             paddingHorizontal: 12,
+            // The prototype's margin: 10px 2px 2px.
             marginTop: 10,
             marginHorizontal: 2,
+            marginBottom: 2,
           }}
         >
           <SearchGlyph />
@@ -199,8 +212,28 @@ function ContactRow({ pick }: { pick: Pick }) {
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ fontSize: 15, fontFamily: fonts.bodySemibold, color: colors.tx }}>{pick.name}</Text>
-        <Text numberOfLines={1} style={{ fontSize: 12.5, fontFamily: fonts.body, color: colors.t3, marginTop: 2 }}>{pick.sub}</Text>
+        <Text
+          numberOfLines={1}
+          style={{ fontSize: 12.5, fontFamily: pick.mono ? fonts.mono : fonts.body, color: colors.t3, marginTop: 2 }}
+        >
+          {pick.sub}
+        </Text>
       </View>
+      {pick.regular && (
+        <View style={{ paddingVertical: 4, paddingHorizontal: 8, borderRadius: 7, backgroundColor: colors.clayDim }}>
+          <Text
+            style={{
+              fontSize: 10.5,
+              fontFamily: fonts.bodyBold,
+              letterSpacing: em(10.5, 0.04),
+              textTransform: 'uppercase',
+              color: colors.clay,
+            }}
+          >
+            {L.regular}
+          </Text>
+        </View>
+      )}
     </Pressable>
   );
 }
