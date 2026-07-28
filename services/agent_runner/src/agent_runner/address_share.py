@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable
 
 import psycopg
+from shared.address import format_address_line
 
 # (tenant_id, conversation_id, message_id, text) -> None. Same shape and
 # same outbound queue every AI reply uses (handler.OutboundSender), so the
@@ -44,16 +45,19 @@ def send_address_followup_if_private(
         return None  # only an approved confirmation shares the address
 
     tenant_row = conn.execute(
-        "SELECT address_visibility, business_address, access_info FROM tenants WHERE id = %s",
+        "SELECT address_visibility, addr_street, addr_city, addr_zip, addr_access_txt "
+        "FROM tenants WHERE id = %s",
         (tenant_id,),
     ).fetchone()
     if tenant_row is None:
         return None
-    address_visibility, business_address, access_info = tenant_row
-    if address_visibility != "private" or not business_address:
+    address_visibility, street, city, zip_code, access_txt = tenant_row
+    address_line = format_address_line(street, zip_code, city)
+    # Private + a real address (street present) is the only case that shares.
+    if address_visibility != "private" or not address_line:
         return None
 
-    text = business_address if not access_info else f"{business_address}\n\n{access_info}"
+    text = address_line if not access_txt else f"{address_line}\n\n{access_txt}"
     message_id = str(uuid.uuid4())
     # kind='address' is a local-only marker (same pattern as the worker's
     # kind='system' missed-call rows): WhatsApp still receives plain text via

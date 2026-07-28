@@ -177,7 +177,7 @@ def test_send_action_emits_address_followup_when_private(db_conn):
     _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
     with tenant_scope(db_conn, tenant_id):
         db_conn.execute(
-            "UPDATE tenants SET address_visibility = 'private', business_address = %s, access_info = %s WHERE id = %s",
+            "UPDATE tenants SET address_visibility = 'private', addr_street = %s, addr_access_txt = %s WHERE id = %s",
             ("12 rue de la Paix", "Code 1234", tenant_id),
         )
     approve_result = process_draft_action(
@@ -201,7 +201,7 @@ def test_send_action_does_not_emit_address_when_public(db_conn):
     _seed(db_conn, tenant_id, conversation_id, customer_id, booking_id, service_id)
     with tenant_scope(db_conn, tenant_id):
         db_conn.execute(
-            "UPDATE tenants SET address_visibility = 'public', business_address = %s WHERE id = %s",
+            "UPDATE tenants SET address_visibility = 'public', addr_street = %s WHERE id = %s",
             ("12 rue de la Paix", tenant_id),
         )
     approve_result = process_draft_action(
