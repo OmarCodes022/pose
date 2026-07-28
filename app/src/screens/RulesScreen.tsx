@@ -64,10 +64,23 @@ function RowShell({ children, last }: { children: React.ReactNode; last?: boolea
 
 const labelStyle = { fontSize: 14, fontFamily: fonts.bodyMedium, color: colors.tx } as const;
 const valueStyle = { fontSize: 13.5, fontFamily: fonts.body, color: colors.t2 } as const;
+// Editable values get the design's input chrome (field fill, line2 border,
+// radius 12) so they visibly read as editable - bare text hid the
+// affordance entirely (owner-reported).
+const editBox = {
+  ...valueStyle,
+  color: colors.tx,
+  backgroundColor: colors.field,
+  borderWidth: 1,
+  borderColor: colors.line2,
+  borderRadius: radius.input,
+  paddingVertical: 5,
+  paddingHorizontal: 9,
+  textAlign: 'right',
+} as const;
 
-// A single-line "label … value unit" row. The value is a borderless,
-// right-aligned input styled to read like the design's static text, so it
-// stays editable without a boxed field. `unit` is appended verbatim - the
+// A single-line "label … value unit" row. The value is a boxed,
+// right-aligned input (see editBox). `unit` is appended verbatim - the
 // design writes "45 min" (spaced) but "2×" (unspaced), so callers pass
 // the space when the design shows one.
 function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: string; value: number | undefined; onSave: (n: number) => void; last?: boolean }) {
@@ -86,9 +99,9 @@ function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: 
     <RowShell last={last}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <Text style={[labelStyle, { flex: 1 }]}>{label}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextInput
-            style={[valueStyle, { minWidth: 22, paddingVertical: 0, textAlign: 'right' }]}
+            style={[editBox, { minWidth: 46 }]}
             keyboardType="number-pad"
             value={text}
             onChangeText={setText}
@@ -97,7 +110,7 @@ function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: 
               if (!Number.isNaN(n) && n !== value) onSave(n);
             }}
           />
-          <Text style={valueStyle}>{unit}</Text>
+          <Text style={[valueStyle, { marginLeft: 5 }]}>{unit}</Text>
         </View>
       </View>
     </RowShell>
@@ -135,7 +148,7 @@ function QuietHoursRow({ start, end, onSave, last }: { start: string; end: strin
   const commit = () => {
     if (s.trim() !== start || e.trim() !== end) onSave(s.trim(), e.trim());
   };
-  const box = { ...valueStyle, minWidth: 42, paddingVertical: 0, textAlign: 'right' as const };
+  const box = { ...editBox, minWidth: 58 };
   return (
     <RowShell last={last}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
