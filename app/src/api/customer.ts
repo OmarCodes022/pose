@@ -12,6 +12,10 @@ export interface CustomerBooking {
   state: string;
   price_min?: number | null;
   price_max?: number | null;
+  // Address snapshot taken at confirmation time (ADDRESS_CHANGE.md section
+  // 7): null means the booking predates the snapshot (or the studio had no
+  // address yet) - render the CURRENT studio address for it instead.
+  addr: string | null;
 }
 
 export interface CustomerDetail {
