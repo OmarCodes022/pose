@@ -76,7 +76,12 @@ function mockClient(
   const get = jest.fn((path: string) => {
     if (path === '/tenant') return Promise.resolve(settings);
     if (path === '/wa-session') return Promise.resolve({ phone_number: null, status: 'linked', last_seen_at: null, qr_code: null, pairing_code: null });
-    if (path.startsWith('/services')) return Promise.resolve({ services });
+    if (path.startsWith('/services')) {
+      // Emulate the real endpoint: only include_inactive=true returns
+      // inactive rows; the default list is active services only.
+      const all = path.includes('include_inactive=true');
+      return Promise.resolve({ services: all ? services : services.filter((s) => s.active) });
+    }
     return Promise.resolve({});
   });
   (useApiClient as jest.Mock).mockReturnValue({ get, post: jest.fn(), patch, delete: jest.fn() });
@@ -213,7 +218,7 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(screen.getByText('AI unavailable')).toBeTruthy());
     expect(screen.getByText(/Your AI needs at least one service and your address/)).toBeTruthy();
     expect(screen.queryByTestId('ai-kill-switch')).toBeNull();
-    expect(screen.queryByText('AI kill switch')).toBeNull();
+    expect(screen.queryByText('AI receptionist')).toBeNull();
   });
 
   it('Finish setup routes to Services when services are the gap', async () => {

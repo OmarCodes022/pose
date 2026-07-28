@@ -20,8 +20,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchConversationDetail, type ConversationMessage } from '../api/conversationDetail';
 import type { ConversationSummary } from '../api/conversations';
 import { markConversationRead } from '../api/read';
-import { fetchServices } from '../api/services';
 import { fetchTenantSettings } from '../api/tenant';
+import { useAiBlocked } from '../hooks/useAiBlocked';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn } from '../components/anim';
 import { ApprovalCard } from '../components/ApprovalCard';
@@ -130,11 +130,10 @@ export function ConversationScreen() {
   // The global AI kill switch and the blocked-AI gate. Blocked = setup is
   // incomplete (no active service or no address): the status strip goes
   // danger and the typing / flow / approval surfaces are all suppressed,
-  // every one derived from this single boolean per the design's rule.
+  // every one derived from the shared useAiBlocked hook per the design's rule.
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client), refetchOnWindowFocus: true });
-  const { data: services } = useQuery({ queryKey: ['services'], queryFn: () => fetchServices(client) });
   const aiGloballyPaused = tenant?.ai_globally_paused ?? false;
-  const aiBlocked = !!tenant && !!services && (!tenant.business_address || services.length === 0);
+  const { blocked: aiBlocked } = useAiBlocked();
   const customerId = data?.customer_id;
   const messageCount = data?.messages.length ?? 0;
 
