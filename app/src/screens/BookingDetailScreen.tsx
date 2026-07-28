@@ -13,7 +13,8 @@ import { PressableScale, SheetUp } from '../components/anim';
 import '../i18n';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
 import { colors, em, fonts } from '../theme';
-import { isPastSlot } from '../utils/bookingDisplay';
+import { calendarStateOf, isPastSlot } from '../utils/bookingDisplay';
+import { useAiBlocked } from '../hooks/useAiBlocked';
 
 // Booking detail, ported from the posé booking sheet (bkOpen): the design
 // presents it as a bottom sheet that slides up over a scrim, not a full
@@ -45,13 +46,31 @@ function whenLabel(startsAt: string, t: TFunction, dayFmt: Intl.DateTimeFormat, 
 // provider-approval state. Labels are the design's st_* strings.
 const TENTATIVE_STATES = ['tentative', 'awaiting_customer_confirmation', 'rescheduled_pending'];
 
-function statusFor(state: string, t: TFunction): { label: string; color: string; bg: string } {
-  if (state === 'confirmed') return { label: t('st_confirmed'), color: colors.sage, bg: colors.sageDim };
-  if (state === 'confirmation_pending_approval') return { label: t('st_awaiting'), color: colors.amber, bg: colors.amberDim };
-  if (TENTATIVE_STATES.includes(state)) return { label: t('st_tentative'), color: colors.amber, bg: colors.s2 };
+// The status pill routes through the shared calendarStateOf so the sheet
+// can never contradict the calendar for the same booking (checklist 11:
+// a booking reads the same everywhere). completed / no_show are terminal
+// outcomes the sheet names explicitly; everything else takes the
+// degradation-aware bucket (past holds -> cancelled, awaiting -> tentative
+// while the AI is blocked).
+function statusFor(
+  state: string,
+  endsAt: string,
+  aiBlocked: boolean,
+  t: TFunction,
+  now: Date = new Date(),
+): { label: string; color: string; bg: string } {
   if (state === 'completed') return { label: t('st_completed'), color: colors.t2, bg: colors.s2 };
   if (state === 'no_show') return { label: t('st_noshow'), color: colors.t2, bg: colors.s2 };
-  return { label: t('st_cancelled'), color: colors.t2, bg: colors.s2 };
+  switch (calendarStateOf(state, endsAt, now, aiBlocked)) {
+    case 'confirmed':
+      return { label: t('st_confirmed'), color: colors.sage, bg: colors.sageDim };
+    case 'awaiting':
+      return { label: t('st_awaiting'), color: colors.amber, bg: colors.amberDim };
+    case 'tentative':
+      return { label: t('st_tentative'), color: colors.amber, bg: colors.s2 };
+    default:
+      return { label: t('st_cancelled'), color: colors.t2, bg: colors.s2 };
+  }
 }
 
 export function BookingDetailScreen() {
@@ -65,6 +84,7 @@ export function BookingDetailScreen() {
 
   const queryKey = ['booking', bookingId];
   const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
+  const { blocked: aiBlocked } = useAiBlocked();
 
   // "when" formatters follow the app language, not the device locale.
   const lang = i18n.language;
@@ -93,7 +113,7 @@ export function BookingDetailScreen() {
     );
   }
 
-  const status = statusFor(data.state, t);
+  const status = statusFor(data.state, data.ends_at, aiBlocked, t);
   const isCancelled = data.state.startsWith('cancelled');
   // Completed / no-show / cancelled are final outcomes: nothing to
   // confirm or cancel any more.

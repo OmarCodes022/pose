@@ -173,6 +173,19 @@ describe('BookingDetailScreen', () => {
     await waitFor(() => expect(screen.getByText('Awaiting')).toBeTruthy());
   });
 
+  it('degrades a past hold to Cancelled, matching the calendar (never Tentative in the past)', async () => {
+    (fetchBookingDetail as jest.Mock).mockResolvedValue(
+      baseBooking({ state: 'tentative', starts_at: '2020-03-05T09:00:00Z', ends_at: '2020-03-05T09:30:00Z' }),
+    );
+
+    await renderBookingDetail();
+
+    // calendarStateOf degrades a past tentative/awaiting to the muted
+    // cancelled bucket; the sheet must read the same, not amber "Tentative".
+    await waitFor(() => expect(screen.getByText('Cancelled')).toBeTruthy());
+    expect(screen.queryByText('Tentative')).toBeNull();
+  });
+
   it('does not offer Confirm for a hold whose slot has already ended', async () => {
     (fetchBookingDetail as jest.Mock).mockResolvedValue(
       baseBooking({ state: 'tentative', starts_at: '2020-03-05T09:00:00Z', ends_at: '2020-03-05T09:30:00Z' }),
