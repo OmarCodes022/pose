@@ -2,6 +2,8 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { createPasswordAuthClient, PasswordAuthError } from '../auth/passwordAuth';
+import i18n from '../i18n';
+import fr from '../i18n/fr.json';
 import { SignInScreen } from './SignInScreen';
 
 const mockCompleteSignIn = jest.fn();
@@ -154,5 +156,21 @@ describe('SignInScreen', () => {
 
     fireEvent.press(screen.getByText('Continue with Google'));
     expect(mockPromptAsync).toHaveBeenCalled();
+  });
+
+  it('renders the fr bundle with no English fallback when the app language is French', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+    try {
+      await renderSignIn();
+      expect(screen.getByText(fr.signin_sub)).toBeTruthy();
+      expect(screen.getByText(fr.app_signin_stub_note)).toBeTruthy();
+      expect(screen.queryByText('Use the email you signed up with.')).toBeNull();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });

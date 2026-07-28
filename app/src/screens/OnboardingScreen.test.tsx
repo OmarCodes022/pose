@@ -10,6 +10,8 @@ import { fetchServices, updateService } from '../api/services';
 import { fetchTenantSettings, updateTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
+import i18n from '../i18n';
+import fr from '../i18n/fr.json';
 import { OnboardingScreen } from './OnboardingScreen';
 
 jest.mock('../api/useApiClient');
@@ -187,7 +189,11 @@ describe('OnboardingScreen', () => {
     // Step 7 - AI & languages.
     await waitFor(() => expect(screen.getByText('How your AI sounds')).toBeTruthy());
     await waitFor(() => expect(screen.getByText('Warm')).toBeTruthy());
-    expect(screen.getByText('FR · EN')).toBeTruthy();
+    // tone/length fall back to 'warm'/'short' before the tenant query
+    // resolves, so those two alone don't prove the fetch settled; languages
+    // has no such default (it reads '' until data arrives), so it must be
+    // waited on separately instead of asserted synchronously right after.
+    await waitFor(() => expect(screen.getByText('FR · EN')).toBeTruthy());
     await pressLooksGood();
 
     // Step 8 - connect WhatsApp; nothing flips the tenant query until here.
@@ -414,7 +420,10 @@ describe('OnboardingScreen', () => {
     await waitFor(() => expect(screen.getByText('How your AI sounds')).toBeTruthy());
     await waitFor(() => expect(screen.getByText('Warm')).toBeTruthy());
     expect(screen.getByText('Short')).toBeTruthy();
-    expect(screen.getByText('FR · EN')).toBeTruthy();
+    // tone/length fall back to 'warm'/'short' before the tenant query
+    // resolves, so those alone don't prove the fetch settled; languages has
+    // no such default, so it needs its own wait instead of a bare assert.
+    await waitFor(() => expect(screen.getByText('FR · EN')).toBeTruthy());
 
     await act(async () => {
       fireEvent.press(screen.getByText('Customize'));
@@ -453,5 +462,25 @@ describe('OnboardingScreen', () => {
     });
     expect(screen.getByText('Step 1 of 8')).toBeTruthy();
     expect(screen.getByText('Let’s set up your studio')).toBeTruthy();
+  });
+
+  it('renders the fr bundle with no English fallback when the app language is French', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+    try {
+      await renderOnboarding();
+      // Step 1 in French: title, the interpolated step counter, and the
+      // basics field label all come straight from fr.json.
+      expect(screen.getByText(fr.onb_title)).toBeTruthy();
+      expect(screen.getByText(fr.onb_step.replace('{n}', '1'))).toBeTruthy();
+      expect(screen.getByText(fr.onb_continue)).toBeTruthy();
+      expect(screen.queryByText('Let’s set up your studio')).toBeNull();
+      expect(screen.queryByText('Step 1 of 8')).toBeNull();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });

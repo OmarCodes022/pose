@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { PressableScale } from '../../components/anim';
 import { colors, em, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 
 // Shared pieces of the onboarding wizard, each carrying the exact values
 // from the prototype's onboarding step markup.
@@ -66,6 +66,7 @@ export function PrimaryButton({ label, onPress, flex, busy, disabled }: { label:
 
 // The Customize side button: s1 fill, line2 border, 14/600, padding 15x18.
 export function CustomizeButton({ onPress }: { onPress: () => void }) {
+  const L = useOnboardingCopy();
   return (
     <PressableScale
       onPress={onPress}
@@ -81,7 +82,9 @@ const secondaryText = { fontFamily: fonts.bodySemibold, fontSize: 13.5, color: c
 // The bordered secondary row under every footer: `‹ Back` (auto width,
 // padding 12x17) + `Skip for now` (flex 1, padding 12) - both clearly
 // visible bordered buttons, never faint text. Step 1 passes no onBack.
-export function BackSkipRow({ onBack, onSkip, skipLabel = L.skip_step }: { onBack?: () => void; onSkip: () => void; skipLabel?: string }) {
+export function BackSkipRow({ onBack, onSkip, skipLabel }: { onBack?: () => void; onSkip: () => void; skipLabel?: string }) {
+  const L = useOnboardingCopy();
+  const skip = skipLabel ?? L.skip_step;
   return (
     <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
       {onBack && (
@@ -97,7 +100,7 @@ export function BackSkipRow({ onBack, onSkip, skipLabel = L.skip_step }: { onBac
         onPress={onSkip}
         style={{ flex: 1, paddingVertical: 12, borderRadius: radius.input, backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line2, alignItems: 'center', justifyContent: 'center' }}
       >
-        <Text style={secondaryText}>{skipLabel}</Text>
+        <Text style={secondaryText}>{skip}</Text>
       </PressableScale>
     </View>
   );

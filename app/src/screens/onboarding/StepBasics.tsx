@@ -1,7 +1,7 @@
 import { Text, TextInput, View } from 'react-native';
 import { PressableScale } from '../../components/anim';
 import { colors, em, fonts, radius } from '../../theme';
-import { L } from './copy';
+import { useOnboardingCopy } from './copy';
 import { FieldLabel, fieldInput, PrimaryButton, StepIntro } from './shared';
 
 // Step 1 - Basics: business name + the language multi-select chips. The
@@ -22,6 +22,7 @@ export const LANGUAGE_OPTIONS: readonly { code: string; label: string }[] = [
 ];
 
 function LanguageChip({ label, selected, isDefault, onToggle }: { label: string; selected: boolean; isDefault: boolean; onToggle: () => void }) {
+  const L = useOnboardingCopy();
   return (
     <PressableScale
       onPress={onToggle}
@@ -67,6 +68,7 @@ export function StepBasics({
   onNext: () => void;
   onSkip: () => void;
 }) {
+  const L = useOnboardingCopy();
   return (
     <>
       <View style={{ flex: 1, paddingTop: 22 }}>

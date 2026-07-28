@@ -94,6 +94,12 @@ jest.mock('expo-font', () => {
   return { ...actual, useFonts: () => [true, null], isLoaded: () => true, loadAsync: jest.fn(() => Promise.resolve()) };
 });
 
+// src/i18n registers the app's i18next instance as the react-i18next
+// default (in the real app App.tsx's side-effect import does this).
+// Tests render screens directly, so initialize it here for every suite;
+// without it useTranslation() would render raw keys instead of English.
+require('./src/i18n');
+
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
   const { View } = require('react-native');
