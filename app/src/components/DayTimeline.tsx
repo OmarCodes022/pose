@@ -49,10 +49,13 @@ export function DayTimeline({
   onPressBooking,
   isToday = false,
   availabilityHours = null,
+  aiBlocked = false,
 }: {
   bookings: BookingSummary[];
   onPressBooking: (bookingId: string) => void;
   isToday?: boolean;
+  /** Blocked-AI gate: degrades awaiting blocks to tentative. */
+  aiBlocked?: boolean;
   availabilityHours?: DayAvailabilityHours | null;
 }) {
   const { startHour, endHour } = timelineHourRange(bookings, availabilityHours);
@@ -84,7 +87,7 @@ export function DayTimeline({
               (prototype: lines at left 44, blocks at left 52). */}
           <View style={styles.blockLayer} pointerEvents="box-none">
             {blocks.map((block) => {
-              const state = calendarStateOf(block.booking.state, block.booking.ends_at, now);
+              const state = calendarStateOf(block.booking.state, block.booking.ends_at, now, aiBlocked);
               const isAwaiting = state === 'awaiting';
               const widthPct = 100 / block.columnCount;
               return (

@@ -43,9 +43,12 @@ export function WeekTimeline({
   todayDate,
   onPressBooking,
   onPressDay,
+  aiBlocked = false,
 }: {
   weekDates: string[];
   bookingsByDate: Record<string, BookingSummary[]>;
+  /** Blocked-AI gate: degrades awaiting chips to tentative. */
+  aiBlocked?: boolean;
   todayDate: string;
   onPressBooking: (bookingId: string) => void;
   onPressDay: (dateKey: string) => void;
@@ -74,7 +77,7 @@ export function WeekTimeline({
                 <Text style={styles.closed}>{L.closed}</Text>
               ) : (
                 dayBookings.map((booking) => {
-                  const state = calendarStateOf(booking.state, booking.ends_at, now);
+                  const state = calendarStateOf(booking.state, booking.ends_at, now, aiBlocked);
                   const c = chipColors(state);
                   return (
                     <Pressable
