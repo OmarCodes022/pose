@@ -60,17 +60,20 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
 
   const [address, setAddress] = useState('');
   const [access, setAccess] = useState('');
+  const [edited, setEdited] = useState({ address: false, access: false });
   const [visibility, setVisibility] = useState<Visibility | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Seed from the loaded tenant once (render-phase adjust, the app's
   // established pattern) so re-visiting the step shows saved values.
+  // A field the user already typed in is never overwritten: the query can
+  // resolve after typing starts, and the seed must not eat that input.
   const [seeded, setSeeded] = useState(false);
   if (!seeded && data) {
     setSeeded(true);
-    setAddress(data.business_address ?? '');
-    setAccess(data.access_info ?? '');
+    if (!edited.address) setAddress(data.business_address ?? '');
+    if (!edited.access) setAccess(data.access_info ?? '');
   }
 
   const effectiveVisibility: Visibility = visibility ?? data?.address_visibility ?? 'private';
@@ -109,7 +112,10 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
             <TextInput
               style={{ ...fieldInput, paddingVertical: 12, fontSize: 14 }}
               value={address}
-              onChangeText={setAddress}
+              onChangeText={(t) => {
+                setEdited((e) => (e.address ? e : { ...e, address: true }));
+                setAddress(t);
+              }}
               placeholder="12 rue des Lilas, 75011 Paris"
               placeholderTextColor={colors.t3}
               accessibilityLabel={L.addr_studio}
@@ -120,7 +126,10 @@ export function StepAddress({ onNext, onBack, onSkip }: { onNext: () => void; on
             <TextInput
               style={{ ...fieldInput, paddingVertical: 12, fontSize: 14 }}
               value={access}
-              onChangeText={setAccess}
+              onChangeText={(t) => {
+                setEdited((e) => (e.access ? e : { ...e, access: true }));
+                setAccess(t);
+              }}
               placeholder="Digicode 24B12 · 3e étage"
               placeholderTextColor={colors.t3}
               accessibilityLabel={L.addr_access}
