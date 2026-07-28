@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { Text } from 'react-native';
 import { fetchBookings } from '../api/bookings';
 import { useApiClient } from '../api/useApiClient';
+import i18n from '../i18n';
 import type { CalendarStackParamList } from '../navigation/types';
 import { addDays, mondayOfWeek, toDateKey } from '../utils/week';
 import { CalendarScreen } from './CalendarScreen';
@@ -32,6 +33,9 @@ beforeEach(() => {
 afterEach(() => {
   activeQueryClient?.clear();
   activeQueryClient = undefined;
+  // i18n is a module-level singleton; always leave it back on English so a
+  // language switch in one test never leaks into the next.
+  void i18n.changeLanguage('en');
 });
 
 function renderCalendar() {
@@ -256,5 +260,29 @@ describe('CalendarScreen', () => {
     const [, dayFrom, dayTo] = calls[calls.length - 1];
     expect(dayFrom).toBe(wednesdayOfThisWeek);
     expect(dayTo).toBe(wednesdayOfThisWeek);
+  });
+
+  it('renders in French with no English fallback leakage', async () => {
+    await i18n.changeLanguage('fr');
+    (fetchBookings as jest.Mock).mockResolvedValue([]);
+
+    await renderCalendar();
+
+    await waitFor(() => expect(screen.getByText('Agenda')).toBeTruthy());
+    expect(screen.getByText('Jour')).toBeTruthy();
+    expect(screen.getByText('Semaine')).toBeTruthy();
+    expect(screen.getByText('Nouveau RDV')).toBeTruthy();
+    expect(screen.getByText('Ce que signifient les couleurs')).toBeTruthy();
+    expect(screen.getByText(/^Confirmé - /)).toBeTruthy();
+    expect(screen.getByText(/^Provisoire - /)).toBeTruthy();
+    expect(screen.getByText(/^En attente - /)).toBeTruthy();
+    // The empty-day message depends on the separate bookings query, which
+    // can resolve after the header/legend above - wait for it on its own.
+    await waitFor(() => expect(screen.getByText('Aucun rendez-vous ce jour-là.')).toBeTruthy());
+    // No stray English strings from a missing fr key.
+    expect(screen.queryByText('Calendar')).toBeNull();
+    expect(screen.queryByText('New booking')).toBeNull();
+    expect(screen.queryByText('What the colours mean')).toBeNull();
+    expect(screen.queryByText('No bookings for this day.')).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettingsUpdate } from '../api/tenant';
@@ -7,6 +8,7 @@ import { useApiClient } from '../api/useApiClient';
 import { Entrance } from '../components/anim';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SegmentedControl } from '../components/SegmentedControl';
+import '../i18n';
 import { colors, fonts, radius } from '../theme';
 
 // Booking rules (isRules), matched to the reference: a single rounded card
@@ -15,19 +17,11 @@ import { colors, fonts, radius } from '../theme';
 // overbooking ratio and quiet hours. Values stay editable (per the state
 // inventory: the app keeps editable inputs) but render as plain right-
 // aligned text to match the design. All five fields are real tenant
-// columns, wired to PATCH /tenant.
-const L = {
-  title: 'Booking rules',
-  conf_window: 'Confirmation window',
-  appr_timeout: 'Approval timeout',
-  timeout_beh: 'If you don’t answer in time',
-  beh_hold: 'Hold',
-  beh_auto: 'Auto-approve',
-  overbook: 'Overbooking (tentatives/slot)',
-  quiet_hours: 'Quiet hours',
-} as const;
+// columns, wired to PATCH /tenant. Copy comes from the i18n resources
+// (design booking_rules / conf_window / ... keys).
 
 export function RulesScreen() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -38,18 +32,22 @@ export function RulesScreen() {
     void queryClient.invalidateQueries({ queryKey: ['tenant'] });
   }
 
+  // The design writes "45 min" (spaced) but "2×" (unspaced); the space is
+  // part of the unit string passed down.
+  const minUnit = ` ${t('mins')}`;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.s0 }}>
       <Entrance>
-        <ScreenHeader title={L.title} />
+        <ScreenHeader title={t('booking_rules')} />
       </Entrance>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 + insets.bottom }} showsVerticalScrollIndicator={false}>
         <Entrance>
           <View style={{ marginHorizontal: 18, marginTop: 16, marginBottom: 8, borderRadius: radius.xl, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-            <NumberRow label={L.conf_window} unit=" min" value={data?.confirmation_window_min} onSave={(n) => save({ confirmation_window_min: n })} />
-            <NumberRow label={L.appr_timeout} unit=" min" value={data?.approval_timeout_min} onSave={(n) => save({ approval_timeout_min: n })} />
+            <NumberRow label={t('conf_window')} unit={minUnit} value={data?.confirmation_window_min} onSave={(n) => save({ confirmation_window_min: n })} />
+            <NumberRow label={t('appr_timeout')} unit={minUnit} value={data?.approval_timeout_min} onSave={(n) => save({ approval_timeout_min: n })} />
             <BehaviorRow value={data?.approval_timeout_behavior} onSave={(b) => save({ approval_timeout_behavior: b })} />
-            <NumberRow label={L.overbook} unit="×" value={data?.overbook_ratio} onSave={(n) => save({ overbook_ratio: n })} />
+            <NumberRow label={t('overbook')} unit="×" value={data?.overbook_ratio} onSave={(n) => save({ overbook_ratio: n })} />
             <QuietHoursRow start={data?.quiet_hours?.start ?? ''} end={data?.quiet_hours?.end ?? ''} onSave={(start, end) => save({ quiet_hours: start && end ? { start, end } : null })} last />
           </View>
         </Entrance>
@@ -117,18 +115,18 @@ function NumberRow({ label, unit, value, onSave, last }: { label: string; unit: 
   );
 }
 
-const BEHAVIOR_OPTS = [
-  { value: 'hold', label: L.beh_hold },
-  { value: 'auto_approve', label: L.beh_auto },
-] as const;
-
 // The design's timeout-behaviour picker: the shared track-variant
 // segmented control (field-coloured track, cream active fill).
 function BehaviorRow({ value, onSave }: { value: 'hold' | 'auto_approve' | undefined; onSave: (b: 'hold' | 'auto_approve') => void }) {
+  const { t } = useTranslation();
+  const options = [
+    { value: 'hold', label: t('beh_hold') },
+    { value: 'auto_approve', label: t('beh_auto') },
+  ] as const;
   return (
     <RowShell>
-      <Text style={[labelStyle, { marginBottom: 9 }]}>{L.timeout_beh}</Text>
-      <SegmentedControl testIDPrefix="timeout-behavior" variant="track" options={BEHAVIOR_OPTS} value={value} onChange={onSave} />
+      <Text style={[labelStyle, { marginBottom: 9 }]}>{t('timeout_beh')}</Text>
+      <SegmentedControl testIDPrefix="timeout-behavior" variant="track" options={options} value={value} onChange={onSave} />
     </RowShell>
   );
 }
@@ -136,6 +134,7 @@ function BehaviorRow({ value, onSave }: { value: 'hold' | 'auto_approve' | undef
 // Quiet hours: label left, "start – end" borderless inputs on the right of
 // the same row (matching the design's single-line "22:00 – 08:00").
 function QuietHoursRow({ start, end, onSave, last }: { start: string; end: string; onSave: (start: string, end: string) => void; last?: boolean }) {
+  const { t } = useTranslation();
   const [s, setS] = useState(start);
   const [e, setE] = useState(end);
   // Re-sync when the loaded server value changes (render-phase adjustment).
@@ -152,7 +151,7 @@ function QuietHoursRow({ start, end, onSave, last }: { start: string; end: strin
   return (
     <RowShell last={last}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <Text style={[labelStyle, { flex: 1 }]}>{L.quiet_hours}</Text>
+        <Text style={[labelStyle, { flex: 1 }]}>{t('quiet_hours')}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextInput style={box} placeholder="22:00" placeholderTextColor={colors.t3} value={s} onChangeText={setS} onEndEditing={commit} />
           <Text style={valueStyle}> – </Text>

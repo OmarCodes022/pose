@@ -1,7 +1,9 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchTenantSettings, updateTenantSettings, type TenantSettings } from '../api/tenant';
@@ -10,6 +12,7 @@ import { useApiClient } from '../api/useApiClient';
 import { useAiBlocked } from '../hooks/useAiBlocked';
 import { useAuth } from '../auth/AuthContext';
 import { AnimatedToggle, FadeSlideIn, PressableScale, SheetUp } from '../components/anim';
+import '../i18n';
 import type { SettingsStackParamList } from '../navigation/types';
 import { colors, em, fonts, label, radius, text } from '../theme';
 
@@ -24,57 +27,19 @@ const STAGGER = 55;
 // blocked (no active service, or no address - derived from the tenant +
 // services queries) the kill-switch row becomes the design's danger
 // "AI unavailable" route row with a "Finish setup ›" action instead of a
-// toggle. All copy is the design's English strings; all data is the real
-// API (tenant settings, services, wa-session).
+// toggle. All copy comes from the i18n resources (design keys, plus the
+// app_* additions); all data is the real API (tenant settings, services,
+// wa-session).
+//
+// Owner-requested deviation from the design's "AI kill switch" label: a
+// kill switch whose knob shows AI-state reads inverted (switch "on" should
+// mean AI dead). State-labeled copy instead (`kill_switch` overridden to
+// "AI receptionist" in every locale, plus app_kill_on_sub /
+// app_kill_off_sub); toggle polarity unchanged (right/sage = AI replying,
+// matching sage = AI working app-wide).
 
-const L = {
-  settings: 'Settings',
-  profile_placeholder: 'Add your role and city',
-  profile_edit_title: 'Edit profile',
-  profile_name: 'Studio name',
-  profile_name_ph: 'Chez Amélie',
-  profile_role: 'Role',
-  profile_role_ph: 'Massage therapist',
-  profile_city: 'City',
-  profile_city_ph: 'Paris',
-  cancel: 'Cancel',
-  save: 'Save',
-  app_language: 'App language',
-  // Owner-requested deviation from the design's "AI kill switch" label: a
-  // kill switch whose knob shows AI-state reads inverted (switch "on" should
-  // mean AI dead). State-labeled copy instead; toggle polarity unchanged
-  // (right/sage = AI replying, matching sage = AI working app-wide).
-  kill_switch: 'AI receptionist',
-  kill_on_sub: 'On - replying in every conversation',
-  kill_off_sub: 'Paused - you answer every chat yourself',
-  ai_unavail: 'AI unavailable',
-  ai_blocked_cta: 'Finish setup',
-  ai_blocked_why:
-    'Your AI needs at least one service and your address before it can reply. Without them it would quote prices it does not have, or send clients nowhere.',
-  set_business: 'Your studio',
-  set_services: 'Services',
-  set_services_sub: 'Prices, durations, buffers',
-  set_hours: 'Availability',
-  set_hours_sub: 'Weekly hours & exceptions',
-  set_flow: 'Conversation flow',
-  set_flow_sub: 'Steps the AI follows',
-  set_ai: 'AI & languages',
-  set_ai_sub: 'Personality, tone, whitelist',
-  set_rules: 'Booking rules',
-  set_rules_sub: 'Confirmation window, timeouts, overbooking',
-  set_addr: 'Address & access',
-  set_addr_sub: 'Sent only after a client confirms',
-  set_addr_sub_pub: 'Shared on request by the AI',
-  set_connection: 'Connection & data',
-  set_wa: 'WhatsApp',
-  set_sms: 'SMS',
-  set_sms_sub: 'Dedicated line & session',
-  sms_not_connected: 'Not connected',
-  set_privacy: 'Data & privacy',
-  set_privacy_sub: 'Export, deletion, retention',
-  sign_out: 'Sign out',
-} as const;
-
+// Endonyms shown on the app-language row - locale-invariant by design
+// (the prototype hardcodes them outside its L objects).
 const LANG_LABELS: Record<string, string> = {
   en: 'English',
   fr: 'Français',
@@ -83,22 +48,23 @@ const LANG_LABELS: Record<string, string> = {
   ru: 'Русский',
 };
 
-const WA_LABELS: Record<NonNullable<WaSessionStatus['status']>, string> = {
-  linked: 'Linked',
-  connecting: 'Connecting…',
-  disconnected: 'Disconnected',
-  banned: 'Banned',
+const WA_LABEL_KEYS: Record<NonNullable<WaSessionStatus['status']>, string> = {
+  linked: 'wa_linked',
+  connecting: 'wa_connecting',
+  disconnected: 'wa_disconnected',
+  banned: 'wa_banned',
 };
 
-function waStatus(wa: WaSessionStatus | undefined): { color: string; label: string } {
+function waStatus(wa: WaSessionStatus | undefined, t: TFunction): { color: string; label: string } {
   const s = wa?.status ?? 'disconnected';
   const color = s === 'disconnected' ? colors.danger : s === 'linked' ? colors.sage : colors.amber;
-  return { color, label: WA_LABELS[s] };
+  return { color, label: t(WA_LABEL_KEYS[s]) };
 }
 
 type SettingsNav = NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>;
 
 export function SettingsScreen() {
+  const { t } = useTranslation();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<SettingsNav>();
@@ -111,9 +77,9 @@ export function SettingsScreen() {
   const businessName = tenant?.business_name ?? ' ';
   const avatarLetter = businessName.trim().charAt(0).toUpperCase() || 'L';
   const appLang = LANG_LABELS[tenant?.app_locale ?? 'en'] ?? 'English';
-  const ws = waStatus(wa);
+  const ws = waStatus(wa, t);
   // "Role · City" from real data, falling back gracefully when either is null.
-  const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || L.profile_placeholder;
+  const subtitle = [tenant?.role, tenant?.city].filter(Boolean).join(' · ') || t('app_profile_placeholder');
 
   // The blocked-AI gate, from the shared hook so every surface agrees.
   const { reason: blockedReason } = useAiBlocked();
@@ -126,7 +92,7 @@ export function SettingsScreen() {
         {/* Header */}
         <FadeSlideIn delay={0} style={{ paddingHorizontal: 18, paddingBottom: 14 }}>
           <Text style={[label, { letterSpacing: em(text.label, 0.16) }]}>{businessName}</Text>
-          <Text style={{ fontFamily: fonts.serifMedium, fontSize: text.screenTitle, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{L.settings}</Text>
+          <Text style={{ fontFamily: fonts.serifMedium, fontSize: text.screenTitle, letterSpacing: 0.2, marginTop: 3, color: colors.tx }}>{t('settings')}</Text>
         </FadeSlideIn>
 
         {/* Profile card - tap to edit name / role / city */}
@@ -153,7 +119,7 @@ export function SettingsScreen() {
             <Row
               onPress={() => navigation.navigate('AppLanguage')}
               icon={<GlobeIcon />}
-              title={L.app_language}
+              title={t('app_language')}
               trailing={<Text style={{ fontSize: 13, color: colors.t3, fontFamily: fonts.bodySemibold }}>{appLang}</Text>}
             />
           </Card>
@@ -173,54 +139,54 @@ export function SettingsScreen() {
 
         {/* Your studio */}
         <FadeSlideIn delay={STAGGER * 4}>
-          <SectionLabel>{L.set_business}</SectionLabel>
+          <SectionLabel>{t('set_business')}</SectionLabel>
           <Card style={{ marginBottom: 18 }}>
-            <Row onPress={() => navigation.navigate('Services')} icon={<CircleIcon dim={colors.sageDim} hue={colors.sage} />} title={L.set_services} sub={L.set_services_sub} />
+            <Row onPress={() => navigation.navigate('Services')} icon={<CircleIcon dim={colors.sageDim} hue={colors.sage} />} title={t('set_services')} sub={t('set_services_sub')} />
             <Divider />
-            <Row onPress={() => navigation.navigate('Hours')} icon={<ClockIcon />} title={L.set_hours} sub={L.set_hours_sub} />
+            <Row onPress={() => navigation.navigate('Hours')} icon={<ClockIcon />} title={t('set_hours')} sub={t('set_hours_sub')} />
             <Divider />
-            <Row onPress={() => navigation.navigate('FlowEditor')} icon={<FlowIcon />} title={L.set_flow} sub={L.set_flow_sub} />
+            <Row onPress={() => navigation.navigate('FlowEditor')} icon={<FlowIcon />} title={t('set_flow')} sub={t('set_flow_sub')} />
             <Divider />
-            <Row onPress={() => navigation.navigate('TenantSettings')} icon={<BubbleIcon />} title={L.set_ai} sub={L.set_ai_sub} />
+            <Row onPress={() => navigation.navigate('TenantSettings')} icon={<BubbleIcon />} title={t('set_ai')} sub={t('set_ai_sub')} />
             <Divider />
-            <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={L.set_rules} sub={L.set_rules_sub} />
+            <Row onPress={() => navigation.navigate('Rules')} icon={<RulesIcon />} title={t('set_rules')} sub={t('set_rules_sub')} />
             <Divider />
             {/* Subtitle reflects the current address-sharing choice (design addrSubLabel). */}
             <Row
               onPress={() => navigation.navigate('Address')}
               icon={<PinIcon />}
-              title={L.set_addr}
-              sub={tenant?.address_visibility === 'public' ? L.set_addr_sub_pub : L.set_addr_sub}
+              title={t('set_addr')}
+              sub={tenant?.address_visibility === 'public' ? t('set_addr_sub_pub') : t('set_addr_sub')}
             />
           </Card>
         </FadeSlideIn>
 
         {/* Connection & data */}
         <FadeSlideIn delay={STAGGER * 5}>
-          <SectionLabel>{L.set_connection}</SectionLabel>
+          <SectionLabel>{t('set_connection')}</SectionLabel>
           <Card style={{ marginBottom: 22 }}>
             <Row
               onPress={() => navigation.navigate('WhatsAppStatus')}
               icon={<WhatsAppIcon />}
-              title={L.set_wa}
+              title={t('set_wa')}
               subNode={<StatusLine color={ws.color} label={ws.label} />}
             />
             <Divider />
             <Row
               onPress={() => navigation.navigate('SmsSettings')}
               icon={<SmsIcon />}
-              title={L.set_sms}
-              subNode={<StatusLine color={colors.t3} label={L.sms_not_connected} />}
+              title={t('set_sms')}
+              subNode={<StatusLine color={colors.t3} label={t('app_sms_not_connected')} />}
             />
             <Divider />
-            <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={L.set_privacy} sub={L.set_privacy_sub} />
+            <Row onPress={() => navigation.navigate('DataPrivacy')} icon={<LockIcon />} title={t('set_privacy')} sub={t('set_privacy_sub')} />
           </Card>
         </FadeSlideIn>
 
         {/* Sign out */}
         <FadeSlideIn delay={STAGGER * 6} style={{ alignItems: 'center' }}>
           <PressableScale onPress={() => void signOut()} style={{ paddingVertical: 8, paddingHorizontal: 16 }}>
-            <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{L.sign_out}</Text>
+            <Text style={{ fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.danger }}>{t('sign_out')}</Text>
           </PressableScale>
         </FadeSlideIn>
       </ScrollView>
@@ -245,6 +211,7 @@ function ProfileEditSheet({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [name, setName] = useState(tenant.business_name);
   const [role, setRole] = useState(tenant.role ?? '');
@@ -279,20 +246,20 @@ function ProfileEditSheet({
       <Pressable onPress={onClose} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5,5,5,0.55)' }} />
       <SheetUp style={{ backgroundColor: colors.s2, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderTopColor: colors.line2, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18 }}>
         <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: colors.line2, alignSelf: 'center', marginTop: 4, marginBottom: 12 }} />
-        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 12 }}>{L.profile_edit_title}</Text>
-        <Text style={labelStyle}>{L.profile_name}</Text>
-        <TextInput testID="profile-name" style={fieldStyle} value={name} onChangeText={setName} placeholder={L.profile_name_ph} placeholderTextColor={colors.t3} />
-        <Text style={[labelStyle, { marginTop: 12 }]}>{L.profile_role}</Text>
-        <TextInput testID="profile-role" style={fieldStyle} value={role} onChangeText={setRole} placeholder={L.profile_role_ph} placeholderTextColor={colors.t3} />
-        <Text style={[labelStyle, { marginTop: 12 }]}>{L.profile_city}</Text>
-        <TextInput testID="profile-city" style={fieldStyle} value={city} onChangeText={setCity} placeholder={L.profile_city_ph} placeholderTextColor={colors.t3} />
+        <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, letterSpacing: 0.5, textTransform: 'uppercase', color: colors.t3, marginBottom: 12 }}>{t('app_profile_edit_title')}</Text>
+        <Text style={labelStyle}>{t('app_profile_name')}</Text>
+        <TextInput testID="profile-name" style={fieldStyle} value={name} onChangeText={setName} placeholder={t('app_profile_name_ph')} placeholderTextColor={colors.t3} />
+        <Text style={[labelStyle, { marginTop: 12 }]}>{t('app_profile_role')}</Text>
+        <TextInput testID="profile-role" style={fieldStyle} value={role} onChangeText={setRole} placeholder={t('app_profile_role_ph')} placeholderTextColor={colors.t3} />
+        <Text style={[labelStyle, { marginTop: 12 }]}>{t('app_profile_city')}</Text>
+        <TextInput testID="profile-city" style={fieldStyle} value={city} onChangeText={setCity} placeholder={t('app_profile_city_ph')} placeholderTextColor={colors.t3} />
         <View style={{ flexDirection: 'row', gap: 9, marginTop: 16 }}>
           <PressableScale
             onPress={onClose}
             disabled={submitting}
             style={{ paddingVertical: 13, paddingHorizontal: 18, borderRadius: 13, backgroundColor: colors.s1, borderWidth: 1, borderColor: colors.line2 }}
           >
-            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{L.cancel}</Text>
+            <Text style={{ fontSize: 14, fontFamily: fonts.bodySemibold, color: colors.t2 }}>{t('cancel')}</Text>
           </PressableScale>
           <PressableScale
             testID="profile-save"
@@ -300,7 +267,7 @@ function ProfileEditSheet({
             disabled={!canSave}
             style={{ flex: 1, paddingVertical: 13, borderRadius: 13, backgroundColor: colors.sage, alignItems: 'center', opacity: canSave ? 1 : 0.5 }}
           >
-            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{L.save}</Text>
+            <Text style={{ fontSize: 14.5, fontFamily: fonts.bodyBold, color: colors.bg }}>{t('save')}</Text>
           </PressableScale>
         </View>
       </SheetUp>
@@ -324,6 +291,7 @@ function KillSwitchCard({
   blockedTarget: 'Services' | 'Address' | null;
   onFinishSetup: (target: 'Services' | 'Address') => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
   const blocked = blockedTarget !== null;
@@ -350,10 +318,10 @@ function KillSwitchCard({
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: text.bubble, fontFamily: fonts.bodyBold, color: blocked ? colors.danger : colors.tx }}>
-          {blocked ? L.ai_unavail : L.kill_switch}
+          {blocked ? t('ai_unavail') : t('kill_switch')}
         </Text>
         <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, lineHeight: 16.8, fontFamily: fonts.body }}>
-          {blocked ? L.ai_blocked_why : on ? L.kill_on_sub : L.kill_off_sub}
+          {blocked ? t('ai_blocked_why') : on ? t('app_kill_on_sub') : t('app_kill_off_sub')}
         </Text>
       </View>
       {blocked ? (
@@ -363,7 +331,7 @@ function KillSwitchCard({
           hitSlop={6}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
         >
-          <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{L.ai_blocked_cta} ›</Text>
+          <Text style={{ fontSize: 12, fontFamily: fonts.bodyBold, color: colors.danger }}>{t('ai_blocked_cta')} ›</Text>
         </PressableScale>
       ) : (
         <AnimatedToggle testID="ai-kill-switch" value={on} onPress={() => void toggle()} disabled={submitting} />

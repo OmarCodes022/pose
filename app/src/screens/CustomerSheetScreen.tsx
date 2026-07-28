@@ -1,7 +1,9 @@
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import type { TFunction } from 'i18next';
+import { type ReactNode, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiClient } from '../api/client';
@@ -9,6 +11,7 @@ import { fetchCustomerDetail, useUpdateCustomer } from '../api/customer';
 import { useApiClient } from '../api/useApiClient';
 import { PressScale, ScrIn } from '../components/anim';
 import { BookingHistoryList } from '../components/BookingHistoryList';
+import '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
 import { historyStats } from '../utils/bookingDisplay';
@@ -17,30 +20,12 @@ import { historyStats } from '../utils/bookingDisplay';
 // centred avatar/name/phone header with the language + client-since meta
 // line, Call / Open chat / Block actions, the four booking stats, editable
 // tag chips, an editable private-notes field, and past-visit history.
-// Copy is the design's English L strings; data is the real /customers
-// API. Tags/notes/blocked persist through the optimistic PATCH mutation
+// Copy comes from the i18n resources; data is the real /customers API.
+// Tags/notes/blocked persist through the optimistic PATCH mutation
 // (useUpdateCustomer) and roll back if the server rejects. The design
 // wraps the whole screen in the `scrIn` entrance (opacity 0->1 +
 // translateY 8->0, .3s ease); here it is staggered section-by-section so
 // the header, cards and tiles cascade in.
-const L = {
-  customer: 'Contact',
-  call: 'Call',
-  chat: 'Open chat',
-  block: 'Block',
-  unblock: 'Unblock',
-  blocked_note: 'While blocked, the AI won’t reply and new messages stay hidden.',
-  since: 'client since',
-  tags: 'Tags',
-  add_tag: 'Add tag',
-  notes: 'Private notes',
-  notes_ph: 'Add a private note…',
-  stat_total: 'Total',
-  stat_done: 'Done',
-  stat_no: 'No-shows',
-  stat_cancel: 'Cancelled',
-  history: 'History',
-} as const;
 
 // Stagger step (ms) between successive entrance elements.
 const STEP = 45;
@@ -65,18 +50,22 @@ function initialsFor(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-// Design metaLine: `lang + ' · ' + L.since + ' ' + since` ("FR · client
-// since mars 2023"). Language is the conversation's active language; the
-// since date is the customer's created_at, shown as month + year. Either
+// Design metaLine: `lang + ' · ' + since_label + ' ' + since` ("FR ·
+// client since mars 2023"). Language is the conversation's active
+// language; the since date is the customer's created_at, shown as month
+// + year (formatted in the app language, not the device locale). Either
 // half drops out when the API has no value.
-const sinceFmt = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
-
-function metaLineOf(activeLanguage: string | null | undefined, createdAt: string | null | undefined): string {
+function metaLineOf(
+  activeLanguage: string | null | undefined,
+  createdAt: string | null | undefined,
+  t: TFunction,
+  sinceFmt: Intl.DateTimeFormat,
+): string {
   const parts: string[] = [];
   if (activeLanguage) parts.push(activeLanguage.toUpperCase());
   if (createdAt) {
     const created = new Date(createdAt);
-    if (!Number.isNaN(created.getTime())) parts.push(`${L.since} ${sinceFmt.format(created)}`);
+    if (!Number.isNaN(created.getTime())) parts.push(`${t('since')} ${sinceFmt.format(created)}`);
   }
   return parts.join(' · ');
 }
@@ -91,6 +80,7 @@ function telHrefOf(phone: string): string {
 type Nav = NativeStackNavigationProp<InboxStackParamList, 'CustomerSheet'>;
 
 export function CustomerSheetScreen() {
+  const { t, i18n } = useTranslation();
   const route = useRoute<RouteProp<InboxStackParamList, 'CustomerSheet'>>();
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
@@ -101,6 +91,10 @@ export function CustomerSheetScreen() {
     queryKey: ['customer', customerId],
     queryFn: () => fetchCustomerDetail(client, customerId),
   });
+
+  // The "client since" date follows the app language, not the device locale.
+  const lang = i18n.language;
+  const sinceFmt = useMemo(() => new Intl.DateTimeFormat(lang, { month: 'short', year: 'numeric' }), [lang]);
 
   if (isLoading) {
     return (
@@ -113,7 +107,7 @@ export function CustomerSheetScreen() {
   if (isError || !data) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.s0 }}>
-        <Text style={{ color: colors.t2, fontFamily: fonts.body }}>Could not load this customer.</Text>
+        <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_customer')}</Text>
       </View>
     );
   }
@@ -133,7 +127,7 @@ export function CustomerSheetScreen() {
               chevron on iOS: backIcon = android?'←':'‹'. */}
           <Text style={{ fontSize: Platform.OS === 'ios' ? 27 : 23, color: colors.sage, lineHeight: 27 }}>{Platform.OS === 'ios' ? '‹' : '←'}</Text>
         </Pressable>
-        <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{L.customer}</Text>
+        <Text style={{ fontSize: 17, fontFamily: fonts.bodyBold, color: colors.tx }}>{t('customer')}</Text>
       </ScrIn>
 
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 28 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -142,14 +136,14 @@ export function CustomerSheetScreen() {
             name={name}
             phone={data.phone_number}
             role={data.vip_note}
-            metaLine={metaLineOf(data.active_language, data.created_at)}
+            metaLine={metaLineOf(data.active_language, data.created_at, t, sinceFmt)}
           />
         </ScrIn>
 
         {data.blocked && (
           <ScrIn delay={STEP * 2} style={{ margin: 18, marginTop: 14, marginBottom: 0, flexDirection: 'row', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.cardSm, backgroundColor: colors.dangerDim, borderWidth: 1, borderColor: 'rgba(229,143,130,0.3)' }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger, marginTop: 4 }} />
-            <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18.125, fontFamily: fonts.body }}>{L.blocked_note}</Text>
+            <Text style={{ flex: 1, fontSize: 12.5, color: colors.t2, lineHeight: 18.125, fontFamily: fonts.body }}>{t('blocked_note')}</Text>
           </ScrIn>
         )}
 
@@ -164,24 +158,24 @@ export function CustomerSheetScreen() {
         </ScrIn>
 
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 4 }}>
-          <StatBlock label={L.stat_total} value={stats.total} color={colors.tx} delay={STEP * 3} />
-          <StatBlock label={L.stat_done} value={stats.done} color={colors.sage} delay={STEP * 3 + 40} />
-          <StatBlock label={L.stat_no} value={stats.no} color={colors.danger} delay={STEP * 3 + 80} />
-          <StatBlock label={L.stat_cancel} value={stats.cancel} color={colors.t2} delay={STEP * 3 + 120} />
+          <StatBlock label={t('stat_total')} value={stats.total} color={colors.tx} delay={STEP * 3} />
+          <StatBlock label={t('stat_done')} value={stats.done} color={colors.sage} delay={STEP * 3 + 40} />
+          <StatBlock label={t('stat_no')} value={stats.no} color={colors.danger} delay={STEP * 3 + 80} />
+          <StatBlock label={t('stat_cancel')} value={stats.cancel} color={colors.t2} delay={STEP * 3 + 120} />
         </View>
 
         <ScrIn delay={STEP * 4} style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-          <SectionLabel>{L.tags}</SectionLabel>
+          <SectionLabel>{t('tags')}</SectionLabel>
           <TagsEditor tags={data.tags} client={client} customerId={customerId} />
         </ScrIn>
 
         <ScrIn delay={STEP * 5} style={{ paddingHorizontal: 18, paddingTop: 16 }}>
-          <SectionLabel>{L.notes}</SectionLabel>
+          <SectionLabel>{t('notes')}</SectionLabel>
           <NotesEditor notes={data.notes} client={client} customerId={customerId} />
         </ScrIn>
 
         <ScrIn delay={STEP * 6} style={{ paddingHorizontal: 18, paddingTop: 18 }}>
-          <SectionLabel>{L.history}</SectionLabel>
+          <SectionLabel>{t('history')}</SectionLabel>
           <BookingHistoryList bookings={data.bookings} />
         </ScrIn>
       </ScrollView>
@@ -224,6 +218,7 @@ function ActionRow({
   client: ApiClient;
   customerId: string;
 }) {
+  const { t } = useTranslation();
   // Optimistic: the banner + label flip immediately and roll back if the
   // PATCH fails.
   const mutation = useUpdateCustomer(client, customerId);
@@ -231,17 +226,17 @@ function ActionRow({
 
   return (
     <View style={{ flexDirection: 'row', gap: 9, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 4 }}>
-      <ActionButton onPress={() => void Linking.openURL(telHrefOf(phone))} label={L.call} labelColor={colors.t2}>
+      <ActionButton onPress={() => void Linking.openURL(telHrefOf(phone))} label={t('call')} labelColor={colors.t2}>
         <View style={{ width: 18, height: 18, borderRadius: 6, borderBottomLeftRadius: 2, borderWidth: 2, borderColor: colors.sage }} />
       </ActionButton>
-      <ActionButton onPress={onChat} label={L.chat} labelColor={colors.t2}>
+      <ActionButton onPress={onChat} label={t('chat')} labelColor={colors.t2}>
         <View style={{ width: 19, height: 16, borderRadius: 6, borderBottomLeftRadius: 2, borderWidth: 2, borderColor: colors.blue }} />
       </ActionButton>
       <ActionButton
         onPress={() => mutation.mutate({ blocked: !blocked })}
         disabled={mutation.isPending}
         testID="customer-block"
-        label={blocked ? L.unblock : L.block}
+        label={blocked ? t('unblock') : t('block')}
         labelColor={blockColor}
       >
         <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: blockColor, overflow: 'hidden' }}>
@@ -297,6 +292,7 @@ function StatBlock({ label, value, color, delay }: { label: string; value: numbe
 // from the query cache; useUpdateCustomer patches the cache optimistically
 // so edits appear instantly and revert on server rejection.
 function TagsEditor({ tags, client, customerId }: { tags: string[]; client: ApiClient; customerId: string }) {
+  const { t } = useTranslation();
   const mutation = useUpdateCustomer(client, customerId);
   const [draft, setDraft] = useState('');
 
@@ -329,7 +325,7 @@ function TagsEditor({ tags, client, customerId }: { tags: string[]; client: ApiC
           value={draft}
           onChangeText={setDraft}
           onSubmitEditing={addTag}
-          placeholder={L.add_tag}
+          placeholder={t('add_tag')}
           placeholderTextColor={colors.t3}
           returnKeyType="done"
           testID="tag-input"
@@ -347,6 +343,7 @@ function TagsEditor({ tags, client, customerId }: { tags: string[]; client: ApiC
 // optimistic mutation; the draft snaps back to the saved value when the
 // server rejects the edit.
 function NotesEditor({ notes, client, customerId }: { notes: string | null; client: ApiClient; customerId: string }) {
+  const { t } = useTranslation();
   const mutation = useUpdateCustomer(client, customerId);
   const [value, setValue] = useState(notes ?? '');
 
@@ -360,7 +357,7 @@ function NotesEditor({ notes, client, customerId }: { notes: string | null; clie
       value={value}
       onChangeText={setValue}
       onBlur={commit}
-      placeholder={L.notes_ph}
+      placeholder={t('notes_ph')}
       placeholderTextColor={colors.t3}
       multiline
       testID="notes-input"
