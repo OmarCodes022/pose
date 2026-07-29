@@ -416,6 +416,57 @@ def test_process_message_routes_a_missed_call_to_a_system_row(db_conn):
     assert row == ("system", "missed_call")
 
 
+def test_process_message_routes_a_read_sync_to_clear_unread_without_calling_the_ai(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE conversations SET unread_count = 3, unread_marked = true WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        )
+
+    fake_client = FakeConverseClient("unused")
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=fake_client,
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: (_ for _ in ()).throw(AssertionError("read sync must not send a receipt")),
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    read_sync = {"type": "read_sync", "tenant_id": str(tenant_id), "conversation_id": str(conversation_id)}
+    result = process_message(read_sync, deps)
+
+    assert result["status"] == "unread_cleared"
+    assert fake_client.calls == 0
+    assert [e for _, e, _ in notified] == ["message_updated"]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT unread_count, unread_marked FROM conversations WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        ).fetchone()
+    assert row == (0, False)
+
+
+def test_process_message_read_sync_on_already_read_conversation_does_not_notify(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+
+    notified = []
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda t, e, p: notified.append((t, e, p)),
+    )
+    read_sync = {"type": "read_sync", "tenant_id": str(tenant_id), "conversation_id": str(conversation_id)}
+    result = process_message(read_sync, deps)
+
+    assert result["status"] == "unread_already_clear"
+    assert notified == []
+
+
 def _owner_message(tenant_id, wa_message_id="wa-owner-1", content="je vous rappelle demain", from_phone_number="+33600000001"):
     return {
         "tenant_id": str(tenant_id),

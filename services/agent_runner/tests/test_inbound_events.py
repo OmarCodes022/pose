@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
-from agent_runner.inbound_events import capture_inbound_reaction, record_missed_call
+from agent_runner.inbound_events import capture_inbound_reaction, clear_conversation_unread, record_missed_call
 
 
 def _seed_tenant(conn, tenant_id):
@@ -35,6 +35,26 @@ def _seed_conversation_with_message(conn, tenant_id, wa_message_id="wa-target"):
             (message_id, tenant_id, conversation_id, wa_message_id),
         )
     return conversation_id, message_id
+
+
+def _seed_conversation(conn, tenant_id, unread_count=0, unread_marked=False):
+    customer_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO customers (id, tenant_id, phone_number, display_name) VALUES (%s, %s, '+33600000012', 'Yasmine')",
+            (customer_id, tenant_id),
+        )
+        conn.execute(
+            "INSERT INTO conversations (id, tenant_id, customer_id, active_language, unread_count, unread_marked) "
+            "VALUES (%s, %s, %s, 'fr', %s, %s)",
+            (conversation_id, tenant_id, customer_id, unread_count, unread_marked),
+        )
+    return conversation_id
+
+
+def _read_sync(tenant_id, conversation_id):
+    return {"type": "read_sync", "tenant_id": str(tenant_id), "conversation_id": str(conversation_id)}
 
 
 def _reaction(tenant_id, wa_message_id, emoji):
@@ -158,3 +178,61 @@ def test_record_missed_call_is_idempotent_on_wa_message_id(db_conn):
     assert first["inserted"] is True
     assert second["inserted"] is False
     assert count == 1
+
+
+def test_clear_conversation_unread_zeroes_count_and_clears_marked(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = _seed_conversation(db_conn, tenant_id, unread_count=4, unread_marked=True)
+
+    with tenant_scope(db_conn, tenant_id):
+        result = clear_conversation_unread(db_conn, str(tenant_id), _read_sync(tenant_id, conversation_id))
+        row = db_conn.execute(
+            "SELECT unread_count, unread_marked FROM conversations WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        ).fetchone()
+
+    assert result["status"] == "unread_cleared"
+    assert result["cleared"] is True
+    assert row == (0, False)
+
+
+def test_clear_conversation_unread_is_a_noop_when_already_read(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = _seed_conversation(db_conn, tenant_id, unread_count=0, unread_marked=False)
+
+    with tenant_scope(db_conn, tenant_id):
+        result = clear_conversation_unread(db_conn, str(tenant_id), _read_sync(tenant_id, conversation_id))
+
+    # Nothing to clear: reports cleared=False so the caller skips a live-refresh.
+    assert result["status"] == "unread_already_clear"
+    assert result["cleared"] is False
+
+
+def test_clear_conversation_unread_clears_a_manual_mark_even_with_zero_count(db_conn):
+    # The owner manually marked the chat unread in posé (unread_marked=True) with
+    # no unread messages; reading it on the phone must still clear the dot.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = _seed_conversation(db_conn, tenant_id, unread_count=0, unread_marked=True)
+
+    with tenant_scope(db_conn, tenant_id):
+        result = clear_conversation_unread(db_conn, str(tenant_id), _read_sync(tenant_id, conversation_id))
+        marked = db_conn.execute(
+            "SELECT unread_marked FROM conversations WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
+        ).fetchone()[0]
+
+    assert result["cleared"] is True
+    assert marked is False
+
+
+def test_clear_conversation_unread_unknown_conversation_is_a_noop(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+
+    with tenant_scope(db_conn, tenant_id):
+        result = clear_conversation_unread(db_conn, str(tenant_id), _read_sync(tenant_id, uuid.uuid4()))
+
+    assert result["cleared"] is False

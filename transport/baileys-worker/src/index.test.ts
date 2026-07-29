@@ -9,14 +9,15 @@ import {
   makeOutboundDispatchHandler,
   makePairingCodeHandler,
   makeQrCodeHandler,
+  makeReadSyncForwarder,
   MAX_RECONNECT_ATTEMPTS,
   shouldGiveUp,
   reportedConnectionState,
   shouldReconnect,
 } from './index.js';
-import type { InboundEnvelope, MessageStatusEnvelope, NotifEventEnvelope, OutboundEnvelope, SendResultEnvelope } from './queue.js';
+import type { InboundEnvelope, MessageStatusEnvelope, NotifEventEnvelope, OutboundEnvelope, ReadSyncEnvelope, SendResultEnvelope } from './queue.js';
 import type { SessionStatus } from './session-store.js';
-import type { ForwardContent, InboundMessage, MessageStatusUpdate, MissedCallEvent, OutboundMessage, QrCodeEvent } from './transport.js';
+import type { ConversationReadEvent, ForwardContent, InboundMessage, MessageStatusUpdate, MissedCallEvent, OutboundMessage, QrCodeEvent } from './transport.js';
 
 describe('makeInboundForwarder', () => {
   it('translates an InboundMessage into an InboundEnvelope and publishes it', async () => {
@@ -568,5 +569,17 @@ describe('makeMissedCallHandler', () => {
     expect(published).toEqual([
       { tenant_id: 't1', from_phone_number: '+33600000000', wa_message_id: 'call-1', kind: 'system', content: 'missed_call', sent_at: '2026-01-01T00:00:00Z' },
     ]);
+  });
+});
+
+describe('makeReadSyncForwarder', () => {
+  it('publishes a type=read_sync envelope carrying the resolved conversation id', async () => {
+    const published: ReadSyncEnvelope[] = [];
+    const handle = makeReadSyncForwarder(async (envelope) => {
+      published.push(envelope);
+    }, 't1');
+    const event: ConversationReadEvent = { tenantId: 't1', conversationId: 'conv-42' };
+    await handle(event);
+    expect(published).toEqual([{ type: 'read_sync', tenant_id: 't1', conversation_id: 'conv-42' }]);
   });
 });

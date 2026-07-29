@@ -39,7 +39,12 @@ from .context import load_conversation_context
 from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
 from .inbound import resolve_conversation
-from .inbound_events import capture_inbound_reaction, record_missed_call, record_owner_sent_message
+from .inbound_events import (
+    capture_inbound_reaction,
+    clear_conversation_unread,
+    record_missed_call,
+    record_owner_sent_message,
+)
 from .outbound_gate import validate_outbound, write_language_gate_draft
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,20 @@ def process_send_result(conn: psycopg.Connection, message: dict[str, Any]) -> di
 def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any]:
     conn = deps.conn
     tenant_id = message["tenant_id"]
+
+    # Phone -> app read sync: the owner read this chat on their OWN WhatsApp,
+    # synced to the linked worker (chats.update, unreadCount 0). It is a state
+    # update, not a message - the worker already resolved the conversation, so
+    # just clear its unread badge. No AI, no outbound read receipt (the phone
+    # already read it - one way), idempotent. Checked FIRST because this envelope
+    # carries no from_phone_number/kind the rest of the flow assumes.
+    if message.get("type") == "read_sync":
+        with tenant_scope(conn, tenant_id):
+            result = clear_conversation_unread(conn, tenant_id, message)
+        if result.get("cleared"):
+            deps.notif_sender(tenant_id, "message_updated", {"conversation_id": result["conversation_id"]})
+        return result
+
     kind = message.get("kind", "text")
 
     # Non-text inbound events (B1 messaging extras) never run the AI loop:

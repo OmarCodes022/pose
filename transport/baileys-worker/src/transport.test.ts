@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type {
   ConnectionEvent,
+  ConversationReadEvent,
   ForwardContent,
   InboundMessage,
   MessageStatusUpdate,
@@ -20,6 +21,7 @@ class InMemoryTransport implements Transport {
   private qrHandler?: (event: QrCodeEvent) => Promise<void>;
   private statusHandler?: (update: MessageStatusUpdate) => Promise<void>;
   private missedCallHandler?: (event: MissedCallEvent) => Promise<void>;
+  private conversationReadHandler?: (event: ConversationReadEvent) => Promise<void>;
 
   async sendMessage(message: OutboundMessage) {
     this.sent.push(message);
@@ -54,6 +56,9 @@ class InMemoryTransport implements Transport {
   onMissedCall(handler: (event: MissedCallEvent) => Promise<void>) {
     this.missedCallHandler = handler;
   }
+  onConversationReadOnPhone(handler: (event: ConversationReadEvent) => Promise<void>) {
+    this.conversationReadHandler = handler;
+  }
   async requestPairingCode() {
     return 'FAKE0000';
   }
@@ -68,6 +73,9 @@ class InMemoryTransport implements Transport {
   }
   async simulateMissedCall(event: MissedCallEvent) {
     await this.missedCallHandler?.(event);
+  }
+  async simulateConversationReadOnPhone(event: ConversationReadEvent) {
+    await this.conversationReadHandler?.(event);
   }
 }
 
@@ -115,6 +123,16 @@ describe('Transport interface', () => {
     const transport = new InMemoryTransport();
     await transport.markMessagesRead('t1', 'c1', ['wa-in-1', 'wa-in-2']);
     expect(transport.reads).toEqual([{ conversationId: 'c1', waMessageIds: ['wa-in-1', 'wa-in-2'] }]);
+  });
+
+  it('routes a read-on-phone event to the registered handler', async () => {
+    const transport = new InMemoryTransport();
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+    await transport.simulateConversationReadOnPhone({ tenantId: 't1', conversationId: 'c1' });
+    expect(reads).toEqual([{ tenantId: 't1', conversationId: 'c1' }]);
   });
 
   it('routes delivery-status updates and missed calls to their handlers', async () => {

@@ -31,12 +31,14 @@ import {
   type MessageStatusEnvelope,
   type NotifEventEnvelope,
   type OutboundEnvelope,
+  type ReadSyncEnvelope,
   type SendResultEnvelope,
 } from './queue.js';
 import { AwsKmsClient, EncryptedPgSessionRepository, type SessionStatus } from './session-store.js';
 import type {
   ConnectionEvent,
   ConnectionState,
+  ConversationReadEvent,
   ForwardContent,
   InboundMessage,
   MessageStatusUpdate,
@@ -104,6 +106,21 @@ export function makeMissedCallHandler(
       content: 'missed_call',
       sent_at: event.at,
     });
+  };
+}
+
+// Phone -> app read sync: the provider read a chat on their OWN WhatsApp (the
+// transport already resolved the jid to a known conversation). Publish a
+// type='read_sync' marker onto the same inbound queue so agent_runner zeroes
+// that conversation's unread state. The publish is idempotent by nature - the
+// backend clear of an already-read conversation is a no-op - so a redelivered
+// chats.update costs nothing. No read receipt goes back: the phone read it.
+export function makeReadSyncForwarder(
+  publishReadSync: (envelope: ReadSyncEnvelope) => Promise<void>,
+  tenantId: string,
+): (event: ConversationReadEvent) => Promise<void> {
+  return async (event) => {
+    await publishReadSync({ type: 'read_sync', tenant_id: tenantId, conversation_id: event.conversationId });
   };
 }
 
@@ -490,6 +507,9 @@ async function main(log: Logger): Promise<void> {
       // existing queues (send-result and inbound respectively) - no new pipe.
       transport.onMessageStatusUpdate(makeMessageStatusHandler((status) => queue.publishSendResult(status), tenantId));
       transport.onMissedCall(makeMissedCallHandler((message) => queue.publishInbound(message), tenantId));
+      // Phone -> app read sync: a chat read on the provider's own phone rides
+      // the same inbound queue, tagged read_sync, to clear posé's unread badge.
+      transport.onConversationReadOnPhone(makeReadSyncForwarder((envelope) => queue.publishInbound(envelope), tenantId));
       transport.onConnectionEvent(async (event) => {
         if (event.state === 'linked') {
           everOpened = true;

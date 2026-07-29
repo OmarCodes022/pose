@@ -59,6 +59,25 @@ export interface InboundEnvelope {
   sent_at: string;
 }
 
+// The phone -> app read sync marker. The provider read a chat on their OWN
+// WhatsApp (Baileys chats.update, unreadCount 0), which the worker already
+// resolved to a known conversation via the directory - so this carries the
+// conversation_id directly, NOT a phone number, and none of the message fields.
+// It rides the same inbound queue every other inbound event takes, tagged with
+// `type` so the Python consumer routes it to an unread-clear (agent_runner:
+// clear_conversation_unread) instead of a message insert - no AI, and no
+// outbound read receipt (the phone already read it; this direction is one-way).
+export interface ReadSyncEnvelope {
+  type: 'read_sync';
+  tenant_id: string;
+  conversation_id: string;
+}
+
+// What the inbound queue can carry: a real inbound message/event
+// (InboundEnvelope) or a read-sync marker (ReadSyncEnvelope). Distinguished on
+// the Python side by the presence of `type` (only read_sync sets it).
+export type InboundQueueEnvelope = InboundEnvelope | ReadSyncEnvelope;
+
 export interface SendOutboundEnvelope {
   action: 'send';
   tenant_id: string;
@@ -178,7 +197,7 @@ export interface NotifEventEnvelope {
 }
 
 export interface QueueClient {
-  publishInbound(message: InboundEnvelope): Promise<void>;
+  publishInbound(message: InboundQueueEnvelope): Promise<void>;
   consumeOutbound(handler: (message: OutboundEnvelope) => Promise<void>): Promise<void>;
   // Carries either an id assignment (a fresh send) or a delivery-status
   // update - both ride the same send-result queue.
@@ -195,7 +214,7 @@ export class SqsQueueClient implements QueueClient {
     private readonly notifQueueUrl: string,
   ) {}
 
-  async publishInbound(message: InboundEnvelope): Promise<void> {
+  async publishInbound(message: InboundQueueEnvelope): Promise<void> {
     await this.client.send(
       new SendMessageCommand({
         QueueUrl: this.inboundQueueUrl,

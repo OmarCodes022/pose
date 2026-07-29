@@ -9,7 +9,14 @@ import {
 } from './baileys-transport.js';
 import type { ConversationDirectory } from './directory.js';
 import type { MediaStore } from './media-store.js';
-import type { ConnectionEvent, InboundMessage, MessageStatusUpdate, MissedCallEvent, QrCodeEvent } from './transport.js';
+import type {
+  ConnectionEvent,
+  ConversationReadEvent,
+  InboundMessage,
+  MessageStatusUpdate,
+  MissedCallEvent,
+  QrCodeEvent,
+} from './transport.js';
 
 class FakeMediaStore implements MediaStore {
   uploaded: { key: string; bytes: Buffer; contentType: string }[] = [];
@@ -66,9 +73,19 @@ class FakeBaileysSocket implements BaileysSocketLike {
 }
 
 class FakeDirectory implements ConversationDirectory {
+  // The conversation the reverse (phone -> conversation) lookup resolves to.
+  // Default a known id so read-sync tests resolve; set to null to simulate a
+  // chat posé does not know. lookedUpPhoneNumbers records what the transport
+  // asked about, so a test can assert the jid was mapped to the right number.
+  conversationId: string | null = 'conv-known';
+  lookedUpPhoneNumbers: string[] = [];
   constructor(private readonly phoneNumber: string) {}
   async getCustomerPhoneNumber(): Promise<string> {
     return this.phoneNumber;
+  }
+  async getConversationIdForPhoneNumber(_tenantId: string, phoneNumber: string): Promise<string | null> {
+    this.lookedUpPhoneNumbers.push(phoneNumber);
+    return this.conversationId;
   }
 }
 
@@ -875,5 +892,130 @@ describe('BaileysTransport call events', () => {
     await flushMicrotasks();
     expect(calls).toEqual([]);
     expect(errors[0]?.context).toBe('resolve missed-call phone number');
+  });
+});
+
+describe('BaileysTransport read-on-phone sync (chats.update)', () => {
+  it('emits a conversation-read event when a known chat is read on the phone (unreadCount 0)', async () => {
+    const { socket, directory, transport } = setup();
+    directory.conversationId = 'conv-42';
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: '33600000002@s.whatsapp.net', unreadCount: 0 }]);
+    await flushMicrotasks();
+
+    expect(reads).toEqual([{ tenantId: 'tenant-1', conversationId: 'conv-42' }]);
+    // The chat jid was mapped to its phone number before the directory lookup.
+    expect(directory.lookedUpPhoneNumbers).toEqual(['+33600000002']);
+  });
+
+  it('ignores an update whose unreadCount is undefined (a partial update that did not touch the count)', async () => {
+    const { socket, directory, transport } = setup();
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: '33600000002@s.whatsapp.net' }]);
+    await flushMicrotasks();
+
+    expect(reads).toEqual([]);
+    // Never even consulted the directory - nothing to clear.
+    expect(directory.lookedUpPhoneNumbers).toEqual([]);
+  });
+
+  it('ignores an update with a positive unreadCount (still unread on the phone)', async () => {
+    const { socket, transport } = setup();
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: '33600000002@s.whatsapp.net', unreadCount: 3 }]);
+    await flushMicrotasks();
+
+    expect(reads).toEqual([]);
+  });
+
+  it('ignores a read for a jid posé does not know (directory returns null)', async () => {
+    const { socket, directory, transport } = setup();
+    directory.conversationId = null;
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: '33699999999@s.whatsapp.net', unreadCount: 0 }]);
+    await flushMicrotasks();
+
+    // The directory was consulted, but with no match there is nothing to clear.
+    expect(directory.lookedUpPhoneNumbers).toEqual(['+33699999999']);
+    expect(reads).toEqual([]);
+  });
+
+  it.each([
+    ['a group chat', '120363000000000000-1700000000@g.us'],
+    ['a WhatsApp Status feed', 'status@broadcast'],
+    ['a newsletter/channel', '120363000000000001@newsletter'],
+  ])('ignores %s read on the phone - posé is 1:1', async (_label, jid) => {
+    const { socket, directory, transport } = setup();
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: jid, unreadCount: 0 }]);
+    await flushMicrotasks();
+
+    expect(reads).toEqual([]);
+    // A non-customer jid is filtered before any directory lookup.
+    expect(directory.lookedUpPhoneNumbers).toEqual([]);
+  });
+
+  it('ignores a @lid chat read (no phone number resolvable from a chats.update)', async () => {
+    const { socket, directory, transport } = setup();
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [{ id: '150800730968071@lid', unreadCount: 0 }]);
+    await flushMicrotasks();
+
+    expect(reads).toEqual([]);
+    expect(directory.lookedUpPhoneNumbers).toEqual([]);
+  });
+
+  it('does NOT send a read receipt back - the phone already read it (no loop)', async () => {
+    const { socket, transport } = setup();
+    transport.onConversationReadOnPhone(async () => {});
+
+    socket.emit('chats.update', [{ id: '33600000002@s.whatsapp.net', unreadCount: 0 }]);
+    await flushMicrotasks();
+
+    expect(socket.readReceipts).toEqual([]);
+  });
+
+  it('clears each read chat in a mixed batch, leaving still-unread and untouched chats alone', async () => {
+    const { socket, directory, transport } = setup();
+    directory.conversationId = 'conv-known';
+    const reads: ConversationReadEvent[] = [];
+    transport.onConversationReadOnPhone(async (e) => {
+      reads.push(e);
+    });
+
+    socket.emit('chats.update', [
+      { id: '33600000002@s.whatsapp.net', unreadCount: 0 },
+      { id: '33600000003@s.whatsapp.net', unreadCount: 5 },
+      { id: '33600000004@s.whatsapp.net' },
+      { id: '33600000005@s.whatsapp.net', unreadCount: 0 },
+    ]);
+    await flushMicrotasks();
+
+    expect(reads).toHaveLength(2);
+    expect(directory.lookedUpPhoneNumbers).toEqual(['+33600000002', '+33600000005']);
   });
 });
