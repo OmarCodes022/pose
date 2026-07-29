@@ -23,6 +23,7 @@ import makeWASocket, {
 import type {
   ConnectionEvent,
   ConnectionState,
+  ConversationReadEvent,
   ForwardContent,
   InboundMessage,
   MessageDeliveryStatus,
@@ -86,6 +87,16 @@ export interface BaileysCallEvent {
   status: string;
 }
 
+// One entry of a Baileys `chats.update` batch: a PARTIAL Chat object, so every
+// field may be absent. `id` is the chat jid; `unreadCount` is the synced unread
+// count, which drops to 0 when the provider reads the chat on their own phone.
+// We only ever act on an explicit 0 (chat read on the phone) - undefined means
+// "this update did not touch the count" and must never clear an unread.
+export interface BaileysChatUpdate {
+  id?: string | null;
+  unreadCount?: number | null;
+}
+
 export type DownloadMedia = (raw: unknown) => Promise<{ bytes: Buffer; contentType: string } | null>;
 
 // A message key for a read receipt: WhatsApp threads the ack by remoteJid +
@@ -105,6 +116,7 @@ export interface BaileysSocketLike {
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
     on(event: 'messages.update', handler: (updates: BaileysMessageUpdate[]) => void): void;
+    on(event: 'chats.update', handler: (updates: BaileysChatUpdate[]) => void): void;
     on(event: 'connection.update', handler: (arg: BaileysConnectionUpdate) => void): void;
     on(event: 'creds.update', handler: () => void): void;
     on(event: 'call', handler: (calls: BaileysCallEvent[]) => void): void;
@@ -139,6 +151,7 @@ export class BaileysTransport implements Transport {
   private qrHandler?: (event: QrCodeEvent) => Promise<void>;
   private messageStatusHandler?: (update: MessageStatusUpdate) => Promise<void>;
   private missedCallHandler?: (event: MissedCallEvent) => Promise<void>;
+  private conversationReadHandler?: (event: ConversationReadEvent) => Promise<void>;
 
   constructor(
     private readonly tenantId: string,
@@ -167,6 +180,7 @@ export class BaileysTransport implements Transport {
     });
     this.socket.ev.on('messages.upsert', (arg) => this.handleInboundUpsert(arg));
     this.socket.ev.on('messages.update', (updates) => this.handleMessagesUpdate(updates));
+    this.socket.ev.on('chats.update', (updates) => this.handleChatsUpdate(updates));
     this.socket.ev.on('connection.update', (arg) => this.handleConnectionUpdate(arg));
     this.socket.ev.on('call', (calls) => this.handleCallEvents(calls));
   }
@@ -301,6 +315,10 @@ export class BaileysTransport implements Transport {
 
   onMissedCall(handler: (event: MissedCallEvent) => Promise<void>): void {
     this.missedCallHandler = handler;
+  }
+
+  onConversationReadOnPhone(handler: (event: ConversationReadEvent) => Promise<void>): void {
+    this.conversationReadHandler = handler;
   }
 
   async requestPairingCode(phoneNumber: string): Promise<string> {
@@ -461,6 +479,41 @@ export class BaileysTransport implements Transport {
         this.onError('publish message status', error),
       );
     }
+  }
+
+  // Phone -> app read sync. When the provider reads a chat on their OWN
+  // WhatsApp, WhatsApp syncs it to this linked device as a chats.update whose
+  // synced Chat carries unreadCount 0. We surface that as a conversation-read
+  // event so the backend clears posé's unread badge. Deliberately NO
+  // readMessages call here: the chat is already read on the phone, so acking it
+  // back would be a pointless round-trip (and risks a self-inflicted loop).
+  private handleChatsUpdate(updates: BaileysChatUpdate[]): void {
+    for (const update of updates) {
+      // Only an explicit 0 is "read on the phone". A partial update that did
+      // not include unreadCount (undefined/null) or that reports a positive
+      // count is NOT a read - never clear an unread on those.
+      if (update.unreadCount !== 0) continue;
+      const jid = update.id;
+      if (!jid) continue;
+      // posé is 1:1: a group/status/newsletter chat is never a customer
+      // conversation, same filter the inbound path applies.
+      if (isNonCustomerJid(jid)) continue;
+      void this.resolveAndEmitConversationRead(jid).catch((error) =>
+        this.onError('resolve conversation read on phone', error),
+      );
+    }
+  }
+
+  private async resolveAndEmitConversationRead(jid: string): Promise<void> {
+    // A plain @s.whatsapp.net chat jid IS the phone number; a @lid chat has no
+    // number to resolve from a chats.update (no remoteJidAlt on a Chat), so it
+    // is dropped rather than guessed. Either way an unresolvable/unknown chat
+    // simply never clears anything.
+    const phoneNumber = resolvePhoneNumber(jid, undefined);
+    if (!phoneNumber) return;
+    const conversationId = await this.directory.getConversationIdForPhoneNumber(this.tenantId, phoneNumber);
+    if (!conversationId) return;
+    await this.conversationReadHandler?.({ tenantId: this.tenantId, conversationId });
   }
 
   // Inbound calls. The receptionist never answers, so a call resolves to
