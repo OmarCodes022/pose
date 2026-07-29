@@ -10,6 +10,7 @@ import {
   makePairingCodeHandler,
   makeQrCodeHandler,
   MAX_RECONNECT_ATTEMPTS,
+  shouldGiveUp,
   reportedConnectionState,
   shouldReconnect,
 } from './index.js';
@@ -335,6 +336,19 @@ describe('computeBackoffMs', () => {
   it('has a sane, bounded max-attempt cap', () => {
     expect(MAX_RECONNECT_ATTEMPTS).toBeGreaterThan(0);
     expect(MAX_RECONNECT_ATTEMPTS).toBeLessThanOrEqual(20);
+  });
+});
+
+describe('shouldGiveUp', () => {
+  it('never gives up on a registered (linked) session, however many attempts', () => {
+    expect(shouldGiveUp(true, 0)).toBe(false);
+    expect(shouldGiveUp(true, MAX_RECONNECT_ATTEMPTS)).toBe(false);
+    expect(shouldGiveUp(true, MAX_RECONNECT_ATTEMPTS * 100)).toBe(false);
+  });
+
+  it('caps a never-linked session at MAX_RECONNECT_ATTEMPTS', () => {
+    expect(shouldGiveUp(false, MAX_RECONNECT_ATTEMPTS - 1)).toBe(false);
+    expect(shouldGiveUp(false, MAX_RECONNECT_ATTEMPTS)).toBe(true);
   });
 });
 

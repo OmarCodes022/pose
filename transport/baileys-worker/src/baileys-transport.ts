@@ -10,6 +10,7 @@
  */
 import makeWASocket, {
   downloadMediaMessage,
+  fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   type AuthenticationCreds,
   type AuthenticationState,
@@ -17,6 +18,7 @@ import makeWASocket, {
   type SignalDataTypeMap,
   type SignalKeyStore,
   type WAMessage,
+  type WAVersion,
 } from '@whiskeysockets/baileys';
 import type {
   ConnectionEvent,
@@ -634,8 +636,33 @@ function makeObjectSignalKeyStore(keys: Record<string, Record<string, unknown>>)
   };
 }
 
+/**
+ * The current WhatsApp Web protocol version, fetched from WhatsApp at
+ * startup. makeWASocket without this uses the version BUNDLED into the
+ * installed Baileys build, which goes stale the moment Meta bumps the
+ * protocol - WhatsApp then rejects the login handshake with a 405
+ * "Connection Failure" and the session can never reconnect. Best-effort:
+ * a fetch failure falls back to the bundled version (undefined).
+ */
+export async function fetchWaVersion(logger?: {
+  info?: (msg: string, fields?: Record<string, unknown>) => void;
+  warn?: (msg: string, fields?: Record<string, unknown>) => void;
+}): Promise<WAVersion | undefined> {
+  try {
+    const { version, isLatest } = await fetchLatestBaileysVersion();
+    logger?.info?.('resolved WhatsApp web version', { version: version.join('.'), isLatest });
+    return version;
+  } catch (error) {
+    logger?.warn?.('could not fetch latest WhatsApp version; using the bundled default', { error });
+    return undefined;
+  }
+}
+
 /** The one real, un-exercised-this-pass boundary: actually calls makeWASocket. */
-export function createBaileysSocketFactory(logger?: Parameters<typeof makeCacheableSignalKeyStore>[1]): SocketFactory {
+export function createBaileysSocketFactory(
+  logger?: Parameters<typeof makeCacheableSignalKeyStore>[1],
+  version?: WAVersion,
+): SocketFactory {
   return (authState: BaileysAuthState): BaileysSocketLike => {
     const auth: AuthenticationState = {
       creds: authState.creds,
@@ -650,7 +677,7 @@ export function createBaileysSocketFactory(logger?: Parameters<typeof makeCachea
     // attempt before a human could plausibly finish typing the code into
     // WhatsApp. Raise it so each of the ~6 refs gets a realistic window
     // (~9min total), letting the pairing actually complete.
-    return makeWASocket({ auth, qrTimeout: 90_000 }) as unknown as BaileysSocketLike;
+    return makeWASocket({ auth, version, qrTimeout: 90_000 }) as unknown as BaileysSocketLike;
   };
 }
 

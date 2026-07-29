@@ -14,7 +14,13 @@ import { SQSClient } from '@aws-sdk/client-sqs';
 import { initAuthCreds } from '@whiskeysockets/baileys';
 import { Pool } from 'pg';
 
-import { BaileysTransport, createBaileysMediaDownloader, createBaileysSocketFactory, type BaileysAuthState } from './baileys-transport.js';
+import {
+  BaileysTransport,
+  createBaileysMediaDownloader,
+  createBaileysSocketFactory,
+  fetchWaVersion,
+  type BaileysAuthState,
+} from './baileys-transport.js';
 import { dispatchWithPacing, type DispatchOptions } from './dispatch.js';
 import { createLogger, type Logger } from './log.js';
 import { PgConversationDirectory } from './directory.js';
@@ -339,6 +345,16 @@ const RECONNECT_MAX_DELAY_MS = 60_000;
 // so this only bites genuinely-stuck sessions.
 export const MAX_RECONNECT_ATTEMPTS = 8;
 
+// Whether to permanently stop reconnecting. A REGISTERED session (a device
+// that has actually linked) never gives up: it must stay available, so it
+// reconnects forever with capped backoff through any WA outage or protocol
+// blip, and only a genuine WhatsApp logout (401 -> stop-logged-out) ends
+// it. The attempt cap bites ONLY a never-linked session - a pairing code
+// that expired with no human completing it, where retrying is pointless.
+export function shouldGiveUp(registered: boolean, reconnectAttempts: number): boolean {
+  return !registered && reconnectAttempts >= MAX_RECONNECT_ATTEMPTS;
+}
+
 // Exponential backoff with full jitter, capped. attempt is 0-based.
 // Jitter spreads retries so many workers recovering from the same
 // outage do not reconnect in lockstep.
@@ -435,6 +451,11 @@ async function main(log: Logger): Promise<void> {
 
   let authState: BaileysAuthState = (await sessions.load(tenantId)) as BaileysAuthState | null ?? { creds: initAuthCreds(), keys: {} };
 
+  // The live WhatsApp Web protocol version, resolved once at startup.
+  // Without it Baileys uses the version frozen into the build and Meta
+  // rejects the handshake with 405 as soon as it bumps the protocol.
+  const waVersion = await fetchWaVersion(log);
+
   let reconnectAttempts = 0;
   // eslint-disable-next-line no-constant-condition
   while (true) {
@@ -447,7 +468,7 @@ async function main(log: Logger): Promise<void> {
       transport = new BaileysTransport(
         tenantId,
         authState,
-        createBaileysSocketFactory(),
+        createBaileysSocketFactory(undefined, waVersion),
         directory,
         mediaStore,
         createBaileysMediaDownloader(),
@@ -562,14 +583,19 @@ async function main(log: Logger): Promise<void> {
     // successful-pairing restart (515). A never-opening one accumulates
     // toward the cap.
     if (everOpened || restartRequired) reconnectAttempts = 0;
-    if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    // A REGISTERED session (a device that has linked) must stay available:
+    // it reconnects forever with capped backoff, never giving up, so a WA
+    // outage or a protocol blip can never leave it permanently dead. If its
+    // credentials are genuinely gone WhatsApp sends a 401, which the
+    // stop-logged-out branch above already handles. Only a NEVER-linked
+    // session (a pairing code that expired with no human completing it)
+    // still caps out - retrying that forever is pointless.
+    const registered = authState.creds.registered;
+    if (shouldGiveUp(registered, reconnectAttempts)) {
       log.error('giving up after max reconnect attempts; marking session disconnected', { attempts: reconnectAttempts });
-      // Actually write the disconnected state (and clear the now-dead
-      // pairing/QR code) before exiting - otherwise the row stays frozen
-      // at 'connecting' with a long-expired code, which the app then
-      // shows as a fresh-looking code the provider never asked for and
-      // can never complete. This is the on-give-up half of the fix; the
-      // stop-logged-out branch above already clears via clearAuthState.
+      // Write the disconnected state (and clear the now-dead pairing/QR
+      // code) before exiting - otherwise the row stays frozen at
+      // 'connecting' with a long-expired code the app shows as fresh.
       try {
         await sessions.updateStatus(tenantId, 'disconnected');
       } catch (error) {
@@ -582,7 +608,7 @@ async function main(log: Logger): Promise<void> {
     reconnectAttempts += 1;
     log.info('reconnecting after backoff', {
       attempt: reconnectAttempts,
-      max_attempts: MAX_RECONNECT_ATTEMPTS,
+      max_attempts: registered ? 'unlimited' : MAX_RECONNECT_ATTEMPTS,
       delay_ms: delayMs,
       mode: action,
     });
