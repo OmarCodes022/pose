@@ -62,6 +62,17 @@ export interface MissedCallEvent {
   at: string; // ISO 8601
 }
 
+// The provider read a chat on their OWN WhatsApp app. WhatsApp syncs that read
+// to the linked worker as a chats.update carrying unreadCount 0; the worker
+// resolves the chat's jid to a known posé conversation and surfaces this so the
+// backend can clear that conversation's unread state (the phone -> app read
+// sync, the mirror of posé's own mark-read going app -> phone). No read receipt
+// is sent back - the phone already read it, so this direction is one-way.
+export interface ConversationReadEvent {
+  tenantId: string;
+  conversationId: string;
+}
+
 export interface InboundMessage {
   tenantId: string;
   // For a reaction this is the TARGET message being reacted to
@@ -137,6 +148,11 @@ export interface Transport {
   onMessageStatusUpdate(handler: (update: MessageStatusUpdate) => Promise<void>): void;
   // Missed/declined inbound calls.
   onMissedCall(handler: (event: MissedCallEvent) => Promise<void>): void;
+  // A chat the provider read on their OWN phone (Baileys chats.update with
+  // unreadCount 0), already resolved to a known posé conversation - clears the
+  // app's unread badge. Only fires for chats posé knows; unknown/group/status
+  // jids are dropped before the handler runs.
+  onConversationReadOnPhone(handler: (event: ConversationReadEvent) => Promise<void>): void;
   // QR linking inherently needs a second screen (something displays
   // the code while the phone's WhatsApp scans it) - requestPairingCode
   // is WhatsApp's own "Link with phone number" alternative: a short
