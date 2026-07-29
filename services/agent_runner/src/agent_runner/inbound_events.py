@@ -18,6 +18,11 @@ directly (SPEC.md section 8.2), so it hands these to agent_runner:
   'provider' with NO AI reply. posé's own sends are also fromMe and echo
   back on this path, so they are deduped (see record_owner_sent_message).
 
+- **Read sync** (`type='read_sync'`): the owner READ a chat on their own
+  WhatsApp, which WhatsApp synced to the linked worker (chats.update,
+  unreadCount 0). We clear that conversation's unread state - the mirror of
+  posé's own mark-read going the other way (see clear_conversation_unread).
+
 All assume the caller already holds tenant_scope(conn, tenant_id), like
 the rest of the inbound path.
 """
@@ -100,6 +105,33 @@ def record_missed_call(conn: psycopg.Connection, tenant_id: str, message: dict[s
         )
         return {"status": "missed_call_recorded", "conversation_id": str(conversation_id), "inserted": True}
     return {"status": "missed_call_duplicate", "conversation_id": str(conversation_id), "inserted": False}
+
+
+def clear_conversation_unread(conn: psycopg.Connection, tenant_id: str, message: dict[str, Any]) -> dict[str, Any]:
+    """Phone -> app read sync: the owner read this chat on their own WhatsApp
+    (Baileys chats.update, unreadCount 0), so clear posé's unread state for the
+    conversation the worker already resolved from the chat jid.
+
+    Zeroes unread_count AND clears the manual unread_marked flag, so neither the
+    count badge nor the mark-unread dot lingers after the owner has plainly seen
+    the chat (the app derives "unread" from unread_count > 0 OR unread_marked).
+
+    One-way and idempotent: this never sends an outbound read receipt (the phone
+    already read it - the opposite direction from handle_mark_read_request, which
+    goes app -> phone), and the WHERE guard makes clearing an already-read
+    conversation a true no-op that reports cleared=False (so the caller skips a
+    pointless live-refresh notification). A conversation_id the row does not match
+    (unknown/other tenant) simply clears nothing.
+    """
+    conversation_id = message["conversation_id"]
+    updated = conn.execute(
+        "UPDATE conversations SET unread_count = 0, unread_marked = false "
+        "WHERE tenant_id = %s AND id = %s AND (unread_count <> 0 OR unread_marked)",
+        (tenant_id, conversation_id),
+    )
+    if updated.rowcount > 0:
+        return {"status": "unread_cleared", "conversation_id": str(conversation_id), "cleared": True}
+    return {"status": "unread_already_clear", "conversation_id": str(conversation_id), "cleared": False}
 
 
 def record_owner_sent_message(conn: psycopg.Connection, tenant_id: str, message: dict[str, Any]) -> dict[str, Any]:
