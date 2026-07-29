@@ -560,6 +560,98 @@ Resources:
       # §11.4: "a dead sweeper silently freezes every booking transition"
 
   # ---------------------------------------------------------------
+  # worker-supervisor (§15 Phase 4)
+  # Relaunches a Baileys worker Fargate task that dies UNEXPECTEDLY so a
+  # linked tenant's WhatsApp stays "always available". Same launch shape as
+  # the API's wa-session/link (ecs:RunTask into WorkerCluster); it only
+  # RunTasks and reads wa_sessions - never Bedrock, never StopTask (the
+  # dead task is already STOPPED). The relaunch/skip policy (deliberate
+  # stop, superseded task, crash-loop) lives in services/worker_supervisor.
+  # ---------------------------------------------------------------
+  WorkerSupervisorFunction:
+    Type: AWS::Serverless::Function
+    # See AgentRunnerFunction above for why this is a container image.
+    Metadata:
+      Dockerfile: Dockerfile.worker-supervisor
+      DockerContext: ../../services
+      DockerTag: latest
+    Properties:
+      FunctionName: !Sub rdv-worker-supervisor-${Env}
+      PackageType: Image
+      Environment:
+        Variables:
+          # The same worker-launch config the API uses (ApiFunction below):
+          # a supervisor relaunch must be indistinguishable from an API one.
+          WORKER_CLUSTER_ARN: !GetAtt WorkerCluster.Arn
+          WORKER_TASK_DEFINITION_ARN: !Ref WorkerTaskDefinition
+          WORKER_CONTAINER_NAME: baileys-worker
+          WORKER_SUBNET_IDS: !Join [',', !Ref LambdaSubnetIds]
+          WORKER_SECURITY_GROUP_IDS: !Join [',', !Ref LambdaSecurityGroupIds]
+      Events:
+        WorkerStopped:
+          Type: EventBridgeRule
+          Properties:
+            # Only STOPPED tasks of THIS stack's worker family in THIS
+            # cluster. `group` is the task-definition Family (see
+            # WorkerTaskDefinition.Family = rdv-baileys-worker-${Env}), the
+            # exact string RunTask launches from, so unrelated tasks that
+            # ever share the cluster never trigger a relaunch.
+            Pattern:
+              source:
+                - aws.ecs
+              detail-type:
+                - ECS Task State Change
+              detail:
+                clusterArn:
+                  - !GetAtt WorkerCluster.Arn
+                lastStatus:
+                  - STOPPED
+                group:
+                  - !Sub family:rdv-baileys-worker-${Env}
+      Policies:
+        - Statement:
+            - Sid: SsmRead
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/app/${Env}/*
+            # §15 Phase 4 auto-relaunch: launch one replacement worker for a
+            # tenant whose current task died unexpectedly - the same
+            # ecs:RunTask the API's wa-session/link makes. PassRole is
+            # required because RunTask hands the task both an execution role
+            # and a task role. No StopTask (the supervisor only launches)
+            # and no Bedrock (§11.5), ever.
+            - Sid: LaunchWorkerTask
+              Effect: Allow
+              Action: ecs:RunTask
+              Resource: !Ref WorkerTaskDefinition
+            - Sid: PassWorkerRoles
+              Effect: Allow
+              Action: iam:PassRole
+              Resource:
+                - !GetAtt WorkerExecutionRole.Arn
+                - !GetAtt WorkerTaskRole.Arn
+        - VPCAccessPolicy: {}
+
+  WorkerSupervisorErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub rdv-worker-supervisor-errors-${Env}
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WorkerSupervisorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref OpsAlertsTopic]
+      TreatMissingData: notBreaching
+      # A dead supervisor means a crashed worker stays dead: the tenant's
+      # WhatsApp silently goes offline until someone re-links by hand.
+
+  # ---------------------------------------------------------------
   # notifier (§13, §11.2, §11.5)
   # ---------------------------------------------------------------
   NotifierFunction:
