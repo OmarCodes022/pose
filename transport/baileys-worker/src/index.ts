@@ -319,22 +319,6 @@ export type DisconnectAction = 'stop-logged-out' | 'reconnect-resume' | 'reconne
 // socket to restart so it can reconnect as the now-linked session.
 export const DISCONNECT_RESTART_REQUIRED = 515;
 
-// The status we PERSIST and BROADCAST to the app for a close, which is
-// not always the raw Baileys state. Baileys reports any 401 close as
-// 'banned', but a 401 is only a genuine ban if the device had actually
-// linked (same wasLinked fact classifyDisconnect uses). A pre-link 401 -
-// Baileys' passive-login retry on the dead half-registered creds of a
-// pairing/QR code that expired unused - is NOT a ban and must report
-// 'disconnected', or the app shows "Banned" (and "WhatsApp unlinked this
-// device") for a number that was never linked. Gating this here, at the
-// point of persistence, also means the wrong value is never written even
-// briefly, so an interrupted/superseded worker cannot leave the row stuck
-// at a false 'banned'.
-export function reportedConnectionState(state: ConnectionState, wasLinked: boolean): ConnectionState {
-  if (state === 'banned' && !wasLinked) return 'disconnected';
-  return state;
-}
-
 export function classifyDisconnect(outcome: ConnectionState, wasLinked: boolean, restartRequired = false): DisconnectAction {
   // A restartRequired (515) close means pairing/registration just
   // succeeded - the creds are now valid and the only correct move is to
@@ -389,6 +373,32 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// This task's own ECS task ARN, from the task metadata endpoint Fargate
+// injects (ECS_CONTAINER_METADATA_URI_V4). It keys the session-write
+// fence in EncryptedPgSessionRepository: only the task recorded in
+// wa_sessions.worker_task_id may write the row, so a superseded-but-
+// still-running worker (or an untracked ghost task) can no longer
+// resurrect wiped creds or thrash the status. WORKER_TASK_ARN is a
+// local/test override; outside ECS with no override the fence is off,
+// preserving the historical single-process behaviour.
+export async function fetchOwnTaskArn(
+  log: { warn: (msg: string, fields?: Record<string, unknown>) => void },
+  fetchImpl: typeof fetch = fetch,
+  metadataUri: string | undefined = process.env.ECS_CONTAINER_METADATA_URI_V4,
+): Promise<string | undefined> {
+  if (!metadataUri) return process.env.WORKER_TASK_ARN || undefined;
+  try {
+    const response = await fetchImpl(`${metadataUri}/task`);
+    const body = (await response.json()) as { TaskARN?: string };
+    if (body.TaskARN) return body.TaskARN;
+    log.warn('ECS task metadata carried no TaskARN; session writes are unfenced');
+    return undefined;
+  } catch (error) {
+    log.warn('could not fetch ECS task metadata; session writes are unfenced', { error });
+    return undefined;
+  }
+}
+
 async function main(log: Logger): Promise<void> {
   const tenantId = requireEnv('TENANT_ID');
   const databaseUrl = requireEnv('DATABASE_URL');
@@ -404,7 +414,8 @@ async function main(log: Logger): Promise<void> {
   const pairingPhoneNumber = process.env.PAIRING_PHONE_NUMBER;
 
   log = log.child({ tenant_id: tenantId });
-  log.info('worker starting', { mode: pairingPhoneNumber ? 'pairing-code' : 'qr' });
+  const ownTaskArn = await fetchOwnTaskArn(log);
+  log.info('worker starting', { mode: pairingPhoneNumber ? 'pairing-code' : 'qr', task_arn: ownTaskArn });
 
   // node-postgres does not negotiate TLS on its own the way psycopg
   // does - RDS rejects unencrypted connections outright ("no pg_hba.conf
@@ -421,8 +432,20 @@ async function main(log: Logger): Promise<void> {
   await pool.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
 
   const kms = new AwsKmsClient(new KMSClient({}), kmsKeyId);
-  const sessions = new EncryptedPgSessionRepository(pool, kms);
+  const sessions = new EncryptedPgSessionRepository(pool, kms, ownTaskArn);
   const directory = new PgConversationDirectory(pool);
+
+  // A fenced-out session write means wa_sessions no longer records this
+  // task as the tenant's worker: a newer link, or a disconnect, has
+  // superseded this process while ECS's StopTask is still in flight (or
+  // never came, for an untracked task). Continuing would only fight the
+  // successor over the same WhatsApp account, so exit immediately - the
+  // supervisor skips superseded tasks, and the successor owns the row.
+  const exitIfSuperseded = (accepted: boolean, context: string): void => {
+    if (accepted) return;
+    log.warn('superseded: wa_sessions row is owned by another task; exiting', { context });
+    process.exit(0);
+  };
   const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl, notifQueueUrl);
   const mediaStore = new S3MediaStore(new S3Client({}), mediaBucketName);
 
@@ -473,6 +496,21 @@ async function main(log: Logger): Promise<void> {
   // rejects the handshake with 405 as soon as it bumps the protocol.
   const waVersion = await fetchWaVersion(log);
 
+  // Persists status + publishes session_disconnected pushes. Called for
+  // 'linked'/'connecting' as they happen, but for closes ONLY once the
+  // outcome is TERMINAL (give-up below): a close the loop is about to
+  // retry is not a state the provider can act on, and persisting it was
+  // exactly what let a transient blip mid-pairing flip the row to
+  // 'disconnected', freeze the app's poll on a dead screen, and spam a
+  // push per reconnect cycle.
+  const connectionStatus = makeConnectionStatusHandler(
+    async (t, status) => {
+      exitIfSuperseded(await sessions.updateStatus(t, status), 'persist status');
+    },
+    (notifEvent) => queue.publishNotifEvent(notifEvent),
+    tenantId,
+  );
+
   let reconnectAttempts = 0;
   // eslint-disable-next-line no-constant-condition
   while (true) {
@@ -492,9 +530,10 @@ async function main(log: Logger): Promise<void> {
         // Persist credentials only - never force status here. Status is
         // driven solely by connection events below, so a creds.update
         // during pairing no longer prematurely flips the session to
-        // 'linked' and hides the pairing code from the provider.
+        // 'linked' and hides the pairing code from the provider. A
+        // fenced-out save means another task took the row: stop running.
         async (state) => {
-          await sessions.saveAuthState(tenantId, state);
+          exitIfSuperseded(await sessions.saveAuthState(tenantId, state), 'persist auth state');
         },
         (context, error) => log.error(`transport callback failed: ${context}`, { error }),
         // Non-error observability (reaction sends/removals land here) so the
@@ -511,35 +550,32 @@ async function main(log: Logger): Promise<void> {
       // the same inbound queue, tagged read_sync, to clear posé's unread badge.
       transport.onConversationReadOnPhone(makeReadSyncForwarder((envelope) => queue.publishInbound(envelope), tenantId));
       transport.onConnectionEvent(async (event) => {
+        // A close is resolved to the reconnect loop and NOT persisted
+        // here: the loop decides whether it is a retry (no status write -
+        // the row keeps its honest 'connecting'/'linked') or terminal
+        // (give-up / logout below, which do persist + notify). Persisting
+        // every close was the transient-'disconnected' bug: the app's
+        // poll caught a snapshot mid-retry, froze on the disconnected
+        // screen, and the pairing code that arrived seconds later was
+        // never seen. Resolving from the RAW event with no await ahead of
+        // it also keeps the old guarantee: a DB/SQS blip during the same
+        // network failure that dropped the socket can never block the
+        // reconnect itself.
+        if (event.state === 'disconnected' || event.state === 'banned') {
+          log.warn('connection ended', { state: event.state, status_code: event.statusCode });
+          resolveConnection({ state: event.state, statusCode: event.statusCode });
+          return;
+        }
         if (event.state === 'linked') {
           everOpened = true;
           log.info('session linked');
         } else if (event.state === 'connecting') {
           log.info('connecting to WhatsApp');
         }
-        // Unblock the reconnect loop from the RAW event first, before any
-        // awaited DB/SQS write. A status-write failure is most likely
-        // exactly during a disconnect (same network blip that dropped the
-        // socket), and if that await threw before we resolved, the
-        // reconnect would never fire - reviving the silent-death bug
-        // (process alive, no reconnect, status frozen at 'linked').
-        if (event.state === 'disconnected' || event.state === 'banned') {
-          log.warn('connection ended', { state: event.state, status_code: event.statusCode });
-          resolveConnection({ state: event.state, statusCode: event.statusCode });
-        }
         try {
-          // Downgrade a pre-link 401 ('banned' with nothing ever linked)
-          // to 'disconnected' before it is persisted/broadcast, so the app
-          // never shows a false ban for a number that was only mid-linking.
-          const wasLinkedNow = everOpened || authState.creds.registered;
-          const reportedState = reportedConnectionState(event.state, wasLinkedNow);
-          await makeConnectionStatusHandler(
-            (t, status) => sessions.updateStatus(t, status),
-            (notifEvent) => queue.publishNotifEvent(notifEvent),
-            tenantId,
-          )({ ...event, state: reportedState });
+          await connectionStatus(event);
         } catch (error) {
-          log.error('failed to persist connection status (reconnect still proceeds)', { error });
+          log.error('failed to persist connection status (session still proceeds)', { error });
         }
       });
       // Pairing mode (a phone number was supplied against an
@@ -552,7 +588,9 @@ async function main(log: Logger): Promise<void> {
       // yet, and that rejection previously crashed the whole worker.
       if (pairingPhoneNumber && !authState.creds.registered) {
         const handlePairingCode = makePairingCodeHandler(
-          (t, code) => sessions.updatePairingCode(t, code),
+          async (t, code) => {
+            exitIfSuperseded(await sessions.updatePairingCode(t, code), 'persist pairing code');
+          },
           (notifEvent) => queue.publishNotifEvent(notifEvent),
           tenantId,
         );
@@ -572,7 +610,13 @@ async function main(log: Logger): Promise<void> {
         });
       } else {
         transport.onQrCode(
-          makeQrCodeHandler((t, qr) => sessions.updateQrCode(t, qr), (qrEvent) => queue.publishNotifEvent(qrEvent), tenantId),
+          makeQrCodeHandler(
+            async (t, qr) => {
+              exitIfSuperseded(await sessions.updateQrCode(t, qr), 'persist qr code');
+            },
+            (qrEvent) => queue.publishNotifEvent(qrEvent),
+            tenantId,
+          ),
         );
       }
     });
@@ -589,12 +633,20 @@ async function main(log: Logger): Promise<void> {
 
     if (action === 'stop-logged-out') {
       // A genuine logout of a device that WAS linked. Creds are dead;
-      // wipe them and stop. Re-linking is a new, provider-initiated action.
+      // wipe them and stop (clearAuthState also writes status 'banned').
+      // Re-linking is a new, provider-initiated action. This is a
+      // terminal outcome, so THIS is where the provider is notified -
+      // per-close notifications are gone with per-close persists.
       log.warn('session logged out by WhatsApp; clearing credentials and stopping');
       try {
         await sessions.clearAuthState(tenantId);
       } catch (error) {
         log.error('failed to clear dead credentials', { error });
+      }
+      try {
+        await queue.publishNotifEvent({ tenant_id: tenantId, event: 'session_disconnected', payload: { status: 'banned' } });
+      } catch (error) {
+        log.error('failed to publish session_disconnected', { error });
       }
       break;
     }
@@ -613,11 +665,12 @@ async function main(log: Logger): Promise<void> {
     const registered = authState.creds.registered;
     if (shouldGiveUp(registered, reconnectAttempts)) {
       log.error('giving up after max reconnect attempts; marking session disconnected', { attempts: reconnectAttempts });
-      // Write the disconnected state (and clear the now-dead pairing/QR
-      // code) before exiting - otherwise the row stays frozen at
-      // 'connecting' with a long-expired code the app shows as fresh.
+      // The one non-logout close that IS terminal: persist 'disconnected'
+      // (clearing the now-dead pairing/QR code) and notify the provider -
+      // otherwise the row stays frozen at 'connecting' with a long-expired
+      // code the app shows as fresh.
       try {
-        await sessions.updateStatus(tenantId, 'disconnected');
+        await connectionStatus({ tenantId, state: 'disconnected', at: new Date().toISOString() });
       } catch (error) {
         log.error('failed to mark session disconnected after giving up', { error });
       }
@@ -646,7 +699,7 @@ async function main(log: Logger): Promise<void> {
       // too (status stays 'connecting' - saveAuthState never flips it).
       authState = { creds: initAuthCreds(), keys: {} };
       try {
-        await sessions.saveAuthState(tenantId, authState);
+        exitIfSuperseded(await sessions.saveAuthState(tenantId, authState), 'persist fresh pre-link credentials');
       } catch (error) {
         log.error('failed to persist fresh pre-link credentials', { error });
       }
@@ -668,6 +721,17 @@ if (process.env.RUN_BAILEYS_WORKER === 'true') {
   process.on('unhandledRejection', (reason) => {
     rootLog.error('unhandled rejection (kept alive)', { error: reason });
   });
+  // Exit the moment ECS asks us to stop. Every second a superseded
+  // worker lingers after StopTask is a second it can still fight its
+  // successor over the WhatsApp socket (live evidence: a stopped task
+  // survived 68s and kept re-persisting creds the API had just wiped).
+  // No DB writes on the way out - the successor owns the row.
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      rootLog.info('stop signal received; exiting', { signal });
+      process.exit(0);
+    });
+  }
   main(rootLog)
     .then(() => {
       // The connect/reconnect loop ended for good (banned, or max

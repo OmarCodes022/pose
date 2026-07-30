@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyDisconnect,
   computeBackoffMs,
+  fetchOwnTaskArn,
   makeConnectionStatusHandler,
   makeInboundForwarder,
   makeMessageStatusHandler,
@@ -12,7 +13,6 @@ import {
   makeReadSyncForwarder,
   MAX_RECONNECT_ATTEMPTS,
   shouldGiveUp,
-  reportedConnectionState,
   shouldReconnect,
 } from './index.js';
 import type { InboundEnvelope, MessageStatusEnvelope, NotifEventEnvelope, OutboundEnvelope, ReadSyncEnvelope, SendResultEnvelope } from './queue.js';
@@ -299,22 +299,41 @@ describe('classifyDisconnect', () => {
   });
 });
 
-describe('reportedConnectionState', () => {
-  it('downgrades a pre-link 401 (banned, never linked) to disconnected', () => {
-    // The false-ban bug: a number only ever mid-linking hits a pre-link
-    // 401 that Baileys reports as 'banned'. It must be reported to the app
-    // as 'disconnected', not "Banned / WhatsApp unlinked this device".
-    expect(reportedConnectionState('banned', false)).toBe('disconnected');
+describe('fetchOwnTaskArn', () => {
+  const silent = { warn: () => {} };
+
+  it('resolves the TaskARN from the ECS task metadata endpoint', async () => {
+    const fetched: string[] = [];
+    const fakeFetch = (async (url: string) => {
+      fetched.push(url);
+      return { json: async () => ({ TaskARN: 'arn:aws:ecs:eu-west-1:1:task/c/abc' }) };
+    }) as unknown as typeof fetch;
+    await expect(fetchOwnTaskArn(silent, fakeFetch, 'http://169.254.170.2/v4/x')).resolves.toBe('arn:aws:ecs:eu-west-1:1:task/c/abc');
+    expect(fetched).toEqual(['http://169.254.170.2/v4/x/task']);
   });
 
-  it('keeps a genuine post-link 401 (banned after the device linked) as banned', () => {
-    expect(reportedConnectionState('banned', true)).toBe('banned');
+  it('returns undefined (unfenced) when the metadata fetch fails, rather than crashing the worker', async () => {
+    const warned: string[] = [];
+    const log = { warn: (msg: string) => warned.push(msg) };
+    const fakeFetch = (async () => {
+      throw new Error('metadata unreachable');
+    }) as unknown as typeof fetch;
+    await expect(fetchOwnTaskArn(log, fakeFetch, 'http://169.254.170.2/v4/x')).resolves.toBeUndefined();
+    expect(warned).toHaveLength(1);
   });
 
-  it('passes ordinary states through unchanged regardless of wasLinked', () => {
-    expect(reportedConnectionState('disconnected', false)).toBe('disconnected');
-    expect(reportedConnectionState('linked', false)).toBe('linked');
-    expect(reportedConnectionState('connecting', true)).toBe('connecting');
+  it('returns undefined outside ECS with no override env', async () => {
+    delete process.env.WORKER_TASK_ARN;
+    await expect(fetchOwnTaskArn(silent, undefined as never, undefined)).resolves.toBeUndefined();
+  });
+
+  it('honours the WORKER_TASK_ARN override outside ECS', async () => {
+    process.env.WORKER_TASK_ARN = 'arn:override';
+    try {
+      await expect(fetchOwnTaskArn(silent, undefined as never, undefined)).resolves.toBe('arn:override');
+    } finally {
+      delete process.env.WORKER_TASK_ARN;
+    }
   });
 });
 
