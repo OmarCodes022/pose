@@ -2,11 +2,17 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
+import { fetchWaSessionStatus, requestWaSessionLink, unlinkWaSession } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { ApiError } from '../api/client';
 import type { SettingsStackParamList } from '../navigation/types';
-import { PAIRING_CODE_TTL_SECONDS, WhatsAppStatusScreen } from './WhatsAppStatusScreen';
+import {
+  CONNECTING_POLL_MS,
+  IDLE_POLL_MS,
+  PAIRING_CODE_TTL_SECONDS,
+  waSessionPollInterval,
+  WhatsAppStatusScreen,
+} from './WhatsAppStatusScreen';
 
 jest.mock('../api/useApiClient');
 jest.mock('../api/waSession');
@@ -131,9 +137,33 @@ describe('WhatsAppStatusScreen', () => {
     await waitFor(() => expect(screen.getByText('Waiting for a code...')).toBeTruthy());
   });
 
-  it('renders the "Scan to link" QR view once one is available while connecting', async () => {
+  it('titles the connecting view "Link with a code" and shows the number the code is for', async () => {
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
-      phone_number: null,
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
+    });
+
+    await renderWhatsAppStatus();
+
+    // Retitled off the dead QR "Scan to link" copy...
+    await waitFor(() => expect(screen.getByText('Link with a code')).toBeTruthy());
+    expect(screen.queryByText('Scan to link')).toBeNull();
+    // ...the pairing-code breadcrumb, not the QR one...
+    expect(screen.getByText('WhatsApp → Linked devices → Link with phone number instead')).toBeTruthy();
+    // ...and the number the code is for.
+    expect(screen.getByText('Code for +33600000001')).toBeTruthy();
+    // The header back arrow exits now - no "Save" button on this view.
+    expect(screen.queryByText('Save')).toBeNull();
+  });
+
+  it('ignores qr_code entirely (QR is dead) and shows the waiting spinner instead of a QR', async () => {
+    // Only a qr_code is present - the old view would render a QR. Now it is
+    // ignored and the view waits for a pairing code, never a QR surface.
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
       status: 'connecting',
       last_seen_at: null,
       qr_code: 'raw-qr-string',
@@ -142,9 +172,10 @@ describe('WhatsAppStatusScreen', () => {
 
     await renderWhatsAppStatus();
 
-    await waitFor(() => expect(screen.getByText('Scan to link')).toBeTruthy());
-    expect(screen.getByText('WhatsApp → Linked devices → Link a device')).toBeTruthy();
-    expect(screen.queryByText('Waiting for a code...')).toBeNull();
+    await waitFor(() => expect(screen.getByText('Link with a code')).toBeTruthy());
+    expect(screen.getByText('Waiting for a code...')).toBeTruthy();
+    // No pairing code was produced, so no code card either.
+    expect(screen.queryByText('Link with a code instead')).toBeNull();
   });
 
   it('renders the pairing code with the "Link with a code instead" label while connecting', async () => {
@@ -158,13 +189,13 @@ describe('WhatsAppStatusScreen', () => {
 
     await renderWhatsAppStatus();
 
-    await waitFor(() => expect(screen.getByText('Scan to link')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Link with a code')).toBeTruthy());
     expect(screen.getByText('Link with a code instead')).toBeTruthy();
     expect(screen.getByText('ABCD1234')).toBeTruthy();
     expect(screen.queryByText('Waiting for a code...')).toBeNull();
   });
 
-  it('shows both the QR and the pairing code together when both are present', async () => {
+  it('renders only the pairing code, never a QR, when a qr_code is also present', async () => {
     (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
       phone_number: null,
       status: 'connecting',
@@ -175,10 +206,31 @@ describe('WhatsAppStatusScreen', () => {
 
     await renderWhatsAppStatus();
 
-    await waitFor(() => expect(screen.getByText('Scan to link')).toBeTruthy());
-    // The design lays out the QR with the code card below it.
+    await waitFor(() => expect(screen.getByText('Link with a code')).toBeTruthy());
+    // The typed code is the only surface; the qr_code is dropped on the floor.
     expect(screen.getByText('Link with a code instead')).toBeTruthy();
     expect(screen.getByText('ABCD1234')).toBeTruthy();
+    expect(screen.queryByText('Waiting for a code...')).toBeNull();
+  });
+
+  it('cancels an in-flight pairing attempt via unlinkWaSession', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'connecting',
+      last_seen_at: null,
+      qr_code: null,
+      pairing_code: 'ABCD1234', pairing_code_created_at: null,
+    });
+    (unlinkWaSession as jest.Mock).mockResolvedValue(undefined);
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Cancel')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Cancel'));
+    });
+
+    await waitFor(() => expect(unlinkWaSession).toHaveBeenCalled());
   });
 
   it('shows an expiry countdown alongside the pairing code', async () => {
@@ -326,5 +378,131 @@ describe('WhatsAppStatusScreen', () => {
     await waitFor(() =>
       expect(screen.getByText('A link attempt is already in progress. Wait a few seconds and try again.')).toBeTruthy(),
     );
+  });
+
+  it('reveals an editable, prefilled number field when Re-link device is tapped', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'linked',
+      last_seen_at: '2026-01-01T10:00:00Z',
+      qr_code: null,
+      pairing_code: null, pairing_code_created_at: null,
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Re-link device')).toBeTruthy());
+    // No editable field until Re-link is tapped.
+    expect(screen.queryByDisplayValue('+33600000001')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Re-link device'));
+    });
+
+    // The field is revealed, prefilled with the current number, with a Link CTA.
+    expect(screen.getByDisplayValue('+33600000001')).toBeTruthy();
+    expect(screen.getByText('Link WhatsApp')).toBeTruthy();
+    expect(screen.queryByText('Re-link device')).toBeNull();
+  });
+
+  it('re-links with a CHANGED number (the main bug: you can now edit it)', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'linked',
+      last_seen_at: '2026-01-01T10:00:00Z',
+      qr_code: null,
+      pairing_code: null, pairing_code_created_at: null,
+    });
+    (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Re-link device')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Re-link device'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByDisplayValue('+33600000001'), '+33600000009');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Link WhatsApp'));
+    });
+
+    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), '+33600000009'));
+  });
+
+  it('disconnects a linked session via unlinkWaSession', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'linked',
+      last_seen_at: '2026-01-01T10:00:00Z',
+      qr_code: null,
+      pairing_code: null, pairing_code_created_at: null,
+    });
+    (unlinkWaSession as jest.Mock).mockResolvedValue(undefined);
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Disconnect')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Disconnect'));
+    });
+
+    await waitFor(() => expect(unlinkWaSession).toHaveBeenCalled());
+  });
+
+  it('shows an editable, prefilled number field on the disconnected view', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'disconnected',
+      last_seen_at: '2026-01-01T10:00:00Z',
+      qr_code: null,
+      pairing_code: null, pairing_code_created_at: null,
+    });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Disconnected')).toBeTruthy());
+    // The number is editable (prefilled) directly, and Reconnect is shown.
+    expect(screen.getByDisplayValue('+33600000001')).toBeTruthy();
+    expect(screen.getByText('Reconnect')).toBeTruthy();
+  });
+
+  it('reconnects with a CHANGED number from the disconnected view', async () => {
+    (fetchWaSessionStatus as jest.Mock).mockResolvedValue({
+      phone_number: '+33600000001',
+      status: 'disconnected',
+      last_seen_at: '2026-01-01T10:00:00Z',
+      qr_code: null,
+      pairing_code: null, pairing_code_created_at: null,
+    });
+    (requestWaSessionLink as jest.Mock).mockResolvedValue({ status: 'launching' });
+
+    await renderWhatsAppStatus();
+
+    await waitFor(() => expect(screen.getByText('Reconnect')).toBeTruthy());
+    await act(async () => {
+      fireEvent.changeText(screen.getByDisplayValue('+33600000001'), '+33600000007');
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Reconnect'));
+    });
+
+    await waitFor(() => expect(requestWaSessionLink).toHaveBeenCalledWith(expect.anything(), '+33600000007'));
+  });
+});
+
+describe('waSessionPollInterval', () => {
+  it('polls fast while connecting (a code can appear at any moment)', () => {
+    expect(waSessionPollInterval('connecting')).toBe(CONNECTING_POLL_MS);
+  });
+
+  it('keeps a slow heartbeat in every other state instead of stopping', () => {
+    // The freeze bug: polling stopped entirely outside 'connecting', so one
+    // transient 'disconnected' snapshot mid-pairing left the screen dead on
+    // it forever - the code minted seconds later was never fetched.
+    for (const status of ['linked', 'disconnected', 'banned', null, undefined]) {
+      expect(waSessionPollInterval(status)).toBe(IDLE_POLL_MS);
+    }
   });
 });
