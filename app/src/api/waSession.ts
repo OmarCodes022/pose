@@ -27,3 +27,10 @@ export async function fetchWaSessionStatus(client: ApiClient): Promise<WaSession
 export async function requestWaSessionLink(client: ApiClient, phoneNumber?: string): Promise<{ status: string }> {
   return client.post<{ status: string }>('/wa-session/link', phoneNumber ? { phone_number: phoneNumber } : {});
 }
+
+// Tears the session down: stops the worker and clears the stored link, so
+// the screen leaves 'linked'/'connecting'. Used by both Disconnect (on a
+// live session) and Cancel (aborting an in-flight pairing attempt).
+export async function unlinkWaSession(client: ApiClient): Promise<void> {
+  return client.delete('/wa-session');
+}
