@@ -32,9 +32,14 @@ logger = logging.getLogger(__name__)
 
 # (tenant_id, phone_number or None) -> the launched task's ARN
 WorkerLauncher = Callable[[str, str | None], str]
-# (task_arn) -> None. Stops a running worker task; a no-op if it is
-# already gone, so callers never have to check first.
-WorkerStopper = Callable[[str], None]
+# (tenant_id, recorded_task_arn or None) -> None. Stops EVERY live worker
+# task belonging to the tenant: the recorded ARN plus any stray/ghost task
+# discovered in the cluster (a manual relaunch the row never recorded, or
+# a task whose recorded ARN was overwritten before it died). Stopping only
+# the recorded task is what left an untracked ghost fighting every
+# subsequent link over the same WhatsApp account. A no-op when nothing is
+# running, so callers never have to check first.
+WorkerStopper = Callable[[str, str | None], None]
 
 # WhatsApp numbers are E.164: a leading + then 7-15 digits, first digit
 # non-zero. Validated before launching a worker so a typo never spins up
@@ -123,40 +128,41 @@ def handle_create_wa_session_link_request(
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
 
         row = conn.execute(
-            "SELECT worker_task_id, status, EXTRACT(EPOCH FROM (now() - link_launched_at)) "
+            "SELECT worker_task_id, EXTRACT(EPOCH FROM (now() - link_launched_at)), phone_number "
             "FROM wa_sessions WHERE tenant_id = %s",
             (tenant_id,),
         ).fetchone()
         existing_task = row[0] if row else None
-        status = row[1] if row else None
+        existing_phone = row[2] if row else None
         # Seconds since the last worker LAUNCH - not since the last row
         # write. The worker rewrites the row on every creds.update, so
         # keying the cooldown off updated_at kept it perpetually hot and
         # silently 429'd every legitimate retry (the "same code forever"
         # bug). link_launched_at only moves when we actually launch.
-        seconds_since_launch = row[2] if row else None
+        seconds_since_launch = row[1] if row else None
 
-        # A link was launched moments ago and is still connecting: reject
-        # rather than relaunching, which would invalidate the in-flight
-        # code and risk flagging the number. The app surfaces this
-        # message and lets the current attempt finish.
-        if (
-            status == "connecting"
-            and seconds_since_launch is not None
-            and seconds_since_launch < LINK_COOLDOWN_SECONDS
-        ):
+        # A worker was launched moments ago: reject rather than
+        # relaunching, which would invalidate the in-flight code and risk
+        # flagging the number. Deliberately NOT gated on the status
+        # snapshot (it used to require 'connecting'): while overlapping
+        # workers fight, status thrashes linked/disconnected, which let a
+        # triple-tap launch three workers in 22 seconds right through the
+        # old check. The app surfaces this message and lets the current
+        # attempt finish; an explicit Cancel clears link_launched_at, so a
+        # cancel-then-relink is never blocked.
+        if seconds_since_launch is not None and seconds_since_launch < LINK_COOLDOWN_SECONDS:
             logger.info("wa-session link rejected (already in progress) tenant=%s", tenant_id)
             return _error(429, "A link attempt is already in progress. Wait a few seconds and try again.")
 
-        # Stop the previous worker before launching a new one, so a
-        # tenant only ever has a single live worker. Best-effort: a task
-        # that already exited (banned/timed-out) still leaves StopTask a
-        # success, and a genuine failure here must not block the relaunch.
-        if existing_task:
-            try:
-                stop_worker(existing_task)
-            except Exception:  # noqa: BLE001 - deliberately non-fatal
-                logger.warning("failed to stop previous worker %s (continuing)", existing_task, exc_info=True)
+        # Stop every live worker for this tenant (the recorded one plus
+        # any untracked stray) before launching a new one, so a tenant
+        # only ever has a single live worker. Best-effort: a task that
+        # already exited still leaves StopTask a success, and a genuine
+        # failure here must not block the relaunch.
+        try:
+            stop_worker(tenant_id, existing_task)
+        except Exception:  # noqa: BLE001 - deliberately non-fatal
+            logger.warning("failed to stop previous worker(s) for %s (continuing)", tenant_id, exc_info=True)
 
         try:
             task_arn = launch_worker(tenant_id, phone_number)
@@ -178,5 +184,73 @@ def handle_create_wa_session_link_request(
             (tenant_id, task_arn, phone_number, task_arn, phone_number),
         )
 
+        # A relink to a DIFFERENT number must not resume the OLD session's
+        # creds. Without this the freshly launched worker reloads the previous
+        # registration (the worker only enters pairing mode against an
+        # UNREGISTERED auth state), never requests a pairing code for the new
+        # number, and reports 'linked' for what is really the old number - the
+        # "no code, then falsely connected" bug. Wiping auth_state_enc forces a
+        # fresh, unregistered pairing for the new number. The worker boots
+        # seconds later, well after this commit, so it never loads pre-wipe.
+        # Same-number relinks keep their creds and resume as before.
+        if phone_number is not None and existing_phone is not None and phone_number != existing_phone:
+            conn.execute("UPDATE wa_sessions SET auth_state_enc = NULL WHERE tenant_id = %s", (tenant_id,))
+
     logger.info("wa-session link launched tenant=%s task=%s", tenant_id, task_arn)
     return {"statusCode": 202, "body": json.dumps({"status": "launching"})}
+
+
+def handle_delete_wa_session_request(
+    conn: psycopg.Connection, stop_worker: WorkerStopper, event: dict[str, Any]
+) -> dict[str, Any]:
+    """Provider-initiated WhatsApp disconnect (the counterpart to the
+    worker's own WhatsApp-initiated logout). Fully unlinks the tenant's
+    session with no worker code change: stop the running worker task AND
+    wipe the stored Baileys creds, so a lingering task can never silently
+    resume the session from persisted auth. phone_number is intentionally
+    kept so the app can prefill it when the provider re-links.
+
+    Mirrors handle_create_wa_session_link_request's auth + advisory-lock +
+    best-effort stop pattern so concurrent link/disconnect requests for the
+    same tenant serialize instead of racing the same WhatsApp account.
+    """
+    try:
+        tenant_id = authenticated_tenant_id(conn, event)
+    except RequestError as exc:
+        return _error(exc.status_code, exc.message)
+
+    with tenant_scope(conn, tenant_id):
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
+
+        row = conn.execute(
+            "SELECT worker_task_id FROM wa_sessions WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+        existing_task = row[0] if row else None
+
+        # Stop every live worker for the tenant (recorded plus strays) so
+        # none can keep the WhatsApp socket alive or re-persist creds
+        # after the wipe below. Best-effort: a task that already exited
+        # still leaves StopTask a success, and a genuine failure must not
+        # block the creds wipe that follows.
+        try:
+            stop_worker(tenant_id, existing_task)
+        except Exception:  # noqa: BLE001 - deliberately non-fatal
+            logger.warning("failed to stop worker(s) for %s during disconnect (continuing)", tenant_id, exc_info=True)
+
+        # Wipe the creds and any in-flight linking artifacts. Idempotent:
+        # a tenant that never linked has no row, so this is a clean no-op.
+        # phone_number is deliberately preserved for re-link prefill.
+        # link_launched_at is cleared so an immediate re-link after an
+        # explicit cancel is not caught by the launch cooldown. Nulling
+        # worker_task_id also fences out any still-stopping worker's
+        # late writes (the worker only writes rows recording its own ARN).
+        conn.execute(
+            "UPDATE wa_sessions SET auth_state_enc = NULL, worker_task_id = NULL, status = 'disconnected', "
+            "qr_code = NULL, pairing_code = NULL, pairing_code_created_at = NULL, link_launched_at = NULL "
+            "WHERE tenant_id = %s",
+            (tenant_id,),
+        )
+
+    logger.info("wa-session disconnected tenant=%s", tenant_id)
+    return {"statusCode": 200, "body": json.dumps({"status": "disconnected"})}

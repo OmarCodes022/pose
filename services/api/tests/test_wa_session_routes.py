@@ -4,7 +4,12 @@ import uuid
 from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
-from api.wa_session_routes import fetch_wa_session_status, handle_create_wa_session_link_request, handle_get_wa_session_request
+from api.wa_session_routes import (
+    fetch_wa_session_status,
+    handle_create_wa_session_link_request,
+    handle_delete_wa_session_request,
+    handle_get_wa_session_request,
+)
 
 
 def _seed_tenant(conn, tenant_id):
@@ -91,7 +96,7 @@ def test_handle_get_wa_session_request_rejects_unlinked_user(db_conn):
     assert result["statusCode"] == 403
 
 
-def _noop_stop(_task_arn):
+def _noop_stop(_tenant_id, _task_arn):
     pass
 
 
@@ -215,13 +220,14 @@ def test_handle_create_wa_session_link_request_stops_existing_worker_before_rela
     result = handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",
-        lambda task_arn: stopped.append(task_arn),
+        lambda t, task_arn: stopped.append((t, task_arn)),
         _link_event(cognito_sub),
     )
 
     assert result["statusCode"] == 202
-    # The previously-recorded worker is stopped before the new one is recorded.
-    assert stopped == ["arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/old-task"]
+    # The tenant's workers (recorded ARN included) are stopped before the
+    # new one is recorded.
+    assert stopped == [(str(tenant_id), "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/old-task")]
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
             "SELECT worker_task_id FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
@@ -229,7 +235,7 @@ def test_handle_create_wa_session_link_request_stops_existing_worker_before_rela
     assert row == ("arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-task",)
 
 
-def test_handle_create_wa_session_link_request_first_link_stops_nothing(db_conn):
+def test_handle_create_wa_session_link_request_first_link_sweeps_with_no_recorded_task(db_conn):
     tenant_id = uuid.uuid4()
     cognito_sub = _seed_tenant(db_conn, tenant_id)
     stopped = []
@@ -237,11 +243,13 @@ def test_handle_create_wa_session_link_request_first_link_stops_nothing(db_conn)
     handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/first-task",
-        lambda task_arn: stopped.append(task_arn),
+        lambda t, task_arn: stopped.append((t, task_arn)),
         _link_event(cognito_sub),
     )
 
-    assert stopped == []
+    # No recorded worker yet, but the stopper still runs so an untracked
+    # stray (a manually launched task the row never recorded) is swept.
+    assert stopped == [(str(tenant_id), None)]
 
 
 def test_handle_create_wa_session_link_request_rejects_invalid_phone_number(db_conn):
@@ -278,7 +286,7 @@ def test_handle_create_wa_session_link_request_rejects_rapid_relink_while_in_pro
     result = handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: launched.append(t) or "arn:new",
-        lambda task_arn: stopped.append(task_arn),
+        lambda t, task_arn: stopped.append(task_arn),
         _link_event(cognito_sub),
     )
 
@@ -286,6 +294,32 @@ def test_handle_create_wa_session_link_request_rejects_rapid_relink_while_in_pro
     # The in-flight attempt is left untouched: no new worker, no stop.
     assert launched == []
     assert stopped == []
+
+
+def test_handle_create_wa_session_link_request_cooldown_holds_whatever_the_status_snapshot_says(db_conn):
+    # The triple-launch bug: while overlapping workers fought over one
+    # session the row's status thrashed linked/disconnected, so a cooldown
+    # gated on status == 'connecting' waved three launches through in 22
+    # seconds. A launch moments ago must 429 regardless of status.
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, link_launched_at) "
+            "VALUES (%s, %s, 'disconnected', now())",
+            (tenant_id, "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/fighting"),
+        )
+    launched = []
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: launched.append(t) or "arn:new",
+        _noop_stop,
+        _link_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 429
+    assert launched == []
 
 
 def test_handle_create_wa_session_link_request_allows_relink_once_cooldown_passes(db_conn):
@@ -307,12 +341,66 @@ def test_handle_create_wa_session_link_request_allows_relink_once_cooldown_passe
     result = handle_create_wa_session_link_request(
         db_conn,
         lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/fresh",
-        lambda task_arn: stopped.append(task_arn),
+        lambda t, task_arn: stopped.append(task_arn),
         _link_event(cognito_sub),
     )
 
     assert result["statusCode"] == 202
     assert stopped == ["arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/stuck"]
+
+
+def test_handle_create_wa_session_link_request_wipes_creds_when_the_number_changes(db_conn):
+    # A relink to a DIFFERENT number must not resume the old session's
+    # creds: the worker only enters pairing mode against an UNREGISTERED
+    # auth state, so keeping them meant no code was ever minted and the
+    # old number's session was silently resumed as "linked".
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, phone_number, auth_state_enc, status, last_seen_at) "
+            "VALUES (%s, %s, %s, 'linked', now())",
+            (tenant_id, "+33600000001", b"old-number-creds"),
+        )
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/new-number",
+        _noop_stop,
+        _link_event(cognito_sub, body=json.dumps({"phone_number": "+33700000002"})),
+    )
+
+    assert result["statusCode"] == 202
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT auth_state_enc, phone_number, status FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)
+        ).fetchone()
+    assert row == (None, "+33700000002", "connecting")
+
+
+def test_handle_create_wa_session_link_request_keeps_creds_for_a_same_number_relink(db_conn):
+    # Same number: the relaunched worker resumes the existing registration
+    # (no new pairing code needed), so the creds must survive.
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, phone_number, auth_state_enc, status, last_seen_at) "
+            "VALUES (%s, %s, %s, 'linked', now())",
+            (tenant_id, "+33600000001", b"same-number-creds"),
+        )
+
+    result = handle_create_wa_session_link_request(
+        db_conn,
+        lambda t, phone_number: "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/same-number",
+        _noop_stop,
+        _link_event(cognito_sub, body=json.dumps({"phone_number": "+33600000001"})),
+    )
+
+    assert result["statusCode"] == 202
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute("SELECT auth_state_enc FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)).fetchone()
+    assert bytes(row[0]) == b"same-number-creds"
 
 
 def test_handle_create_wa_session_link_request_returns_502_when_launch_fails(db_conn):
@@ -335,3 +423,110 @@ def test_handle_create_wa_session_link_request_returns_502_when_launch_fails(db_
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute("SELECT status FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)).fetchone()
     assert row is None
+
+
+def _delete_event(cognito_sub):
+    return {
+        "path": "/wa-session",
+        "httpMethod": "DELETE",
+        "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}},
+    }
+
+
+def test_handle_delete_wa_session_request_stops_worker_and_wipes_creds(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    # A fully linked session: creds persisted and a live worker pinned.
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, phone_number, auth_state_enc, worker_task_id, status, last_seen_at, link_launched_at) "
+            "VALUES (%s, %s, %s, %s, 'linked', now(), now())",
+            (tenant_id, "+33600000001", b"encrypted-creds", "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/live"),
+        )
+    stopped = []
+
+    result = handle_delete_wa_session_request(
+        db_conn,
+        lambda t, task_arn: stopped.append((t, task_arn)),
+        _delete_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 200
+    assert json.loads(result["body"]) == {"status": "disconnected"}
+    # The tenant's workers are stopped, the recorded ARN included.
+    assert stopped == [(str(tenant_id), "arn:aws:ecs:eu-west-3:111111111111:task/rdv-workers-test/live")]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT status, auth_state_enc, worker_task_id, phone_number, link_launched_at FROM wa_sessions WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+    # Creds wiped, status flipped, worker unpinned - but phone_number is
+    # kept so the app can prefill it when the provider re-links.
+    # link_launched_at is cleared so a cancel-then-relink is never caught
+    # by the launch cooldown.
+    assert row == ("disconnected", None, None, "+33600000001", None)
+
+
+def test_handle_delete_wa_session_request_wipes_without_a_worker_task(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    # Creds persisted but no live worker recorded (the task already died):
+    # still wipe the creds; the stopper runs with no recorded ARN so any
+    # untracked stray is still swept.
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, phone_number, auth_state_enc, status, last_seen_at) "
+            "VALUES (%s, %s, %s, 'linked', now())",
+            (tenant_id, "+33600000009", b"encrypted-creds"),
+        )
+    stopped = []
+
+    result = handle_delete_wa_session_request(
+        db_conn,
+        lambda t, task_arn: stopped.append((t, task_arn)),
+        _delete_event(cognito_sub),
+    )
+
+    assert result["statusCode"] == 200
+    assert stopped == [(str(tenant_id), None)]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute(
+            "SELECT status, auth_state_enc, phone_number FROM wa_sessions WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+    assert row == ("disconnected", None, "+33600000009")
+
+
+def test_handle_delete_wa_session_request_is_idempotent_with_no_session(db_conn):
+    tenant_id = uuid.uuid4()
+    cognito_sub = _seed_tenant(db_conn, tenant_id)
+    stopped = []
+
+    result = handle_delete_wa_session_request(
+        db_conn,
+        lambda t, task_arn: stopped.append((t, task_arn)),
+        _delete_event(cognito_sub),
+    )
+
+    # A tenant that never linked: no recorded task, and the wipe UPDATE
+    # touches zero rows, yet the disconnect still succeeds cleanly.
+    assert result["statusCode"] == 200
+    assert json.loads(result["body"]) == {"status": "disconnected"}
+    assert stopped == [(str(tenant_id), None)]
+    with tenant_scope(db_conn, tenant_id):
+        row = db_conn.execute("SELECT status FROM wa_sessions WHERE tenant_id = %s", (tenant_id,)).fetchone()
+    assert row is None
+
+
+def test_handle_delete_wa_session_request_rejects_unlinked_user(db_conn):
+    stopped = []
+
+    result = handle_delete_wa_session_request(
+        db_conn,
+        lambda t, task_arn: stopped.append(task_arn),
+        _delete_event("no-such-sub"),
+    )
+
+    assert result["statusCode"] == 403
+    # An unauthenticated caller never reaches the worker stop.
+    assert stopped == []
