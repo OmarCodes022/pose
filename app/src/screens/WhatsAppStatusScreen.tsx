@@ -6,24 +6,23 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, Platform } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
-import QRCode from 'react-native-qrcode-svg';
 import { ApiError } from '../api/client';
 import type { SettingsStackParamList } from '../navigation/types';
-import { fetchWaSessionStatus, requestWaSessionLink } from '../api/waSession';
+import { fetchWaSessionStatus, requestWaSessionLink, unlinkWaSession } from '../api/waSession';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, Ring, ScreenIn } from '../components/anim';
 import '../i18n';
 import { colors, fonts, radius } from '../theme';
 
 // WhatsApp link/status, matched to the posé design (isWhatsApp screen): its
-// own header, then one of three states from the reference screenshots -
-// LINKED (✓ badge, number, "Active just now", reply-only card, Re-link
-// device), DISCONNECTED (broken-link badge,
-// Reconnect), and SCAN-TO-LINK (QR + "link with a code instead" code with a
-// live expiry countdown, Save). All backend behaviour is unchanged from the
-// relink rewrite - only the presentation now matches the design. Copy
-// comes from the i18n resources (design wa_* keys plus app_wa_*
-// additions).
+// own header, then one of several states - LINKED (✓ badge, number, "Active
+// just now", reply-only card, an editable Re-link field, Disconnect),
+// DISCONNECTED (broken-link badge, an editable number field + Reconnect),
+// and LINK-WITH-A-CODE (the typed pairing code with a live expiry countdown,
+// the number it is for, and Cancel). Linking is always the typed
+// pairing-code flow (a number is always passed) - the QR path is dead here,
+// since scanning needs a second phone to display the code. Copy comes from
+// the i18n resources (design wa_* keys plus app_wa_* additions).
 
 // The countdown is purely informational - the app NO LONGER relaunches the
 // worker when a code expires. The worker owns the code lifecycle: it keeps
@@ -44,6 +43,20 @@ export const PAIRING_CODE_TTL_SECONDS = 180;
 export const CONNECTING_TIMEOUT_SECONDS = 45;
 
 const WA_SESSION_QUERY_KEY = ['wa-session'] as const;
+
+// Poll fast while a link attempt is in flight (a pairing code can appear at
+// any moment) and keep a SLOW heartbeat in every other state. The old
+// behaviour - stop polling entirely outside 'connecting' - meant one stale
+// or transient 'disconnected' snapshot froze the screen on a dead state
+// forever: the code the worker minted seconds later was never fetched, and
+// a session that dropped while the Linked view was open never updated
+// either. The screen is only mounted while the provider is looking at it,
+// so the idle heartbeat costs nothing meaningful.
+export const CONNECTING_POLL_MS = 3000;
+export const IDLE_POLL_MS = 15000;
+export function waSessionPollInterval(status: string | null | undefined): number {
+  return status === 'connecting' ? CONNECTING_POLL_MS : IDLE_POLL_MS;
+}
 
 // Session status -> its i18n title key, matching the design's Spectral
 // headings (wa_linked / wa_connecting / wa_disconnected / wa_banned).
@@ -114,6 +127,46 @@ function OutlineButton({ title, onPress, disabled }: { title: string; onPress: (
     <PressableScale onPress={onPress} disabled={disabled} style={[styles.btnOutline, disabled && styles.btnDisabled]}>
       <Text style={styles.btnOutlineText}>{title}</Text>
     </PressableScale>
+  );
+}
+
+// Subtle danger text action (Disconnect / Cancel) - both tear the session
+// down via unlinkWaSession, so they share one understated treatment.
+function DangerButton({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <PressableScale onPress={onPress} disabled={disabled} style={[styles.btnDanger, disabled && styles.btnDisabled]}>
+      <Text style={styles.btnDangerText}>{title}</Text>
+    </PressableScale>
+  );
+}
+
+// Editable phone-number field for the re-link and reconnect flows, prefilled
+// with the current number so a provider can CHANGE it before linking - the
+// old flows silently reused the remembered number with no way to edit it.
+function NumberField({
+  value,
+  onChangeText,
+  editable,
+}: {
+  value: string;
+  onChangeText: (next: string) => void;
+  editable: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.numberField}>
+      <Text style={styles.numberLabel}>{t('wa_number_label')}</Text>
+      <TextInput
+        style={styles.phoneInput}
+        placeholder="+33600000001"
+        placeholderTextColor={colors.t3}
+        keyboardType="phone-pad"
+        value={value}
+        onChangeText={onChangeText}
+        autoCapitalize="none"
+        editable={editable}
+      />
+    </View>
   );
 }
 
@@ -245,15 +298,17 @@ export function WhatsAppStatusScreen() {
   const { t } = useTranslation();
   const client = useApiClient();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList, 'WhatsAppStatus'>>();
   const queryClient = useQueryClient();
   const [phoneNumber, setPhoneNumber] = useState('');
   const [isLinking, setIsLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Reveals the editable number field on the linked view so the provider can
+  // change the number before re-linking (rather than silently reusing it).
+  const [relinking, setRelinking] = useState(false);
   const { data, isLoading, isError } = useQuery({
     queryKey: WA_SESSION_QUERY_KEY,
     queryFn: () => fetchWaSessionStatus(client),
-    refetchInterval: (query) => (query.state.data?.status === 'connecting' ? 3000 : false),
+    refetchInterval: (query) => waSessionPollInterval(query.state.data?.status),
   });
 
   // Remember the number the worker was launched with. On a refresh - or a
@@ -275,6 +330,7 @@ export function WhatsAppStatusScreen() {
     setLinkError(null);
     try {
       await requestWaSessionLink(client, phoneNumber.trim() || undefined);
+      setRelinking(false);
       await queryClient.invalidateQueries({ queryKey: WA_SESSION_QUERY_KEY });
     } catch (error) {
       setLinkError(friendlyLinkError(error, t));
@@ -282,6 +338,22 @@ export function WhatsAppStatusScreen() {
       setIsLinking(false);
     }
   }, [client, queryClient, phoneNumber, t]);
+
+  // Disconnect (linked) and Cancel (in-flight pairing) both tear the session
+  // down and refetch, so the screen leaves 'linked'/'connecting'.
+  const handleUnlink = useCallback(async () => {
+    setIsLinking(true);
+    setLinkError(null);
+    try {
+      await unlinkWaSession(client);
+      setRelinking(false);
+      await queryClient.invalidateQueries({ queryKey: WA_SESSION_QUERY_KEY });
+    } catch (error) {
+      setLinkError(friendlyLinkError(error, t));
+    } finally {
+      setIsLinking(false);
+    }
+  }, [client, queryClient, t]);
 
   // The design's hero top padding differs per view: 26px for the status
   // heroes (waNotLink / waDiscView), 22px for the scan-to-link view.
@@ -315,20 +387,18 @@ export function WhatsAppStatusScreen() {
     );
   }
 
-  // SCAN-TO-LINK (design waLink): the session is connecting. Show whichever
-  // surface the worker produced - a QR to scan and/or a pairing code to type,
-  // exactly as the reference lays them out - with a live countdown on the
-  // code. If neither is ready yet, a spinner with a stuck-worker escape.
+  // LINK-WITH-A-CODE (design waLink): the session is connecting. Linking here
+  // is always the typed pairing-code flow, so show the code the worker minted
+  // - with a live countdown and the number it is for - or, until it is ready,
+  // a spinner with a stuck-worker escape. Cancel aborts the attempt.
   if (data.status === 'connecting') {
-    const hasSurface = Boolean(data.qr_code || data.pairing_code);
+    const hasSurface = Boolean(data.pairing_code);
     return frame(
       <View style={styles.hero}>
-        <Text style={styles.scanTitle}>{t('wa_scan_title')}</Text>
-        <Text style={styles.breadcrumb}>{t('wa_scan_sub')}</Text>
-        {data.qr_code ? (
-          <View style={styles.qrCard}>
-            <QRCode value={data.qr_code} size={164} />
-          </View>
+        <Text style={styles.codeTitle}>{t('wa_code_title')}</Text>
+        <Text style={styles.breadcrumb}>{t('wa_code_sub')}</Text>
+        {data.phone_number ? (
+          <Text style={styles.codeFor}>{t('wa_code_for', { number: data.phone_number })}</Text>
         ) : null}
         {data.pairing_code ? (
           // Keyed on the code so a genuinely new code remounts and re-anchors
@@ -337,9 +407,9 @@ export function WhatsAppStatusScreen() {
         ) : null}
         {!hasSurface ? <ConnectingView isLinking={isLinking} onStartOver={() => void handleLink()} /> : null}
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
-        <PressableScale onPress={() => navigation.goBack()} style={styles.saveBtn} hitSlop={8}>
-          <Text style={styles.saveText}>{t('save')}</Text>
-        </PressableScale>
+        <View style={styles.cancelWrap}>
+          <DangerButton title={t('wa_cancel')} onPress={() => void handleUnlink()} disabled={isLinking} />
+        </View>
       </View>,
       22,
     );
@@ -348,7 +418,8 @@ export function WhatsAppStatusScreen() {
   const disconnected = data.status === 'disconnected' || data.status === 'banned';
 
   // DISCONNECTED (design waDiscView): broken-link badge, the last-active
-  // line, a plain-language explainer, and a solid Reconnect button.
+  // line, a plain-language explainer, then an editable number field (prefilled
+  // with the disconnected number, so it can be changed) and a Reconnect CTA.
   if (disconnected) {
     const title = t(STATUS_TITLE_KEY[data.status ?? 'disconnected'] ?? 'wa_disconnected');
     const active = lastActiveLabel(data.last_seen_at, t);
@@ -357,12 +428,12 @@ export function WhatsAppStatusScreen() {
         <View style={styles.hero}>
           <BrokenBadge />
           <Text style={styles.statusTitle}>{title}</Text>
-          {data.phone_number && <Text style={[styles.phone, styles.phoneMuted]}>{data.phone_number}</Text>}
           {active && <Text style={styles.metaLine}>{active}</Text>}
           <Text style={styles.discSub}>{t('wa_disc_sub')}</Text>
         </View>
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
         <View style={styles.reconnectWrap}>
+          <NumberField value={phoneNumber} onChangeText={setPhoneNumber} editable={!isLinking} />
           <SolidButton title={t('wa_reconnect')} onPress={() => void handleLink()} disabled={isLinking} />
         </View>
       </>,
@@ -392,7 +463,20 @@ export function WhatsAppStatusScreen() {
         {linkError && <Text style={styles.errorText}>{linkError}</Text>}
 
         <View style={styles.relinkWrap}>
-          <OutlineButton title={t('wa_relink')} onPress={() => void handleLink()} disabled={isLinking} />
+          {relinking ? (
+            // Re-link reveals the editable number so the provider can point the
+            // link at a different number before committing.
+            <>
+              <NumberField value={phoneNumber} onChangeText={setPhoneNumber} editable={!isLinking} />
+              <SolidButton title={t('app_wa_link_cta')} onPress={() => void handleLink()} disabled={isLinking} />
+            </>
+          ) : (
+            <OutlineButton title={t('wa_relink')} onPress={() => setRelinking(true)} disabled={isLinking} />
+          )}
+        </View>
+
+        <View style={styles.dangerWrap}>
+          <DangerButton title={t('wa_disconnect')} onPress={() => void handleUnlink()} disabled={isLinking} />
         </View>
       </>,
     );
@@ -504,9 +588,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
     textAlign: 'center',
   },
-  phoneMuted: {
-    color: colors.t2,
-  },
   metaLine: {
     fontFamily: fonts.body,
     fontSize: 12.5,
@@ -589,9 +670,28 @@ const styles = StyleSheet.create({
   },
   relinkWrap: {
     marginTop: 20,
+    gap: 12,
   },
   reconnectWrap: {
     marginTop: 22,
+    gap: 12,
+  },
+  dangerWrap: {
+    marginTop: 6,
+    alignItems: 'center',
+  },
+  cancelWrap: {
+    marginTop: 14,
+  },
+  // Editable number field (re-link / reconnect).
+  numberField: {
+    width: '100%',
+    gap: 8,
+  },
+  numberLabel: {
+    fontFamily: fonts.bodySemibold,
+    fontSize: 12.5,
+    color: colors.t2,
   },
   // Not-linked fallback card (off-design, keeps a number field).
   linkCard: {
@@ -614,8 +714,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     color: colors.tx,
   },
-  // Scan-to-link.
-  scanTitle: {
+  // Link-with-a-code.
+  codeTitle: {
     fontFamily: fonts.serifMedium,
     fontSize: 23,
     color: colors.tx,
@@ -630,15 +730,13 @@ const styles = StyleSheet.create({
     maxWidth: 270,
     lineHeight: 12.5 * 1.45,
   },
-  qrCard: {
-    width: 194,
-    height: 194,
-    backgroundColor: colors.white,
-    borderRadius: 18,
-    padding: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 20,
+  codeFor: {
+    fontFamily: fonts.mono,
+    fontSize: 13.5,
+    letterSpacing: 0.3,
+    color: colors.t2,
+    textAlign: 'center',
+    marginTop: 10,
   },
   codeCard: {
     width: '100%',
@@ -693,16 +791,6 @@ const styles = StyleSheet.create({
     color: colors.t3,
     textAlign: 'center',
   },
-  saveBtn: {
-    marginTop: 18,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-  },
-  saveText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.sage,
-  },
   errorText: {
     fontFamily: fonts.bodyMedium,
     fontSize: 13,
@@ -738,6 +826,17 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodySemibold,
     fontSize: 14,
     color: colors.tx,
+  },
+  btnDanger: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnDangerText: {
+    fontFamily: fonts.bodySemibold,
+    fontSize: 14,
+    color: colors.danger,
   },
   btnDisabled: {
     opacity: 0.55,

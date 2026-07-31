@@ -330,3 +330,70 @@ describe.skipIf(!testDatabaseUrl)('EncryptedPgSessionRepository against a real p
     }
   });
 });
+
+// Records every statement so fenced SQL + params are assertable, and
+// reports a configurable rowCount the way a real pg.Pool does - rowCount 0
+// is how Postgres tells a fenced worker its ownership predicate matched
+// nothing.
+class RecordingPg implements PgLike {
+  statements: { text: string; params: unknown[] }[] = [];
+  rowCount = 1;
+
+  async query(text: string, params: unknown[]): Promise<{ rows: any[]; rowCount: number }> {
+    this.statements.push({ text, params });
+    return { rows: [], rowCount: this.rowCount };
+  }
+}
+
+describe('EncryptedPgSessionRepository ownership fencing', () => {
+  const ARN = 'arn:aws:ecs:eu-west-1:1:task/rdv-workers-dev/self';
+  const make = (pg: RecordingPg) => new EncryptedPgSessionRepository(pg, new FakeKmsClient(), ARN);
+
+  it('fences every write on worker_task_id = own task ARN', async () => {
+    const pg = new RecordingPg();
+    const repo = make(pg);
+    await repo.save('t1', { creds: {} }, 'linked');
+    await repo.saveAuthState('t1', { creds: {} });
+    await repo.updateStatus('t1', 'connecting');
+    await repo.updateStatus('t1', 'disconnected');
+    await repo.updateQrCode('t1', 'qr');
+    await repo.updatePairingCode('t1', 'CODE1234');
+    await repo.clearAuthState('t1');
+    for (const s of pg.statements) {
+      expect(s.text).toContain('worker_task_id =');
+      expect(s.text).not.toContain('INSERT');
+      expect(s.params).toContain(ARN);
+    }
+  });
+
+  it('reports a landed write as accepted (true)', async () => {
+    const pg = new RecordingPg();
+    const repo = make(pg);
+    await expect(repo.saveAuthState('t1', { creds: {} })).resolves.toBe(true);
+    await expect(repo.updateStatus('t1', 'linked')).resolves.toBe(true);
+  });
+
+  it('reports a fenced-out write (rowCount 0: the row records another task) as false', async () => {
+    // The ghost-worker bug: a superseded-but-still-running task kept
+    // re-persisting its in-memory registered creds AFTER the API wiped
+    // them for a number-change relink, so the fresh worker loaded the old
+    // registration and never minted a pairing code. With the fence, that
+    // stale write matches no row and the caller learns it is superseded.
+    const pg = new RecordingPg();
+    pg.rowCount = 0;
+    const repo = make(pg);
+    await expect(repo.saveAuthState('t1', { creds: {} })).resolves.toBe(false);
+    await expect(repo.updateStatus('t1', 'disconnected')).resolves.toBe(false);
+    await expect(repo.updatePairingCode('t1', 'CODE1234')).resolves.toBe(false);
+    await expect(repo.clearAuthState('t1')).resolves.toBe(false);
+  });
+
+  it('stays unfenced (historical upserts, always accepted) when no task ARN is known', async () => {
+    const pg = new RecordingPg();
+    pg.rowCount = 0; // even a 0 rowCount is not a fence rejection without an ARN
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await expect(repo.saveAuthState('t1', { creds: {} })).resolves.toBe(true);
+    await expect(repo.updatePairingCode('t1', 'CODE1234')).resolves.toBe(true);
+    expect(pg.statements.every((s) => !s.text.includes('worker_task_id ='))).toBe(true);
+  });
+});

@@ -71,7 +71,13 @@ from .service_routes import (
     handle_update_service_request,
 )
 from .tenant_routes import handle_get_tenant_request, handle_update_tenant_request
-from .wa_session_routes import WorkerLauncher, WorkerStopper, handle_create_wa_session_link_request, handle_get_wa_session_request
+from .wa_session_routes import (
+    WorkerLauncher,
+    WorkerStopper,
+    handle_create_wa_session_link_request,
+    handle_delete_wa_session_request,
+    handle_get_wa_session_request,
+)
 from .websocket_routes import route_websocket_event
 
 logger = logging.getLogger(__name__)
@@ -200,6 +206,10 @@ def route_request(
         if launch_worker is None or stop_worker is None:
             return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
         return handle_create_wa_session_link_request(conn, launch_worker, stop_worker, event)
+    if path == "/wa-session" and method == "DELETE":
+        if stop_worker is None:
+            return {"statusCode": 404, "body": json.dumps({"error": "not found"})}
+        return handle_delete_wa_session_request(conn, stop_worker, event)
     if path == "/tenants" and method == "POST":
         return handle_create_tenant_request(conn, event)
 
@@ -309,16 +319,54 @@ def _worker_launcher() -> WorkerLauncher:
 def _worker_stopper() -> WorkerStopper:
     ecs = boto3.client("ecs")
     cluster_arn = os.environ["WORKER_CLUSTER_ARN"]
+    # The worker family (task-definition name without the revision):
+    # list_tasks filters on it so the sweep only ever sees worker tasks.
+    family = os.environ["WORKER_TASK_DEFINITION_ARN"].split("/")[-1].split(":")[0]
 
-    def stop(task_arn: str) -> None:
-        # Best-effort: the task may already have stopped on its own
-        # (a banned session exits, an old task timed out), in which case
-        # StopTask still succeeds; only a genuinely malformed/foreign ARN
-        # raises, and there is nothing useful to do about that here beyond
-        # letting the new launch proceed.
+    def tenant_task_arns(tenant_id: str) -> list[str]:
+        # Every live (RUNNING desired-status covers PROVISIONING/PENDING
+        # too) worker task launched for this tenant, identified by the
+        # TENANT_ID container-override every launcher sets. This is how
+        # ghosts die: a task the row never recorded (manual relaunch) or
+        # whose recorded ARN was overwritten kept running - and fighting
+        # the tenant's WhatsApp session - forever, because stopping only
+        # the recorded ARN could never reach it.
+        task_arns: list[str] = []
+        token: str | None = None
+        while True:
+            kwargs = {"cluster": cluster_arn, "family": family, "desiredStatus": "RUNNING"}
+            if token:
+                kwargs["nextToken"] = token
+            page = ecs.list_tasks(**kwargs)
+            task_arns.extend(page.get("taskArns", []))
+            token = page.get("nextToken")
+            if not token:
+                break
+        matched = []
+        for start in range(0, len(task_arns), 100):  # describe_tasks caps at 100
+            described = ecs.describe_tasks(cluster=cluster_arn, tasks=task_arns[start : start + 100])
+            for task in described.get("tasks", []):
+                for override in task.get("overrides", {}).get("containerOverrides", []):
+                    env = {e.get("name"): e.get("value") for e in override.get("environment", [])}
+                    if env.get("TENANT_ID") == tenant_id:
+                        matched.append(task["taskArn"])
+        return matched
+
+    def stop(tenant_id: str, recorded_task_arn: str | None) -> None:
+        # The recorded task first (works even when the sweep below cannot
+        # see it), then every discovered stray. Each stop is best-effort:
+        # a task that already stopped still leaves StopTask a success, an
+        # expired/foreign ARN raises and is only logged, and a sweep
+        # failure must never block the recorded stop or the caller.
+        targets = dict.fromkeys([recorded_task_arn] if recorded_task_arn else [])
         try:
-            ecs.stop_task(cluster=cluster_arn, task=task_arn, reason="superseded by a new wa-session link")
+            targets.update(dict.fromkeys(tenant_task_arns(tenant_id)))
         except ClientError as exc:
-            logger.warning("failed to stop superseded worker %s: %s", task_arn, exc)
+            logger.warning("worker sweep failed for tenant %s: %s", tenant_id, exc)
+        for task_arn in targets:
+            try:
+                ecs.stop_task(cluster=cluster_arn, task=task_arn, reason="superseded by a new wa-session link")
+            except ClientError as exc:
+                logger.warning("failed to stop superseded worker %s: %s", task_arn, exc)
 
     return stop

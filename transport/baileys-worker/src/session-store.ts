@@ -86,38 +86,75 @@ export class AwsKmsClient implements KmsClient {
 export type SessionStatus = 'linked' | 'connecting' | 'disconnected' | 'banned';
 
 // Structural: a pg.Pool (or pg.Client) satisfies this in production;
-// tests use a plain fake with no pg mocking required.
+// tests use a plain fake with no pg mocking required. rowCount is
+// optional so simple fakes that never report it keep working.
 export interface PgLike {
-  query(text: string, params: unknown[]): Promise<{ rows: any[] }>;
+  query(text: string, params: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
 }
 
+// Write methods resolve true when the write landed and false when it was
+// FENCED OUT: the wa_sessions row no longer records this task as the
+// tenant's worker (see ownerTaskArn below), so the write was a no-op and
+// the caller is running as a superseded ghost.
 export interface SessionRepository {
-  save(tenantId: string, authState: unknown, status: SessionStatus): Promise<void>;
-  saveAuthState(tenantId: string, authState: unknown): Promise<void>;
+  save(tenantId: string, authState: unknown, status: SessionStatus): Promise<boolean>;
+  saveAuthState(tenantId: string, authState: unknown): Promise<boolean>;
   load(tenantId: string): Promise<unknown | null>;
-  updateStatus(tenantId: string, status: SessionStatus): Promise<void>;
-  updateQrCode(tenantId: string, qrCode: string): Promise<void>;
-  updatePairingCode(tenantId: string, pairingCode: string): Promise<void>;
-  clearAuthState(tenantId: string): Promise<void>;
+  updateStatus(tenantId: string, status: SessionStatus): Promise<boolean>;
+  updateQrCode(tenantId: string, qrCode: string): Promise<boolean>;
+  updatePairingCode(tenantId: string, pairingCode: string): Promise<boolean>;
+  clearAuthState(tenantId: string): Promise<boolean>;
 }
 
 export class EncryptedPgSessionRepository implements SessionRepository {
+  // ownerTaskArn is THIS worker's own ECS task ARN. When set, every write
+  // carries `AND worker_task_id = ownerTaskArn`, so only the task the
+  // API/supervisor recorded in the row can touch it. This is the fence
+  // that broke the number-change relink: a superseded-but-still-running
+  // worker (a StopTask takes tens of seconds to land; an untracked ghost
+  // never gets one) kept re-persisting its in-memory REGISTERED creds
+  // after the API wiped auth_state_enc, so the freshly launched pairing
+  // worker loaded the old registration, skipped pairing entirely, and
+  // fought the ghost over one WhatsApp session (conflict/440 ping-pong)
+  // while the row's status thrashed linked/disconnected. Fenced, a
+  // superseded worker's writes are rejected the instant the row records a
+  // newer task (or NULL after a disconnect), whatever the stale process
+  // does. Undefined (tests, local runs, no ECS metadata) keeps the
+  // historical unfenced upserts.
   constructor(
     private readonly pool: PgLike,
     private readonly kms: KmsClient,
+    private readonly ownerTaskArn?: string,
   ) {}
 
-  async save(tenantId: string, authState: unknown, status: SessionStatus): Promise<void> {
+  // True unless the store can prove the write was FENCED out: fencing off
+  // means always accepted (historical behaviour), and a driver that does
+  // not report rowCount cannot prove anything either.
+  private accepted(result: { rowCount?: number | null }): boolean {
+    if (!this.ownerTaskArn) return true;
+    return result.rowCount === undefined || result.rowCount === null || result.rowCount > 0;
+  }
+
+  async save(tenantId: string, authState: unknown, status: SessionStatus): Promise<boolean> {
     const plaintext = Buffer.from(JSON.stringify(authState, BufferJSON.replacer), 'utf8');
     const encrypted = await this.kms.encrypt(plaintext);
+    if (this.ownerTaskArn) {
+      const result = await this.pool.query(
+        'UPDATE wa_sessions SET auth_state_enc = $2, status = $3, last_seen_at = now() ' +
+          'WHERE tenant_id = $1 AND worker_task_id = $4',
+        [tenantId, encrypted, status, this.ownerTaskArn],
+      );
+      return this.accepted(result);
+    }
     await this.pool.query(
       'INSERT INTO wa_sessions (tenant_id, auth_state_enc, status, last_seen_at) VALUES ($1, $2, $3, now()) ' +
         'ON CONFLICT (tenant_id) DO UPDATE SET auth_state_enc = $2, status = $3, last_seen_at = now()',
       [tenantId, encrypted, status],
     );
+    return true;
   }
 
-  async saveAuthState(tenantId: string, authState: unknown): Promise<void> {
+  async saveAuthState(tenantId: string, authState: unknown): Promise<boolean> {
     // Persist the auth state WITHOUT touching status. Baileys fires
     // creds.update throughout a session - crucially the instant a
     // pairing code is requested, long before the device is actually
@@ -130,11 +167,19 @@ export class EncryptedPgSessionRepository implements SessionRepository {
     // which is itself a session mid-link.
     const plaintext = Buffer.from(JSON.stringify(authState, BufferJSON.replacer), 'utf8');
     const encrypted = await this.kms.encrypt(plaintext);
+    if (this.ownerTaskArn) {
+      const result = await this.pool.query(
+        'UPDATE wa_sessions SET auth_state_enc = $2, last_seen_at = now() WHERE tenant_id = $1 AND worker_task_id = $3',
+        [tenantId, encrypted, this.ownerTaskArn],
+      );
+      return this.accepted(result);
+    }
     await this.pool.query(
       "INSERT INTO wa_sessions (tenant_id, auth_state_enc, status, last_seen_at) VALUES ($1, $2, 'connecting', now()) " +
         'ON CONFLICT (tenant_id) DO UPDATE SET auth_state_enc = $2, last_seen_at = now()',
       [tenantId, encrypted],
     );
+    return true;
   }
 
   async load(tenantId: string): Promise<unknown | null> {
@@ -145,25 +190,30 @@ export class EncryptedPgSessionRepository implements SessionRepository {
     return JSON.parse(decrypted.toString('utf8'), BufferJSON.reviver);
   }
 
-  async updateStatus(tenantId: string, status: SessionStatus): Promise<void> {
+  async updateStatus(tenantId: string, status: SessionStatus): Promise<boolean> {
     if (status === 'connecting') {
       // Keep any live qr/pairing code. Baileys can emit a 'connecting'
       // connection.update AFTER requestPairingCode already stamped a code
       // onto the session; clearing the code here (the old behaviour) wiped
       // a fresh code the provider still needed, and the worker's one-shot
       // per-connection guard then refused to mint another - a dead end.
-      await this.pool.query('UPDATE wa_sessions SET status = $1, last_seen_at = now() WHERE tenant_id = $2', [status, tenantId]);
-      return;
+      const result = await this.pool.query(
+        `UPDATE wa_sessions SET status = $1, last_seen_at = now() WHERE tenant_id = $2${this.fence(3)}`,
+        [status, tenantId, ...this.fenceParams()],
+      );
+      return this.accepted(result);
     }
     // linked / disconnected / banned: whatever code was on screen is now
     // stale, so clear it (and its timestamp) along with the status.
-    await this.pool.query(
-      'UPDATE wa_sessions SET status = $1, qr_code = NULL, pairing_code = NULL, pairing_code_created_at = NULL, last_seen_at = now() WHERE tenant_id = $2',
-      [status, tenantId],
+    const result = await this.pool.query(
+      'UPDATE wa_sessions SET status = $1, qr_code = NULL, pairing_code = NULL, pairing_code_created_at = NULL, ' +
+        `last_seen_at = now() WHERE tenant_id = $2${this.fence(3)}`,
+      [status, tenantId, ...this.fenceParams()],
     );
+    return this.accepted(result);
   }
 
-  async clearAuthState(tenantId: string): Promise<void> {
+  async clearAuthState(tenantId: string): Promise<boolean> {
     // Called when WhatsApp logs the device out (a 401/banned close):
     // the persisted creds are now permanently dead, so wipe them.
     // Without this, every future re-link reloads the same dead creds,
@@ -171,14 +221,27 @@ export class EncryptedPgSessionRepository implements SessionRepository {
     // clearing lets the next link start from initAuthCreds() and
     // request a fresh QR/pairing code instead. Status stays 'banned'
     // so the app still shows the disconnected state and its re-link
-    // affordance.
-    await this.pool.query(
-      "UPDATE wa_sessions SET auth_state_enc = NULL, status = 'banned', qr_code = NULL, pairing_code = NULL, last_seen_at = now() WHERE tenant_id = $1",
-      [tenantId],
+    // affordance. Fenced like every other write: a superseded worker's
+    // logout must never wipe the creds its successor just paired.
+    const result = await this.pool.query(
+      "UPDATE wa_sessions SET auth_state_enc = NULL, status = 'banned', qr_code = NULL, pairing_code = NULL, " +
+        `last_seen_at = now() WHERE tenant_id = $1${this.fence(2)}`,
+      [tenantId, ...this.fenceParams()],
     );
+    return this.accepted(result);
   }
 
-  async updateQrCode(tenantId: string, qrCode: string): Promise<void> {
+  async updateQrCode(tenantId: string, qrCode: string): Promise<boolean> {
+    if (this.ownerTaskArn) {
+      // Fenced runs never need the insert half of the historical upsert:
+      // whatever recorded this task's ARN in the row (the API's link
+      // endpoint, the supervisor's relaunch) created the row first.
+      const result = await this.pool.query(
+        "UPDATE wa_sessions SET qr_code = $2, status = 'connecting', last_seen_at = now() WHERE tenant_id = $1 AND worker_task_id = $3",
+        [tenantId, qrCode, this.ownerTaskArn],
+      );
+      return this.accepted(result);
+    }
     // Upsert, not a plain UPDATE: the very first QR for a brand-new
     // tenant can arrive before any wa_sessions row exists yet, if the
     // link-triggering endpoint has not pre-created one.
@@ -187,9 +250,18 @@ export class EncryptedPgSessionRepository implements SessionRepository {
         'ON CONFLICT (tenant_id) DO UPDATE SET qr_code = $2, status = \'connecting\', last_seen_at = now()',
       [tenantId, qrCode],
     );
+    return true;
   }
 
-  async updatePairingCode(tenantId: string, pairingCode: string): Promise<void> {
+  async updatePairingCode(tenantId: string, pairingCode: string): Promise<boolean> {
+    if (this.ownerTaskArn) {
+      const result = await this.pool.query(
+        "UPDATE wa_sessions SET pairing_code = $2, pairing_code_created_at = now(), status = 'connecting', " +
+          'last_seen_at = now() WHERE tenant_id = $1 AND worker_task_id = $3',
+        [tenantId, pairingCode, this.ownerTaskArn],
+      );
+      return this.accepted(result);
+    }
     // Same upsert reasoning as updateQrCode above - requestPairingCode
     // can return before any wa_sessions row exists yet. Stamp
     // pairing_code_created_at so the app can show the code's REAL
@@ -199,5 +271,17 @@ export class EncryptedPgSessionRepository implements SessionRepository {
         "ON CONFLICT (tenant_id) DO UPDATE SET pairing_code = $2, pairing_code_created_at = now(), status = 'connecting', last_seen_at = now()",
       [tenantId, pairingCode],
     );
+    return true;
+  }
+
+  // SQL fragment + params appending the ownership fence to an UPDATE's
+  // WHERE clause; empty when unfenced. nextIndex is the placeholder number
+  // the fence parameter takes.
+  private fence(nextIndex: number): string {
+    return this.ownerTaskArn ? ` AND worker_task_id = $${nextIndex}` : '';
+  }
+
+  private fenceParams(): string[] {
+    return this.ownerTaskArn ? [this.ownerTaskArn] : [];
   }
 }
