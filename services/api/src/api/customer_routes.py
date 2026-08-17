@@ -20,6 +20,22 @@ _CUSTOMER_DETAIL_PATTERN = re.compile(r"^/customers/(?P<customer_id>[^/]+)$")
 
 _PATCHABLE_FIELDS = {"display_name", "tags", "notes", "vip_note", "blocked"}
 
+
+def resolved_name_sql(alias: str = "") -> str:
+    """SQL for the shown contact name, resolving the precedence server-side:
+    the owner's manual override (display_name) wins, else their saved contact
+    name (contact_name), else the WhatsApp push name (wa_name), else the legacy
+    first_name, else the phone number. NULLIF drops a blank override so a cleared
+    name falls through. `alias` is the customers-table alias ("c"), "" for none.
+    Shared with conversation_routes so the Inbox / chat header / contact sheet
+    all resolve the same name.
+    """
+    p = f"{alias}." if alias else ""
+    return (
+        f"COALESCE(NULLIF({p}display_name, ''), NULLIF({p}contact_name, ''), "
+        f"NULLIF({p}wa_name, ''), NULLIF({p}first_name, ''), {p}phone_number)"
+    )
+
 # Sanity caps for the contact sheet's editable tag chips - generous for a
 # hand-typed label, tight enough that a runaway client can't bloat rows.
 _MAX_TAGS = 20
@@ -49,7 +65,8 @@ def normalize_tags(value: Any) -> list[str]:
 def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id: str) -> dict[str, Any] | None:
     customer_row = conn.execute(
         "SELECT id, display_name, phone_number, tags, notes, vip_note, blocked, "
-        "no_show_count, expired_count, visit_count, created_at "
+        "no_show_count, expired_count, visit_count, created_at, "
+        f"photo_url, wa_name, contact_name, {resolved_name_sql()} AS resolved_name "
         "FROM customers WHERE tenant_id = %s AND id = %s",
         (tenant_id, customer_id),
     ).fetchone()
@@ -67,6 +84,10 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
         expired_count,
         visit_count,
         created_at,
+        photo_url,
+        wa_name,
+        contact_name,
+        resolved_name,
     ) = customer_row
 
     tenant_row = conn.execute("SELECT default_language FROM tenants WHERE id = %s", (tenant_id,)).fetchone()
@@ -114,7 +135,18 @@ def fetch_customer_detail(conn: psycopg.Connection, tenant_id: str, customer_id:
 
     return {
         "customer_id": str(row_id),
+        # display_name stays the RAW manual override (nullable) so the contact
+        # sheet's rename edits/clears it directly. resolved_name is what to SHOW.
         "display_name": display_name,
+        # The name to display, precedence resolved server-side (override ->
+        # saved contact name -> WhatsApp push name -> first_name -> number).
+        "resolved_name": resolved_name,
+        # WhatsApp-captured identity for the avatar: the profile-photo URL (null
+        # when the contact has no photo -> the app draws the silhouette), plus
+        # the raw push name / saved contact name behind the resolved name.
+        "photo_url": photo_url,
+        "wa_name": wa_name,
+        "contact_name": contact_name,
         "phone_number": phone_number,
         "active_language": active_language,
         "conversation_id": conversation_id,
