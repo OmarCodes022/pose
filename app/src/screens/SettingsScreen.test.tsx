@@ -220,7 +220,8 @@ describe('SettingsScreen', () => {
     mockClient(tenantSettings(), undefined, [service({ active: false })]);
     await renderSettingsHome();
 
-    await waitFor(() => expect(screen.getByText('AI unavailable')).toBeTruthy());
+    // The title names the specific gap (services), matching the inbox banner.
+    await waitFor(() => expect(screen.getByText('AI off - no services yet')).toBeTruthy());
     expect(screen.getByText(/Your AI needs at least one service and your address/)).toBeTruthy();
     expect(screen.queryByTestId('ai-kill-switch')).toBeNull();
     expect(screen.queryByText('AI receptionist')).toBeNull();
@@ -253,7 +254,7 @@ describe('SettingsScreen', () => {
     await renderSettingsHome();
 
     await waitFor(() => expect(screen.getByTestId('ai-kill-switch')).toBeTruthy());
-    expect(screen.queryByText('AI unavailable')).toBeNull();
+    expect(screen.queryByText(/AI off/)).toBeNull();
     expect(screen.queryByTestId('ai-finish-setup')).toBeNull();
   });
 
