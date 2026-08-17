@@ -1,8 +1,8 @@
 """Agent tools (SPEC.md section 7.3): get_services, check_availability,
-set_captured_data, create_tentative_booking (Phase 1), plus
-save_customer_detail (section 10.3's CRM auto-enrichment - the agent
-picks up a name or preference naturally in conversation and it
-persists to the customer sheet).
+set_captured_data, complete_flow_step, create_tentative_booking
+(Phase 1), plus save_customer_detail (section 10.3's CRM
+auto-enrichment - the agent picks up a name or preference naturally in
+conversation and it persists to the customer sheet).
 
 Every tool takes a ToolContext plus the arguments the model supplied
 and talks to Postgres directly - `executor.py` is what wraps each
@@ -123,35 +123,116 @@ def check_availability(ctx: ToolContext, *, service_id: str, date_from: str, dat
     return {"slots": all_slots}
 
 
-def set_captured_data(ctx: ToolContext, *, step_key: str, field: str, value: Any) -> dict[str, Any]:
-    step_row = ctx.conn.execute(
-        "SELECT data_captured FROM flow_steps WHERE tenant_id = %s AND key = %s AND enabled = true",
-        (ctx.tenant_id, step_key),
-    ).fetchone()
-    if step_row is None:
-        raise ToolError(f"unknown or disabled flow step: {step_key}")
-    declared_fields = step_row[0] or []
-    if field not in declared_fields:
-        raise ToolError(f"field '{field}' is not declared for step '{step_key}'")
+def _enabled_flow_rows(conn: psycopg.Connection, tenant_id: str) -> list[tuple[Any, ...]]:
+    """(key, required, data_captured) for every enabled step, flow order."""
+    return conn.execute(
+        'SELECT key, required, data_captured FROM flow_steps '
+        'WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
+        (tenant_id,),
+    ).fetchall()
 
+
+def first_incomplete_step(flow_keys_in_order: list[str], completed_steps: list[str]) -> str | None:
+    """The step the conversation is ON: the first enabled step not yet
+    completed, or None once every step is done. This is the single
+    definition of "current step" - never the last step touched."""
+    return next((key for key in flow_keys_in_order if key not in completed_steps), None)
+
+
+def _load_flow_progress(ctx: ToolContext) -> tuple[dict[str, Any], list[str]]:
     conv_row = ctx.conn.execute(
         "SELECT captured_data, completed_steps FROM conversations WHERE tenant_id = %s AND id = %s",
         (ctx.tenant_id, ctx.conversation_id),
     ).fetchone()
-    captured_data = dict(conv_row[0] or {})
-    completed_steps = list(conv_row[1] or [])
+    return dict(conv_row[0] or {}), list(conv_row[1] or [])
+
+
+def _store_flow_progress(
+    ctx: ToolContext, captured_data: dict[str, Any], completed_steps: list[str], current_step: str | None
+) -> None:
+    ctx.conn.execute(
+        "UPDATE conversations SET captured_data = %s, completed_steps = %s, current_step = %s "
+        "WHERE tenant_id = %s AND id = %s",
+        (Jsonb(captured_data), Jsonb(completed_steps), current_step, ctx.tenant_id, ctx.conversation_id),
+    )
+
+
+def set_captured_data(ctx: ToolContext, *, step_key: str, field: str, value: Any) -> dict[str, Any]:
+    flow_rows = _enabled_flow_rows(ctx.conn, ctx.tenant_id)
+    declared_by_key = {key: (declared or []) for key, _required, declared in flow_rows}
+    if step_key not in declared_by_key:
+        raise ToolError(f"unknown or disabled flow step: {step_key}")
+    declared_fields = declared_by_key[step_key]
+    if field not in declared_fields:
+        raise ToolError(f"field '{field}' is not declared for step '{step_key}'")
+
+    captured_data, completed_steps = _load_flow_progress(ctx)
 
     captured_data[field] = value
     step_complete = all(f in captured_data for f in declared_fields)
     if step_complete and step_key not in completed_steps:
         completed_steps.append(step_key)
 
-    ctx.conn.execute(
-        "UPDATE conversations SET captured_data = %s, completed_steps = %s, current_step = %s "
-        "WHERE tenant_id = %s AND id = %s",
-        (Jsonb(captured_data), Jsonb(completed_steps), step_key, ctx.tenant_id, ctx.conversation_id),
-    )
-    return {"captured_data": captured_data, "completed_steps": completed_steps, "step_complete": step_complete}
+    # current_step is always derived, never "the step just touched": early
+    # capture of later-step data must not jump the conversation forward.
+    current_step = first_incomplete_step([key for key, _r, _d in flow_rows], completed_steps)
+    _store_flow_progress(ctx, captured_data, completed_steps, current_step)
+    return {
+        "captured_data": captured_data,
+        "completed_steps": completed_steps,
+        "step_complete": step_complete,
+        "current_step": current_step,
+    }
+
+
+def complete_flow_step(ctx: ToolContext, *, step_key: str) -> dict[str, Any]:
+    """Mark a flow step done and advance to the next one.
+
+    This is the only way a step WITHOUT declared data fields (greeting,
+    propose_services...) can ever complete - set_captured_data refuses
+    them by design, which previously froze every conversation at
+    "not started" and deadlocked create_tentative_booking forever.
+    Order is code-enforced: a required earlier step can never be
+    skipped, and a step with declared data cannot complete until that
+    data is captured. Optional steps may be skipped past.
+    """
+    flow_rows = _enabled_flow_rows(ctx.conn, ctx.tenant_id)
+    flow_keys = [key for key, _required, _declared in flow_rows]
+    if step_key not in flow_keys:
+        raise ToolError(f"unknown or disabled flow step: {step_key}")
+
+    captured_data, completed_steps = _load_flow_progress(ctx)
+    if step_key in completed_steps:
+        return {
+            "completed_steps": completed_steps,
+            "current_step": first_incomplete_step(flow_keys, completed_steps),
+            "already_complete": True,
+        }
+
+    step_index = flow_keys.index(step_key)
+    missing_prior = [
+        key
+        for key, required, _declared in flow_rows[:step_index]
+        if required and key not in completed_steps
+    ]
+    if missing_prior:
+        raise ToolError(
+            f"cannot complete '{step_key}' yet, earlier required steps are not done: "
+            f"{', '.join(missing_prior)}. Work through them in order first."
+        )
+
+    declared_fields = next(declared for key, _r, declared in flow_rows if key == step_key) or []
+    missing_fields = [f for f in declared_fields if f not in captured_data]
+    if missing_fields:
+        raise ToolError(
+            f"cannot complete '{step_key}' before capturing: {', '.join(missing_fields)} "
+            "(record each with set_captured_data first)"
+        )
+
+    completed_steps.append(step_key)
+    current_step = first_incomplete_step(flow_keys, completed_steps)
+    _store_flow_progress(ctx, captured_data, completed_steps, current_step)
+    return {"completed_steps": completed_steps, "current_step": current_step, "step_complete": True}
 
 
 def create_tentative_booking(ctx: ToolContext, *, service_id: str, starts_at: str) -> dict[str, Any]:
@@ -227,8 +308,8 @@ def create_tentative_booking(ctx: ToolContext, *, service_id: str, starts_at: st
         "state": "tentative",
         "must_tell_customer": (
             "Tell the customer this booking is tentative and they must reconfirm shortly before "
-            "the appointment, or it will be released. Then record that with set_captured_data for "
-            "the confirmation_notice step."
+            "the appointment, or it will be released. Then mark the confirmation_notice step done "
+            "with complete_flow_step."
         ),
     }
 

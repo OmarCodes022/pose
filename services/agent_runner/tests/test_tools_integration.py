@@ -15,6 +15,7 @@ from agent_runner.tools import (
     ToolContext,
     ToolError,
     check_availability,
+    complete_flow_step,
     create_tentative_booking,
     get_services,
     save_customer_detail,
@@ -172,6 +173,117 @@ def test_create_tentative_booking_succeeds_once_required_steps_complete(db_conn,
         result = create_tentative_booking(ctx, service_id=str(fixture_ids["service_id"]), starts_at=starts_at)
     assert result["state"] == "tentative"
     assert "reconfirm" in result["must_tell_customer"]
+
+
+def _seed_default_flow(conn, tenant_id):
+    """The onboarding-seeded flow: five steps, no data_captured anywhere -
+    the exact shape every real tenant has."""
+    _seed_flow_step(conn, tenant_id, 1, "greeting", None)
+    _seed_flow_step(conn, tenant_id, 2, "propose_services", None)
+    _seed_flow_step(conn, tenant_id, 3, "schedule", None)
+    _seed_flow_step(conn, tenant_id, 4, "collect_details", None, required=False)
+    _seed_flow_step(conn, tenant_id, 5, "confirmation_notice", None)
+
+
+def _flow_state(conn, ids):
+    return conn.execute(
+        "SELECT current_step, completed_steps FROM conversations WHERE id = %s",
+        (ids["conversation_id"],),
+    ).fetchone()
+
+
+def test_complete_flow_step_advances_a_dataless_step_and_derives_current_step(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        result = complete_flow_step(ctx, step_key="greeting")
+        stored = _flow_state(db_conn, fixture_ids)
+    assert result["completed_steps"] == ["greeting"]
+    assert result["current_step"] == "propose_services"
+    assert stored == ("propose_services", ["greeting"])
+
+
+def test_complete_flow_step_refuses_out_of_order_completion(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])), pytest.raises(ToolError, match="greeting"):
+        complete_flow_step(ctx, step_key="schedule")
+
+
+def test_complete_flow_step_allows_skipping_an_optional_step(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        for key in ("greeting", "propose_services", "schedule"):
+            complete_flow_step(ctx, step_key=key)
+        # collect_details is optional: completing confirmation_notice past it is fine
+        result = complete_flow_step(ctx, step_key="confirmation_notice")
+    assert result["current_step"] == "collect_details"
+    assert "confirmation_notice" in result["completed_steps"]
+
+
+def test_complete_flow_step_is_idempotent_for_an_already_done_step(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        complete_flow_step(ctx, step_key="greeting")
+        result = complete_flow_step(ctx, step_key="greeting")
+    assert result["already_complete"] is True
+    assert result["completed_steps"] == ["greeting"]
+    assert result["current_step"] == "propose_services"
+
+
+def test_complete_flow_step_refuses_unknown_step(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])), pytest.raises(ToolError, match="unknown"):
+        complete_flow_step(ctx, step_key="nonexistent")
+
+
+def test_complete_flow_step_requires_declared_data_before_completing(db_conn, fixture_ids):
+    _seed_basic(db_conn, fixture_ids)
+    _seed_flow_step(db_conn, fixture_ids["tenant_id"], 1, "lock_service", ["service_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])), pytest.raises(ToolError, match="service_id"):
+        complete_flow_step(ctx, step_key="lock_service")
+
+
+def test_set_captured_data_derives_current_step_instead_of_jumping_to_the_captured_step(db_conn, fixture_ids):
+    # Early capture of later-step data must not move the conversation
+    # forward past incomplete earlier steps.
+    _seed_basic(db_conn, fixture_ids)
+    _seed_flow_step(db_conn, fixture_ids["tenant_id"], 1, "greeting", None)
+    _seed_flow_step(db_conn, fixture_ids["tenant_id"], 2, "lock_service", ["service_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        result = set_captured_data(
+            ctx, step_key="lock_service", field="service_id", value=str(fixture_ids["service_id"])
+        )
+        stored = _flow_state(db_conn, fixture_ids)
+    assert result["step_complete"] is True
+    assert result["current_step"] == "greeting"
+    assert stored[0] == "greeting"
+
+
+def test_default_flow_can_reach_a_booking_end_to_end(db_conn, fixture_ids):
+    # Regression for the flow deadlock: with the real seeded flow (no
+    # data_captured anywhere) set_captured_data could never complete any
+    # step, so create_tentative_booking refused forever.
+    _seed_basic(db_conn, fixture_ids)
+    _seed_default_flow(db_conn, fixture_ids["tenant_id"])
+    ctx = _ctx(db_conn, fixture_ids)
+    with tenant_scope(db_conn, str(fixture_ids["tenant_id"])):
+        for key in ("greeting", "propose_services", "schedule"):
+            complete_flow_step(ctx, step_key=key)
+        starts_at = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0).isoformat()
+        result = create_tentative_booking(ctx, service_id=str(fixture_ids["service_id"]), starts_at=starts_at)
+    assert result["state"] == "tentative"
+    assert "complete_flow_step" in result["must_tell_customer"]
 
 
 def test_create_tentative_booking_refuses_past_datetime(db_conn, fixture_ids):

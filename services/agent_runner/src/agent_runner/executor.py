@@ -20,6 +20,7 @@ from .tools import (
     ToolContext,
     ToolError,
     check_availability,
+    complete_flow_step,
     create_tentative_booking,
     get_services,
     save_customer_detail,
@@ -72,6 +73,26 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "toolSpec": {
+            "name": "complete_flow_step",
+            "description": (
+                "Mark the current conversation-flow step as done the moment its purpose is "
+                "achieved (you greeted, the customer chose a service, a time was agreed, ...). "
+                "Steps complete strictly in order - earlier required steps must be done first - "
+                "and a step with declared data fields requires that data to be captured with "
+                "set_captured_data before it can complete."
+            ),
+            "inputSchema": {
+                "json": {
+                    "type": "object",
+                    "properties": {"step_key": {"type": "string"}},
+                    "required": ["step_key"],
+                    "additionalProperties": False,
+                }
+            },
+        }
+    },
+    {
+        "toolSpec": {
             "name": "create_tentative_booking",
             "description": (
                 "Create a tentative booking. Refuses if required flow steps are still incomplete, "
@@ -116,6 +137,7 @@ _TOOL_FUNCTIONS = {
     "get_services": lambda ctx, args: get_services(ctx),
     "check_availability": lambda ctx, args: check_availability(ctx, **args),
     "set_captured_data": lambda ctx, args: set_captured_data(ctx, **args),
+    "complete_flow_step": lambda ctx, args: complete_flow_step(ctx, **args),
     "create_tentative_booking": lambda ctx, args: create_tentative_booking(ctx, **args),
     "save_customer_detail": lambda ctx, args: save_customer_detail(ctx, **args),
 }
