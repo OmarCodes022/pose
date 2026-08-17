@@ -608,6 +608,18 @@ Resources:
                   - STOPPED
                 group:
                   - !Sub family:rdv-baileys-worker-${Env}
+        # Liveness sweep. The rule above only fires for a task that DIED;
+        # a worker that hangs stays RUNNING and emits nothing, so the
+        # tenant's WhatsApp goes dark with no event to react to (observed
+        # in dev: a 503 whose reconnect never completed, silent for three
+        # days). This tick relaunches any session whose heartbeat has gone
+        # stale. Two minutes bounds the outage well under the 5 minute
+        # staleness threshold's own granularity while staying cheap.
+        StaleWorkerSweep:
+          Type: Schedule
+          Properties:
+            Schedule: rate(2 minutes)
+            Description: Relaunch workers whose heartbeat has gone stale
       Policies:
         - Statement:
             - Sid: SsmRead
@@ -618,12 +630,20 @@ Resources:
             # tenant whose current task died unexpectedly - the same
             # ecs:RunTask the API's wa-session/link makes. PassRole is
             # required because RunTask hands the task both an execution role
-            # and a task role. No StopTask (the supervisor only launches)
-            # and no Bedrock (§11.5), ever.
+            # and a task role. No Bedrock (§11.5), ever.
             - Sid: LaunchWorkerTask
               Effect: Allow
               Action: ecs:RunTask
               Resource: !Ref WorkerTaskDefinition
+            # StopTask is needed by the liveness sweep only: a WEDGED worker
+            # writes nothing, so the wa_sessions ownership fence can never
+            # retire it (fencing only bites on a write) and it would linger
+            # and fight its replacement over the same WhatsApp account.
+            # Scoped to this cluster's tasks.
+            - Sid: StopWedgedWorkerTask
+              Effect: Allow
+              Action: ecs:StopTask
+              Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/${WorkerCluster}/*
             - Sid: PassWorkerRoles
               Effect: Allow
               Action: iam:PassRole
