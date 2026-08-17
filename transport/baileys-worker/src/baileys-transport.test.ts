@@ -61,6 +61,19 @@ class FakeBaileysSocket implements BaileysSocketLike {
     return this.pairingCodeResponse;
   }
 
+  // Profile-photo lookups for the contact avatar. A jid in `photoThrows` throws
+  // (Baileys' no-photo/hidden case); otherwise the mapped url (or undefined) is
+  // returned. `photoCalls` records every jid asked, so a test can assert the
+  // owner's own (fromMe) messages never trigger a lookup.
+  photoResponses = new Map<string, string>();
+  photoThrows = new Set<string>();
+  photoCalls: string[] = [];
+  async profilePictureUrl(jid: string): Promise<string | undefined> {
+    this.photoCalls.push(jid);
+    if (this.photoThrows.has(jid)) throw new Error('item-not-found (404)');
+    return this.photoResponses.get(jid);
+  }
+
   ev = {
     on: (event: string, handler: (arg?: unknown) => void) => {
       (this.handlers[event] ??= []).push(handler);
@@ -189,6 +202,129 @@ describe('BaileysTransport inbound messages', () => {
 
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ fromPhoneNumber: '+33600000002', kind: 'text', text: 'dispo demain?', fromMe: false });
+  });
+
+  it('captures the customer push name and profile photo on an inbound text message', async () => {
+    const { socket, transport } = setup();
+    socket.photoResponses.set('33600000002@s.whatsapp.net', 'https://pps.whatsapp.net/jamal.jpg');
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          pushName: 'Jamal',
+          message: { conversation: 'dispo demain?' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ pushName: 'Jamal', photoUrl: 'https://pps.whatsapp.net/jamal.jpg' });
+  });
+
+  it("captures the owner's saved contact name from WhatsApp contact sync", async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    // The owner has this number saved as "Maman"; the contact also carries its
+    // own push name. Contact.name (saved) is what we key, not Contact.notify.
+    socket.emit('contacts.upsert', [{ id: '33600000002@s.whatsapp.net', name: 'Maman', notify: 'Jamal' }]);
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          pushName: 'Jamal',
+          message: { conversation: 'coucou' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ contactName: 'Maman', pushName: 'Jamal' });
+  });
+
+  it('captures saved contact names from the initial history sync (messaging-history.set)', async () => {
+    const { socket, transport } = setup();
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messaging-history.set', { contacts: [{ id: '33600000002@s.whatsapp.net', name: 'Papa' }] });
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          message: { conversation: 'bonjour' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ contactName: 'Papa' });
+  });
+
+  it('treats a missing/hidden profile photo as no photo without surfacing an error', async () => {
+    const { socket, transport, errors } = setup();
+    socket.photoThrows.add('33600000002@s.whatsapp.net');
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa1', fromMe: false },
+          pushName: 'Jamal',
+          message: { conversation: 'salut' },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0].photoUrl).toBeUndefined();
+    expect(received[0].pushName).toBe('Jamal');
+    expect(errors).toHaveLength(0);
+  });
+
+  it('does not capture identity or look up a photo for an owner-sent (fromMe) message', async () => {
+    const { socket, transport } = setup();
+    socket.photoResponses.set('33600000002@s.whatsapp.net', 'https://pps.whatsapp.net/owner.jpg');
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-owner', fromMe: true },
+          pushName: 'The Owner',
+          message: { conversation: 'je vous rappelle' },
+          messageTimestamp: 1700000001,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    // pushName on a fromMe message is the OWNER's, so none of the customer
+    // identity is captured, and the photo lookup is skipped entirely.
+    expect(received[0].pushName).toBeUndefined();
+    expect(received[0].contactName).toBeUndefined();
+    expect(received[0].photoUrl).toBeUndefined();
+    expect(socket.photoCalls).not.toContain('33600000002@s.whatsapp.net');
   });
 
   it('forwards an owner-sent (fromMe) text message flagged fromMe, keyed by the recipient number', async () => {
@@ -564,6 +700,50 @@ describe('BaileysTransport inbound messages', () => {
 
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ kind: 'audio', mediaS3Key: undefined });
+  });
+
+  it('reports a voice note duration (audioMessage.seconds) for the Inbox preview (issue #10)', async () => {
+    const downloadMedia: DownloadMedia = async () => ({ bytes: Buffer.from('ogg'), contentType: 'audio/ogg' });
+    const { socket, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-audio', fromMe: false },
+          message: { audioMessage: { mimetype: 'audio/ogg', seconds: 7 } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ kind: 'audio', mediaDurationSec: 7, mediaFilename: undefined });
+  });
+
+  it('reports a document file name (documentMessage.fileName) for the Inbox preview (issue #10)', async () => {
+    const downloadMedia: DownloadMedia = async () => ({ bytes: Buffer.from('pdf'), contentType: 'application/pdf' });
+    const { socket, transport } = setup('+33600000001', downloadMedia);
+    const received: InboundMessage[] = [];
+    transport.onInboundMessage(async (m) => {
+      received.push(m);
+    });
+
+    socket.emit('messages.upsert', {
+      messages: [
+        {
+          key: { remoteJid: '33600000002@s.whatsapp.net', id: 'wa-doc', fromMe: false },
+          message: { documentMessage: { mimetype: 'application/pdf', fileName: 'devis.pdf', caption: 'le devis' } },
+          messageTimestamp: 1700000000,
+        },
+      ],
+    });
+    await flushMicrotasks();
+
+    expect(received[0]).toMatchObject({ kind: 'document', text: 'le devis', mediaFilename: 'devis.pdf', mediaDurationSec: undefined });
   });
 });
 

@@ -62,6 +62,14 @@ export function makeInboundForwarder(
       kind: message.kind,
       content: message.text ?? '',
       media_s3_key: message.mediaS3Key,
+      // Inbox media preview (issue #10): voice-note duration + document name.
+      media_duration_sec: message.mediaDurationSec,
+      media_filename: message.mediaFilename,
+      // Contact identity for the posé avatar + name: push name, the owner's
+      // saved contact name, and the profile-photo URL (all customer-only).
+      push_name: message.pushName,
+      contact_name: message.contactName,
+      photo_url: message.photoUrl,
       reaction_wa_message_id: message.reactionWaMessageId,
       // A customer reply carries the quoted message's wa id (contextInfo
       // stanzaId); forwarded so agent_runner records quoted_wa_message_id.

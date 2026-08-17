@@ -41,6 +41,18 @@ export interface InboundEnvelope {
   kind: MessageKind | 'reaction';
   content: string;
   media_s3_key?: string;
+  // Inbox media preview (issue #10): a voice note's duration in seconds and a
+  // document's original file name, forwarded so agent_runner persists them on
+  // the message row and the conversations list can show "0:07" / the file name.
+  media_duration_sec?: number;
+  media_filename?: string;
+  // WhatsApp contact identity for the posé avatar + name (posé contact sheet):
+  // the contact's own push name, the owner's saved address-book name for the
+  // number, and their profile-photo URL. Each is present only when captured
+  // this delivery; agent_runner COALESCEs so a gap never wipes a stored value.
+  push_name?: string;
+  contact_name?: string;
+  photo_url?: string;
   // A reaction's own message id (agent_runner stores it in
   // message_reactions.wa_message_id). Only present for kind='reaction'.
   reaction_wa_message_id?: string;

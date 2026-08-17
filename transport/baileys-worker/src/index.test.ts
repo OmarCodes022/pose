@@ -56,6 +56,56 @@ describe('makeInboundForwarder', () => {
     expect(published[0]?.media_s3_key).toBe('tenants/t1/inbound/wa1');
   });
 
+  it('carries a voice-note duration and a document file name through for the Inbox preview (issue #10)', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-audio',
+      fromPhoneNumber: '+33600000001',
+      kind: 'audio',
+      mediaS3Key: 'tenants/t1/inbound/wa-audio',
+      mediaDurationSec: 7,
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-doc',
+      fromPhoneNumber: '+33600000001',
+      kind: 'document',
+      mediaS3Key: 'tenants/t1/inbound/wa-doc',
+      mediaFilename: 'devis.pdf',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]?.media_duration_sec).toBe(7);
+    expect(published[1]?.media_filename).toBe('devis.pdf');
+  });
+
+  it('forwards the captured contact identity (push name, saved name, photo url)', async () => {
+    const published: InboundEnvelope[] = [];
+    const forward = makeInboundForwarder(async (message) => {
+      published.push(message);
+    });
+    await forward({
+      tenantId: 't1',
+      waMessageId: 'wa-id',
+      fromPhoneNumber: '+33600000001',
+      kind: 'text',
+      text: 'coucou',
+      pushName: 'Jamal',
+      contactName: 'Maman',
+      photoUrl: 'https://pps.whatsapp.net/jamal.jpg',
+      sentAt: '2026-01-01T00:00:00Z',
+    });
+    expect(published[0]).toMatchObject({
+      push_name: 'Jamal',
+      contact_name: 'Maman',
+      photo_url: 'https://pps.whatsapp.net/jamal.jpg',
+    });
+  });
+
   it('forwards a customer reaction as kind=reaction with the emoji and the reaction/target ids', async () => {
     const published: InboundEnvelope[] = [];
     const forward = makeInboundForwarder(async (message) => {
