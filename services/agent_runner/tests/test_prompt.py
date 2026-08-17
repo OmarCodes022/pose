@@ -73,6 +73,43 @@ def test_missing_required_steps_are_surfaced():
     assert "datetime" in flow_text
 
 
+def _flow_text(flow):
+    provider = ProviderProfile(
+        business_name="Chez Aicha", owner_name=None, tone_instructions=None, languages=["fr"], default_language="fr"
+    )
+    services = ServiceSummary(services_text="none", horaires_text="none")
+    customer = CustomerSheet(name=None, notes=None, tags=[], booking_highlights="none", no_show_count=0)
+    blocks = assemble_system_blocks(provider, services, flow, customer, active_language="fr")
+    return next(b["text"] for b in blocks if "Conversation flow:" in b.get("text", ""))
+
+
+def test_flow_block_states_the_current_step_and_the_no_repeat_contract():
+    text = _flow_text(
+        FlowState(
+            flow_definition_text="1. greeting [DONE]\n2. propose_services [CURRENT]",
+            current_step="propose_services",
+            completed_steps=["greeting"],
+        )
+    )
+    assert "Current step: propose_services" in text
+    assert "Steps already done: greeting" in text
+    assert "NEVER redo a step marked DONE" in text
+    assert "no second greeting" in text
+    assert "complete_flow_step" in text
+    assert "strictly in the order listed" in text
+
+
+def test_flow_block_handles_a_fully_completed_flow():
+    text = _flow_text(
+        FlowState(
+            flow_definition_text="1. greeting [DONE]",
+            current_step=None,
+            completed_steps=["greeting"],
+        )
+    )
+    assert "Current step: none (every configured step is already done)" in text
+
+
 def _provider_block(blocks):
     return next(b["text"] for b in blocks if "Provider:" in b.get("text", ""))
 
