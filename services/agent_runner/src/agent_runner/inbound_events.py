@@ -162,6 +162,11 @@ def record_owner_sent_message(conn: psycopg.Connection, tenant_id: str, message:
     content = message.get("content") or ""
     kind = message.get("kind", "text")
     media_s3_key = message.get("media_s3_key")
+    # Inbox media preview (issue #10): the owner can also send a voice note or a
+    # document from their own phone, so carry the same duration/file-name fields
+    # the customer inbound path records.
+    media_duration_sec = message.get("media_duration_sec")
+    media_filename = message.get("media_filename")
     sent_at = datetime.fromisoformat(message["sent_at"])
 
     conversation_id = resolve_conversation(conn, tenant_id, from_phone_number)
@@ -178,16 +183,26 @@ def record_owner_sent_message(conn: psycopg.Connection, tenant_id: str, message:
         return {"status": "owner_sent_duplicate", "conversation_id": str(conversation_id), "inserted": False}
 
     inserted = conn.execute(
-        "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, sent_at) "
-        "VALUES (gen_random_uuid(), %s, %s, %s, 'provider', %s, %s, %s, %s) "
+        "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, "
+        "media_duration_sec, media_filename, sent_at) "
+        "VALUES (gen_random_uuid(), %s, %s, %s, 'provider', %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (tenant_id, wa_message_id) WHERE wa_message_id IS NOT NULL DO NOTHING",
-        (tenant_id, conversation_id, wa_message_id, kind, content, media_s3_key, sent_at),
+        (tenant_id, conversation_id, wa_message_id, kind, content, media_s3_key, media_duration_sec, media_filename, sent_at),
     )
     if inserted.rowcount > 0:
-        # The owner is active here, so this is not an unread customer message -
-        # bump recency only, never unread_count.
+        # Phone -> app read sync (issue #1): the owner replying to this chat from
+        # their OWN WhatsApp is definitive proof they have seen it, so clear the
+        # unread state here too. This is the reliable fallback for the read sync:
+        # the chats.update/unreadCount-0 signal a bare read would need is driven
+        # by WhatsApp app-state sync, which fails to decode on this account
+        # (CloudWatch: "regular_low blocked on missing key ... parking after 2
+        # attempts") and is further suppressed by the owner's read-receipts-OFF
+        # setting - so a read WITHOUT a reply may not clear (documented limit).
+        # Zero both the count and the manual mark, mirroring clear_conversation_
+        # unread and the app's own mark-read. bump recency in the same statement.
         conn.execute(
-            "UPDATE conversations SET last_message_at = GREATEST(last_message_at, %s) "
+            "UPDATE conversations SET last_message_at = GREATEST(last_message_at, %s), "
+            "unread_count = 0, unread_marked = false "
             "WHERE tenant_id = %s AND id = %s",
             (sent_at, tenant_id, conversation_id),
         )

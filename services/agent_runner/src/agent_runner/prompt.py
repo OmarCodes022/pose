@@ -58,6 +58,7 @@ class FlowState:
     current_step: str | None
     captured_data: dict[str, Any] = field(default_factory=dict)
     missing_required: list[str] = field(default_factory=list)
+    completed_steps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -133,17 +134,32 @@ def _render_services(services: ServiceSummary) -> str:
 
 def _render_flow(flow: FlowState) -> str:
     lines = [
-        "Conversation flow:",
+        "Conversation flow: the provider configured this exact step sequence - follow it.",
         flow.flow_definition_text,
-        f"Current step: {flow.current_step or 'not started'}",
-        f"Captured data so far: {flow.captured_data or 'none'}",
     ]
+    if flow.current_step:
+        lines.append(f"Current step: {flow.current_step}")
+    else:
+        lines.append("Current step: none (every configured step is already done)")
+    if flow.completed_steps:
+        lines.append(f"Steps already done: {', '.join(flow.completed_steps)}")
+    lines.append(f"Captured data so far: {flow.captured_data or 'none'}")
     if flow.missing_required:
         lines.append(f"Still missing (required): {', '.join(flow.missing_required)}")
     lines.append(
-        "Work toward completing the remaining required steps in order, but if "
-        "the customer gives later-step information early, capture it and skip "
-        "ahead. Never re-ask what is already captured."
+        "Flow rules:\n"
+        "- Advance through the steps strictly in the order listed. Focus this reply on the "
+        "current step; it is fine to finish it and start the next in the same reply when "
+        "natural (for example greet, then present services).\n"
+        "- The moment a step's purpose is achieved, call complete_flow_step with that step's "
+        "key, in order, before ending your turn - this is how the flow advances.\n"
+        "- Never skip a required step, and NEVER redo a step marked DONE: no second greeting "
+        "or self-introduction, no re-proposing services after one was chosen, no re-asking "
+        "for a time already agreed.\n"
+        "- Never re-ask anything already in the captured data. If the customer volunteers "
+        "later-step information early, store it immediately with set_captured_data.\n"
+        "- The earlier messages in this conversation already happened: if you greeted or "
+        "proposed services there, do not repeat it, even if the step is not yet marked DONE."
     )
     return "\n".join(lines)
 

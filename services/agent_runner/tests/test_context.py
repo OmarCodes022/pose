@@ -77,3 +77,54 @@ def test_system_blocks_end_with_the_language_constraint(db_conn):
     ctx = load_conversation_context(db_conn, str(tenant_id), str(conversation_id))
 
     assert "You reply ONLY in fr" in ctx.system_blocks[-1]["text"]
+
+
+def _seed_flow(conn, tenant_id):
+    with tenant_scope(conn, tenant_id):
+        for order, key, instructions in (
+            (1, "greeting", {"fr": "Accueille avec le sourire", "en": "Warm welcome"}),
+            (2, "propose_services", None),
+            (3, "schedule", None),
+        ):
+            conn.execute(
+                'INSERT INTO flow_steps (id, tenant_id, "order", key, required, enabled, instructions) '
+                "VALUES (gen_random_uuid(), %s, %s, %s, true, true, %s)",
+                (tenant_id, order, key, Jsonb(instructions)),
+            )
+
+
+def _flow_block(ctx):
+    return next(b["text"] for b in ctx.system_blocks if "Conversation flow:" in b.get("text", ""))
+
+
+def test_flow_block_marks_derived_current_step_and_statuses(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    _seed_flow(db_conn, tenant_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE conversations SET completed_steps = %s WHERE tenant_id = %s AND id = %s",
+            (Jsonb(["greeting"]), tenant_id, conversation_id),
+        )
+
+    ctx = load_conversation_context(db_conn, str(tenant_id), str(conversation_id))
+    flow_text = _flow_block(ctx)
+
+    assert "1. greeting [DONE]" in flow_text
+    assert "2. propose_services [CURRENT]" in flow_text
+    assert "3. schedule [pending]" in flow_text
+    assert "Current step: propose_services" in flow_text
+    # the owner's per-language instructions reach the prompt
+    assert "Accueille avec le sourire" in flow_text
+
+
+def test_flow_block_starts_on_the_first_step_for_a_fresh_conversation(db_conn):
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    _seed_flow(db_conn, tenant_id)
+
+    ctx = load_conversation_context(db_conn, str(tenant_id), str(conversation_id))
+    flow_text = _flow_block(ctx)
+
+    assert "1. greeting [CURRENT]" in flow_text
+    assert "Current step: greeting" in flow_text

@@ -38,7 +38,8 @@ from .confirmation import handle_confirmation_trigger
 from .context import load_conversation_context
 from .draft_actions import process_draft_action
 from .executor import TOOL_SPECS, Executor
-from .inbound import resolve_conversation
+from .history import load_conversation_history
+from .inbound import resolve_conversation, update_customer_identity
 from .inbound_events import (
     capture_inbound_reaction,
     clear_conversation_unread,
@@ -171,6 +172,11 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
     from_phone_number = message["from_phone_number"]
     content = message["content"]
     media_s3_key = message.get("media_s3_key")
+    # Inbox media preview (issue #10): a voice note's duration and a document's
+    # file name, captured by the worker; NULL for text and for the media kind
+    # that does not carry them.
+    media_duration_sec = message.get("media_duration_sec")
+    media_filename = message.get("media_filename")
     # Reply/quote (B1): when the customer's message quotes another, the worker
     # forwards the quoted message's wa id (contextInfo.stanzaId). Persist it so
     # the app resolves it to the quoted bubble and renders the reply preview.
@@ -181,11 +187,24 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         # Baileys only sends a phone number; map it to a conversation,
         # creating the customer + conversation on first contact.
         conversation_id = resolve_conversation(conn, tenant_id, from_phone_number)
+        # Refresh the WhatsApp avatar + name signals the worker captured for this
+        # contact (push name, the owner's saved contact name, profile photo URL).
+        # A blank/absent field never overwrites a stored one (COALESCE).
+        update_customer_identity(
+            conn,
+            tenant_id,
+            from_phone_number,
+            wa_name=message.get("push_name"),
+            contact_name=message.get("contact_name"),
+            photo_url=message.get("photo_url"),
+        )
         inserted = conn.execute(
             "INSERT INTO messages "
-            "(id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, quoted_wa_message_id, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key, quoted_wa_message_id, sent_at),
+            "(id, tenant_id, conversation_id, wa_message_id, author, kind, content, media_s3_key, "
+            "media_duration_sec, media_filename, quoted_wa_message_id, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, 'customer', %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (tenant_id, conversation_id, message.get("wa_message_id"), kind, content, media_s3_key,
+             media_duration_sec, media_filename, quoted_wa_message_id, sent_at),
         )
         # ON CONFLICT DO NOTHING means a duplicate queue delivery of the
         # same wa_message_id inserts nothing - only bump recency/unread and
@@ -206,6 +225,10 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         since = last_agent_reply_at(conn, tenant_id, conversation_id)
         batch = collect_unprocessed_messages(conn, tenant_id, conversation_id, since)
         batch_text = "\n".join(m["content"] for m in batch if m["content"])
+        # Full transcript (it already includes the batch inserted above):
+        # without it the model has no memory of its own previous replies
+        # and re-greets/re-proposes on every turn.
+        history = load_conversation_history(conn, tenant_id, conversation_id)
 
     ctx = load_conversation_context(conn, tenant_id, conversation_id, inbound_text=batch_text)
     if ctx is None:
@@ -240,7 +263,9 @@ def process_message(message: dict[str, Any], deps: HandlerDeps) -> dict[str, Any
         )
         return {"status": "confirmation_pending_approval", "draft_id": trigger_result.draft_id}
 
-    conversation_messages = [{"role": "user", "content": [{"text": batch_text}]}]
+    # Fall back to the bare batch if history came out empty (e.g. every
+    # row was empty text) - the converse API needs at least one user turn.
+    conversation_messages = history or [{"role": "user", "content": [{"text": batch_text}]}]
     executor = Executor(conn, tenant_id, conversation_id, customer_id, active_language)
 
     result = deps.converse_client.call_with_tools(system_blocks, conversation_messages, executor)

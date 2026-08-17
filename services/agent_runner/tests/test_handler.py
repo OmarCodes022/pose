@@ -28,6 +28,20 @@ class AlwaysWrongLanguageClient:
         return ConverseResult(text="This reply is always in English")
 
 
+class RecordingConverseClient:
+    """Captures exactly what the model was given."""
+
+    def __init__(self, text: str):
+        self._text = text
+        self.system_blocks = None
+        self.messages = None
+
+    def call_with_tools(self, system_blocks, messages, tool_executor):
+        self.system_blocks = system_blocks
+        self.messages = [dict(m) for m in messages]
+        return ConverseResult(text=self._text)
+
+
 def _seed(conn, tenant_id, conversation_id, customer_id, service_id, ai_status="auto", ai_globally_paused=False):
     with tenant_scope(conn, tenant_id):
         conn.execute(
@@ -98,7 +112,42 @@ def test_process_message_sends_reply_and_persists_it(db_conn):
     assert str(rows[-1][0]) == sent_message_id
 
 
-def test_process_message_publishes_message_created_for_the_inbound_and_the_reply(db_conn):
+def test_process_message_replays_prior_turns_so_the_model_sees_its_own_replies(db_conn):
+    # Regression for the re-greeting loop: the model used to receive ONLY
+    # the newest customer batch, so every call looked like a brand-new
+    # conversation and it greeted/proposed again every time.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, wa_message_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'wa-h1', 'customer', 'text', 'Hello', now() - interval '10 minutes')",
+            (tenant_id, conversation_id),
+        )
+        db_conn.execute(
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, 'agent', 'text', 'Bonjour ! Je te propose un massage.', "
+            "now() - interval '9 minutes')",
+            (tenant_id, conversation_id),
+        )
+
+    client = RecordingConverseClient("D'accord, quel jour de la semaine te conviendrait pour le massage ?")
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=client,
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+    result = process_message(_message(tenant_id, conversation_id, content="Ca depend"), deps)
+
+    assert result["status"] == "sent"
+    roles = [m["role"] for m in client.messages]
+    texts = [m["content"][0]["text"] for m in client.messages]
+    assert roles == ["user", "assistant", "user"]
+    assert texts[0] == "Hello"
+    assert texts[1] == "Bonjour ! Je te propose un massage."
+    assert texts[-1] == "Ca depend"
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
 
@@ -157,6 +206,41 @@ def test_process_message_persists_kind_and_media_s3_key_for_an_inbound_media_mes
             "SELECT kind, media_s3_key FROM messages WHERE tenant_id = %s AND conversation_id = %s", (tenant_id, conversation_id)
         ).fetchone()
     assert row == ("image", "tenants/t1/inbound/wa1")
+
+
+def test_process_message_persists_audio_duration_and_document_filename(db_conn):
+    # Inbox media preview (issue #10): the worker forwards a voice note's
+    # duration and a document's file name; both must land on the message row.
+    tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
+    _seed(db_conn, tenant_id, conversation_id, customer_id, service_id, ai_status="paused")
+
+    deps = HandlerDeps(
+        conn=db_conn,
+        converse_client=FakeConverseClient("unused"),
+        classification_client=FakeConverseClient("unused"),
+        outbound_sender=lambda *a: None,
+        notif_sender=lambda *a: None,
+    )
+
+    voice = _message(tenant_id, conversation_id, wa_message_id="wa-audio", content="")
+    voice.update({"kind": "audio", "media_s3_key": "tenants/t1/inbound/wa-audio", "media_duration_sec": 7})
+    process_message(voice, deps)
+
+    doc = _message(tenant_id, conversation_id, wa_message_id="wa-doc", content="")
+    doc.update({"kind": "document", "media_s3_key": "tenants/t1/inbound/wa-doc", "media_filename": "devis.pdf"})
+    process_message(doc, deps)
+
+    with tenant_scope(db_conn, tenant_id):
+        rows = {
+            kind: (dur, name)
+            for kind, dur, name in db_conn.execute(
+                "SELECT kind, media_duration_sec, media_filename FROM messages "
+                "WHERE tenant_id = %s AND conversation_id = %s",
+                (tenant_id, conversation_id),
+            ).fetchall()
+        }
+    assert rows["audio"] == (7, None)
+    assert rows["document"] == (None, "devis.pdf")
 
 
 def test_process_message_persists_quoted_wa_message_id_for_a_customer_reply(db_conn):
@@ -504,12 +588,17 @@ def test_process_message_records_owner_sent_message_as_provider_without_ai(db_co
     assert row == ("provider", "text", "je vous rappelle demain")
 
 
-def test_owner_sent_message_bumps_recency_but_not_unread(db_conn):
+def test_owner_sent_message_clears_unread_and_bumps_recency(db_conn):
+    # Phone -> app read sync fallback (issue #1): the owner replying from their
+    # OWN WhatsApp is proof they read the chat, so recording that provider
+    # message clears the unread state (both the count and any manual mark) as
+    # well as bumping recency.
     tenant_id, conversation_id, customer_id, service_id = (uuid.uuid4() for _ in range(4))
     _seed(db_conn, tenant_id, conversation_id, customer_id, service_id)
     with tenant_scope(db_conn, tenant_id):
         db_conn.execute(
-            "UPDATE conversations SET unread_count = 3 WHERE tenant_id = %s AND id = %s", (tenant_id, conversation_id)
+            "UPDATE conversations SET unread_count = 3, unread_marked = true WHERE tenant_id = %s AND id = %s",
+            (tenant_id, conversation_id),
         )
 
     deps = HandlerDeps(
@@ -523,11 +612,12 @@ def test_owner_sent_message_bumps_recency_but_not_unread(db_conn):
 
     with tenant_scope(db_conn, tenant_id):
         row = db_conn.execute(
-            "SELECT unread_count, last_message_at FROM conversations WHERE tenant_id = %s AND id = %s",
+            "SELECT unread_count, unread_marked, last_message_at FROM conversations WHERE tenant_id = %s AND id = %s",
             (tenant_id, conversation_id),
         ).fetchone()
-    assert row[0] == 3
-    assert row[1] is not None
+    assert row[0] == 0
+    assert row[1] is False
+    assert row[2] is not None
 
 
 def test_owner_sent_dedupes_poses_own_send_recorded_by_wa_message_id(db_conn):

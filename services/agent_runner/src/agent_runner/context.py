@@ -17,6 +17,7 @@ from shared.db import tenant_scope
 from shared.language import LanguageGate
 
 from .prompt import CustomerSheet, FlowState, ProviderProfile, ServiceSummary, assemble_system_blocks
+from .tools import first_incomplete_step
 
 
 @dataclass
@@ -51,7 +52,7 @@ def load_conversation_context(
         ).fetchone()
         if conv_row is None:
             return None
-        (customer_id, active_language, ai_status, current_step, completed_steps, captured_data, summary) = conv_row
+        (customer_id, active_language, ai_status, _stored_current_step, completed_steps, captured_data, summary) = conv_row
 
         tenant_row = conn.execute(
             "SELECT business_name, owner_name, ai_personality, languages, default_language, ai_globally_paused, "
@@ -91,7 +92,7 @@ def load_conversation_context(
             (tenant_id,),
         ).fetchall()
         flow_rows = conn.execute(
-            'SELECT key, goal, required, data_captured FROM flow_steps '
+            'SELECT key, goal, required, data_captured, instructions FROM flow_steps '
             'WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
             (tenant_id,),
         ).fetchall()
@@ -115,16 +116,22 @@ def load_conversation_context(
         services_text=_render_services(services_rows, active_language),
         horaires_text="see check_availability for live slots",
     )
+    completed = list(completed_steps or [])
     missing_required = [
         key
-        for key, _goal, required, _data_captured in flow_rows
-        if required and key not in (completed_steps or []) and key != "confirmation_notice"
+        for key, _goal, required, _data_captured, _instructions in flow_rows
+        if required and key not in completed and key != "confirmation_notice"
     ]
+    # The step the conversation is ON is always derived from the flow
+    # definition + what is complete, never trusted from the stored column
+    # (which can lag or carry the old "last captured step" semantics).
+    derived_current = first_incomplete_step([row[0] for row in flow_rows], completed)
     flow = FlowState(
-        flow_definition_text=_render_flow_definition(flow_rows),
-        current_step=current_step,
+        flow_definition_text=_render_flow_definition(flow_rows, completed, derived_current, active_language),
+        current_step=derived_current,
         captured_data=captured_data or {},
         missing_required=missing_required,
+        completed_steps=completed,
     )
     (display_name, first_name, notes, tags, no_show_count, visit_count, vip_note, blocked) = customer_row
     customer = CustomerSheet(
@@ -165,6 +172,40 @@ def _render_services(rows: list[tuple[Any, ...]], active_language: str) -> str:
     return "\n".join(lines) or "no active services"
 
 
-def _render_flow_definition(rows: list[tuple[Any, ...]]) -> str:
-    lines = [f"- {key}: {goal or ''} (required={required})" for key, goal, required, _data in rows]
+def _render_flow_definition(
+    rows: list[tuple[Any, ...]],
+    completed_steps: list[str],
+    current_step: str | None,
+    active_language: str,
+) -> str:
+    """Numbered step list with live status markers plus the owner's goal
+    and per-language instructions - the full configured flow, not just
+    the step keys."""
+    lines = []
+    for index, (key, goal, required, data_captured, instructions) in enumerate(rows, start=1):
+        if key in completed_steps:
+            status = "DONE"
+        elif key == current_step:
+            status = "CURRENT"
+        else:
+            status = "pending"
+        line = f"{index}. {key} [{status}] ({'required' if required else 'optional'})"
+        if goal:
+            line += f" - goal: {goal}"
+        instruction = _instruction_text(instructions, active_language)
+        if instruction:
+            line += f" - instructions: {instruction}"
+        if data_captured:
+            line += f" - captures: {', '.join(data_captured)}"
+        lines.append(line)
     return "\n".join(lines) or "no flow defined"
+
+
+def _instruction_text(instructions: Any, active_language: str) -> str | None:
+    """instructions is per-language jsonb by convention, but the API
+    accepts arbitrary JSON - tolerate a plain string too."""
+    if isinstance(instructions, str):
+        return instructions or None
+    if isinstance(instructions, dict):
+        return instructions.get(active_language) or next(iter(instructions.values()), None)
+    return None
