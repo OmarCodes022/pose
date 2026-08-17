@@ -13,6 +13,7 @@ import { useApiClient } from '../api/useApiClient';
 import { useAiBlocked } from '../hooks/useAiBlocked';
 import { PressableScale, ScrIn } from '../components/anim';
 import { DayTimeline } from '../components/DayTimeline';
+import { ErrorState } from '../components/ErrorState';
 import { WeekTimeline } from '../components/WeekTimeline';
 import '../i18n';
 import type { CalendarStackParamList } from '../navigation/types';
@@ -86,7 +87,7 @@ export function CalendarScreen() {
   const todayKey = toDateKey(new Date());
   const isToday = viewMode === 'day' && selectedDate === todayKey;
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['bookings', rangeFrom, rangeTo],
     queryFn: () => fetchBookings(client, rangeFrom, rangeTo),
   });
@@ -160,9 +161,7 @@ export function CalendarScreen() {
               <ActivityIndicator color={colors.sage} />
             </View>
           ) : isError ? (
-            <View style={styles.center}>
-              <Text style={styles.errorText}>{t('app_err_load_bookings')}</Text>
-            </View>
+            <ErrorState error={error} onRetry={() => void refetch()} />
           ) : viewMode === 'day' ? (
             <DayTimeline bookings={data ?? []} onPressBooking={goToBooking} isToday={isToday} availabilityHours={availabilityHours} aiBlocked={aiBlocked} />
           ) : (
@@ -323,11 +322,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 48,
-  },
-  errorText: {
-    fontSize: 14,
-    fontFamily: fonts.body,
-    color: colors.t2,
   },
   newBookingWrap: {
     paddingHorizontal: 18,

@@ -11,6 +11,7 @@ import { fetchBookingDetail, updateBooking } from '../api/bookings';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { PressableScale, SheetUp } from '../components/anim';
+import { ErrorState } from '../components/ErrorState';
 import { TeardropDot } from '../components/Glyphs';
 import '../i18n';
 import type { CalendarStackParamList, RootTabParamList } from '../navigation/types';
@@ -86,7 +87,7 @@ export function BookingDetailScreen() {
   const queryClient = useQueryClient();
 
   const queryKey = ['booking', bookingId];
-  const { data, isLoading, isError } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
+  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey, queryFn: () => fetchBookingDetail(client, bookingId) });
   const { blocked: aiBlocked } = useAiBlocked();
   // The address row reads the CURRENT studio address, not a booking
   // snapshot (that snapshot only exists in the customer history list -
@@ -116,9 +117,7 @@ export function BookingDetailScreen() {
   if (isError || !data) {
     return (
       <Sheet onClose={closeSheet} insetBottom={insets.bottom}>
-        <View style={styles.centerPad}>
-          <Text style={styles.errorText}>{t('app_err_load_booking')}</Text>
-        </View>
+        <ErrorState error={error} onRetry={() => void refetch()} />
       </Sheet>
     );
   }
@@ -329,10 +328,6 @@ const styles = StyleSheet.create({
   centerPad: {
     paddingVertical: 40,
     alignItems: 'center',
-  },
-  errorText: {
-    color: colors.t2,
-    fontFamily: fonts.body,
   },
   eyebrowRow: {
     flexDirection: 'row',

@@ -125,7 +125,7 @@ describe('CalendarScreen', () => {
 
     await renderCalendar();
 
-    await waitFor(() => expect(screen.getByText('Could not load bookings.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('navigates to Next day when the Next button is pressed, refetching bookings', async () => {
