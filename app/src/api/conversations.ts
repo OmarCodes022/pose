@@ -11,14 +11,35 @@ export type MessageKind = 'text' | 'image' | 'audio' | 'document' | 'system' | '
 export interface ConversationSummary {
   conversation_id: string;
   customer_name: string | null;
+  // The contact's phone number, always returned by the API. Used as the
+  // last-resort display name so a row never shows a dead "Unknown": the
+  // name resolves contact name -> WhatsApp name -> number (server-side),
+  // and this is the client-side guard for the same fallback.
+  phone_number?: string | null;
   last_message_preview: string | null;
   // The kind of the last message, used to label non-text previews in the
-  // inbox ("📷 Photo" / "🎤 Voice note" / …). Optional: the backend
+  // inbox ("Photo" / "Voice note" / …, no emoji). Optional: the backend
   // /conversations summary does NOT yet return this (list_conversations
   // selects only content). Until it does, the inbox falls back to a generic
   // "Attachment" label for empty previews. See list_conversations in
   // services/api/src/api/conversation_routes.py.
   last_message_kind?: MessageKind | null;
+  // Media enrichment for the inbox preview, added by the parallel backend
+  // work on the /conversations summary (both optional/nullable, absent from
+  // the currently-deployed API): the voice-note length in seconds (shown as
+  // "m:ss" instead of a bare "Voice note") and a document's file name (shown
+  // in place of the generic "Document" label). See list_conversations in
+  // services/api/src/api/conversation_routes.py.
+  last_message_duration_sec?: number | null;
+  last_message_filename?: string | null;
+  // Read-receipt data for the row's WhatsApp-style seen ticks next to the
+  // time: whether my/the AI's message was the last one, and its delivery
+  // status. Optional: the currently-deployed /conversations summary does
+  // NOT return these yet, so the inbox renders no ticks until the backend
+  // ships them. See list_conversations in
+  // services/api/src/api/conversation_routes.py.
+  last_message_from_me?: boolean | null;
+  last_message_status?: 'sent' | 'delivered' | 'read' | null;
   last_message_at: string | null;
   unread_count: number;
   ai_status: AiStatus;
