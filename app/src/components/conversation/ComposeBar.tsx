@@ -35,6 +35,7 @@ export function ComposeBar({
   replyTo,
   onClearReply,
   customerName,
+  onBookSession,
 }: {
   conversationId: string;
   client: ApiClient;
@@ -43,6 +44,7 @@ export function ComposeBar({
   replyTo: ConversationMessage | null;
   onClearReply: () => void;
   customerName?: string;
+  onBookSession?: () => void;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState('');
@@ -293,7 +295,7 @@ export function ComposeBar({
           )}
         </View>
       )}
-      {attachOpen && <AttachSheet onClose={() => setAttachOpen(false)} onPick={(kind) => void handleAttach(kind)} />}
+      {attachOpen && <AttachSheet onClose={() => setAttachOpen(false)} onPick={(kind) => void handleAttach(kind)} onBook={onBookSession} />}
     </View>
   );
 }

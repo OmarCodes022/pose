@@ -20,7 +20,8 @@ export function Toast({
 }: {
   msg: string;
   undoLabel?: string;
-  onUndo: () => void;
+  /** Omit for an informational toast (no Undo action rendered). */
+  onUndo?: () => void;
   /** Offset from the bottom of the screen the toast floats over. */
   bottom?: number;
   testID?: string;
@@ -49,14 +50,16 @@ export function Toast({
       }}
     >
       <Text style={{ flex: 1, fontSize: 13.5, fontFamily: fonts.bodySemibold, color: colors.tx }}>{msg}</Text>
-      <Pressable
-        onPress={onUndo}
-        hitSlop={8}
-        accessibilityRole="button"
-        style={{ paddingVertical: 4, paddingHorizontal: 8 }}
-      >
-        <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.sage }}>{undoLabel ?? t('undo')}</Text>
-      </Pressable>
+      {onUndo && (
+        <Pressable
+          onPress={onUndo}
+          hitSlop={8}
+          accessibilityRole="button"
+          style={{ paddingVertical: 4, paddingHorizontal: 8 }}
+        >
+          <Text style={{ fontSize: 13, fontFamily: fonts.bodyBold, color: colors.sage }}>{undoLabel ?? t('undo')}</Text>
+        </Pressable>
+      )}
     </Entrance>
   );
 }

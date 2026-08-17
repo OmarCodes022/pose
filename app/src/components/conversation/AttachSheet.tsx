@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Pressable, Text, View } from 'react-native';
 import { SheetUp } from '../anim';
-import { CameraGlyph, DocGlyph, MapPinGlyph, PhotoGlyph } from '../Glyphs';
+import { CalendarGlyph, CameraGlyph, DocGlyph, MapPinGlyph, PhotoGlyph } from '../Glyphs';
 import '../../i18n';
 import { colors, fonts } from '../../theme';
 
@@ -14,7 +14,7 @@ import { colors, fonts } from '../../theme';
 
 export type AttachKind = 'photo' | 'camera' | 'document' | 'location';
 
-export function AttachSheet({ onClose, onPick }: { onClose: () => void; onPick: (kind: AttachKind) => void }) {
+export function AttachSheet({ onClose, onPick, onBook }: { onClose: () => void; onPick: (kind: AttachKind) => void; onBook?: () => void }) {
   const { t } = useTranslation();
   const pick = (kind: AttachKind) => {
     onClose();
@@ -70,6 +70,27 @@ export function AttachSheet({ onClose, onPick }: { onClose: () => void; onPick: 
             onPress={() => pick('location')}
           />
         </View>
+        {/* "Book a session" - the in-chat booking entry point (FEATURES §5). */}
+        {onBook && (
+          <Pressable
+            testID="attach-book"
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              onBook();
+            }}
+            style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 11, borderRadius: 14, backgroundColor: colors.sageDim, borderWidth: 1, borderColor: 'rgba(168,198,160,0.34)' }}
+          >
+            <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: 'rgba(168,198,160,0.18)', alignItems: 'center', justifyContent: 'center' }}>
+              <CalendarGlyph color={colors.sage} size={18} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ fontSize: 14, fontFamily: fonts.bodyBold, color: colors.sage }}>{t('qb_book')}</Text>
+              <Text style={{ fontSize: 11.5, fontFamily: fonts.body, color: colors.t2 }}>{t('qb_book_sub')}</Text>
+            </View>
+            <Text style={{ fontSize: 19, color: colors.sage, opacity: 0.55 }}>›</Text>
+          </Pressable>
+        )}
       </SheetUp>
     </View>
   );
