@@ -65,6 +65,64 @@ def _event(cognito_sub, path, method="GET", body=None, query=None):
     return event
 
 
+def _set_wa_identity(conn, tenant_id, customer_id, *, wa_name=None, contact_name=None, photo_url=None):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "UPDATE customers SET wa_name = %s, contact_name = %s, photo_url = %s "
+            "WHERE tenant_id = %s AND id = %s",
+            (wa_name, contact_name, photo_url, tenant_id, customer_id),
+        )
+
+
+def test_fetch_customer_detail_resolves_name_by_precedence_and_exposes_photo(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    customer_id = uuid.uuid4()
+    # No override yet: seed the WhatsApp-captured signals only.
+    _seed_customer(db_conn, tenant_id, customer_id, None)
+    _set_wa_identity(
+        db_conn, tenant_id, customer_id,
+        wa_name="Jamal (push)", contact_name="Maman", photo_url="https://pps/jamal.jpg",
+    )
+
+    with tenant_scope(db_conn, tenant_id):
+        detail = fetch_customer_detail(db_conn, str(tenant_id), str(customer_id))
+    # Saved contact name beats the push name when there is no manual override.
+    assert detail["resolved_name"] == "Maman"
+    assert detail["wa_name"] == "Jamal (push)"
+    assert detail["contact_name"] == "Maman"
+    assert detail["photo_url"] == "https://pps/jamal.jpg"
+    assert detail["display_name"] is None
+
+    # The owner's manual override wins over everything once set.
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE customers SET display_name = %s WHERE tenant_id = %s AND id = %s",
+            ("Jamal B.", tenant_id, customer_id),
+        )
+        detail = fetch_customer_detail(db_conn, str(tenant_id), str(customer_id))
+    assert detail["resolved_name"] == "Jamal B."
+
+
+def test_fetch_customer_detail_resolved_name_falls_back_to_push_name_then_number(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    # Only a push name, no saved contact name / override -> push name shows.
+    with_push = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, with_push, None)
+    _set_wa_identity(db_conn, tenant_id, with_push, wa_name="Sofia")
+    # Nothing at all -> the phone number is the final fallback.
+    bare = uuid.uuid4()
+    _seed_customer(db_conn, tenant_id, bare, None)
+
+    with tenant_scope(db_conn, tenant_id):
+        push_detail = fetch_customer_detail(db_conn, str(tenant_id), str(with_push))
+        bare_detail = fetch_customer_detail(db_conn, str(tenant_id), str(bare))
+    assert push_detail["resolved_name"] == "Sofia"
+    assert bare_detail["resolved_name"] == bare_detail["phone_number"]
+    assert bare_detail["photo_url"] is None
+
+
 def test_fetch_customer_detail_returns_fields_and_booking_history_newest_first(db_conn):
     tenant_id = uuid.uuid4()
     _seed_tenant(db_conn, tenant_id)

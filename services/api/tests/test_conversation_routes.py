@@ -64,12 +64,25 @@ def _seed_flow_step(conn, tenant_id, order, key, required=True, enabled=True):
         )
 
 
-def _insert_message(conn, tenant_id, conversation_id, content, sent_at, author="customer", kind="text", media_s3_key=None):
+def _insert_message(
+    conn,
+    tenant_id,
+    conversation_id,
+    content,
+    sent_at,
+    author="customer",
+    kind="text",
+    media_s3_key=None,
+    status=None,
+    media_duration_sec=None,
+    media_filename=None,
+):
     with tenant_scope(conn, tenant_id):
         conn.execute(
-            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at) "
-            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s)",
-            (tenant_id, conversation_id, author, kind, content, media_s3_key, sent_at),
+            "INSERT INTO messages (id, tenant_id, conversation_id, author, kind, content, media_s3_key, "
+            "status, media_duration_sec, media_filename, sent_at) "
+            "VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (tenant_id, conversation_id, author, kind, content, media_s3_key, status, media_duration_sec, media_filename, sent_at),
         )
 
 
@@ -84,6 +97,28 @@ def _seed_draft(conn, tenant_id, conversation_id, text, purpose="confirm_approve
 
 def _event(cognito_sub, path="/conversations"):
     return {"path": path, "requestContext": {"authorizer": {"claims": {"sub": cognito_sub}}}}
+
+
+def test_list_conversations_resolves_name_and_exposes_photo_url(db_conn):
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    # No display_name override: only the WhatsApp push name + photo captured.
+    customer_id = _seed_conversation(db_conn, tenant_id, conversation_id, None, last_message_at=now)
+    with tenant_scope(db_conn, tenant_id):
+        db_conn.execute(
+            "UPDATE customers SET wa_name = %s, photo_url = %s WHERE tenant_id = %s AND id = %s",
+            ("Sofia", "https://pps/sofia.jpg", tenant_id, customer_id),
+        )
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    # The Inbox row name falls through to the push name, and the avatar photo
+    # rides along on the summary.
+    assert result[0]["customer_name"] == "Sofia"
+    assert result[0]["photo_url"] == "https://pps/sofia.jpg"
 
 
 def test_list_conversations_returns_customer_name_and_last_message(db_conn):
@@ -103,6 +138,89 @@ def test_list_conversations_returns_customer_name_and_last_message(db_conn):
     assert result[0]["last_message_preview"] == "dispo a 15h ?"
     assert result[0]["unread_count"] == 2
     assert result[0]["ai_status"] == "auto"
+
+
+def test_list_conversations_exposes_last_message_from_me_and_status_when_ours(db_conn):
+    # Inbox ticks (issue #5): the LAST message was ours (an AI 'agent' reply) and
+    # WhatsApp reported it delivered - the row must say from_me + the tick state.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal", last_message_at=now)
+    _insert_message(db_conn, tenant_id, conversation_id, "salut", now - timedelta(minutes=5), author="customer")
+    _insert_message(db_conn, tenant_id, conversation_id, "bonjour !", now, author="agent", status="delivered")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["last_message_from_me"] is True
+    assert result[0]["last_message_status"] == "delivered"
+
+
+def test_list_conversations_last_message_from_customer_has_no_status(db_conn):
+    # A customer's inbound last message is not ours: from_me False, status None
+    # even though the column is nullable and unset for inbound messages.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    conversation_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    _seed_conversation(db_conn, tenant_id, conversation_id, "Jamal", last_message_at=now)
+    _insert_message(db_conn, tenant_id, conversation_id, "vous etes ouvert ?", now, author="customer")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    assert result[0]["last_message_from_me"] is False
+    assert result[0]["last_message_status"] is None
+
+
+def test_list_conversations_exposes_voice_note_duration_and_document_filename(db_conn):
+    # Inbox media preview (issue #10): a voice-note last message carries its
+    # duration; a document last message carries its file name.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    now = datetime.now(timezone.utc)
+    audio_conv, doc_conv = uuid.uuid4(), uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, audio_conv, "Voice", last_message_at=now)
+    _seed_conversation(db_conn, tenant_id, doc_conv, "Doc", last_message_at=now - timedelta(minutes=1))
+    _insert_message(db_conn, tenant_id, audio_conv, "", now, kind="audio", media_s3_key="k1", media_duration_sec=7)
+    _insert_message(db_conn, tenant_id, doc_conv, "", now - timedelta(minutes=1), kind="document", media_s3_key="k2", media_filename="devis.pdf")
+
+    with tenant_scope(db_conn, tenant_id):
+        result = list_conversations(db_conn, str(tenant_id))
+
+    by_id = {r["conversation_id"]: r for r in result}
+    audio_row = by_id[str(audio_conv)]
+    doc_row = by_id[str(doc_conv)]
+    assert (audio_row["last_message_kind"], audio_row["last_message_duration_sec"], audio_row["last_message_filename"]) == ("audio", 7, None)
+    assert (doc_row["last_message_kind"], doc_row["last_message_duration_sec"], doc_row["last_message_filename"]) == ("document", None, "devis.pdf")
+
+
+def test_list_conversations_is_tenant_scoped_not_wa_session_number_scoped(db_conn):
+    # Issue #11: after the owner switches WhatsApp numbers, past conversations
+    # must still list. The list is scoped ONLY by tenant_id - never by the
+    # current wa_sessions.phone_number - so conversations with customers from a
+    # previous number era all remain. This guards against a regression that
+    # would filter the Inbox by the currently linked number.
+    tenant_id = uuid.uuid4()
+    _seed_tenant(db_conn, tenant_id)
+    now = datetime.now(timezone.utc)
+    old_conv, new_conv = uuid.uuid4(), uuid.uuid4()
+    _seed_conversation(db_conn, tenant_id, old_conv, "From old number", last_message_at=now - timedelta(days=3))
+    _seed_conversation(db_conn, tenant_id, new_conv, "From new number", last_message_at=now)
+    with tenant_scope(db_conn, tenant_id):
+        # The tenant is currently linked to a brand-new WhatsApp number; the old
+        # conversations predate it and their customers are unrelated to it.
+        db_conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, phone_number, status) VALUES (%s, '+33600000021', 'linked')",
+            (tenant_id,),
+        )
+        result = list_conversations(db_conn, str(tenant_id))
+
+    listed = {r["conversation_id"] for r in result}
+    assert str(old_conv) in listed
+    assert str(new_conv) in listed
 
 
 def test_list_conversations_includes_phone_number_and_tags(db_conn):

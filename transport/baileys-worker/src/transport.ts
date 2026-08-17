@@ -86,6 +86,25 @@ export interface InboundMessage {
   kind: MessageKind | 'reaction';
   text?: string;
   mediaS3Key?: string;
+  // Inbox media preview (issue #10): a voice note's duration in seconds
+  // (Baileys audioMessage.seconds) and a document's original file name
+  // (documentMessage.fileName). Each is set only for its own media kind, so
+  // the app can show "0:07" under a voice note and the file name under a doc.
+  mediaDurationSec?: number;
+  mediaFilename?: string;
+  // WhatsApp contact identity for the posé avatar + name. Captured ONLY for a
+  // real customer inbound, never the owner's own fromMe messages (whose
+  // pushName is the OWNER's, not the customer's):
+  //   pushName    - the contact's own WhatsApp profile / notify name (raw.pushName).
+  //   contactName - the name the OWNER saved for the number in their address
+  //                 book, when WhatsApp's contact sync exposes it (Contact.name).
+  //   photoUrl    - the contact's profile-picture URL, or undefined when they
+  //                 have none / hide it (sock.profilePictureUrl 404s). A missing
+  //                 value never clears a previously captured one (agent_runner
+  //                 COALESCEs), so a transient fetch failure is harmless.
+  pushName?: string;
+  contactName?: string;
+  photoUrl?: string;
   // B1 reply/quote (inbound): when the customer's message quotes another
   // message, WhatsApp carries the quoted message's wa id on the content's
   // contextInfo.stanzaId. Forwarded so agent_runner can persist it to

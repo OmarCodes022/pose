@@ -14,6 +14,7 @@ import psycopg
 from shared.db import tenant_scope
 
 from .auth import RequestError, authenticated_tenant_id
+from .customer_routes import resolved_name_sql
 
 _CONVERSATION_DETAIL_PATTERN = re.compile(r"^/conversations/(?P<conversation_id>[^/]+)$")
 
@@ -45,9 +46,14 @@ def tenant_ai_blocked(conn: psycopg.Connection, tenant_id: str) -> bool:
 def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[str, Any]]:
     ai_blocked = tenant_ai_blocked(conn, tenant_id)
     rows = conn.execute(
-        "SELECT conv.id, COALESCE(c.display_name, c.first_name) AS customer_name, "
-        "c.phone_number, c.tags, "
+        f"SELECT conv.id, {resolved_name_sql('c')} AS customer_name, "
+        "c.phone_number, c.photo_url, c.tags, "
         "lm.content AS last_message_preview, lm.kind AS last_message_kind, "
+        # Inbox delivery ticks (issue #5) + media preview (issue #10) for the
+        # LAST message: who authored it, its WhatsApp delivery status, and a
+        # voice note's duration / a document's file name.
+        "lm.author AS last_message_author, lm.status AS last_message_status, "
+        "lm.media_duration_sec AS last_message_duration_sec, lm.media_filename AS last_message_filename, "
         "conv.last_message_at, conv.unread_count, conv.ai_status, "
         "conv.pinned, conv.muted, conv.archived, conv.unread_marked, "
         "EXISTS ("
@@ -55,58 +61,94 @@ def list_conversations(conn: psycopg.Connection, tenant_id: str) -> list[dict[st
         "  AND d.status = 'pending_approval'"
         ") AS has_pending_draft "
         "FROM conversations conv "
-        "JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
+        # Scoped ONLY by tenant_id (below), never by the current
+        # wa_sessions.phone_number - so switching WhatsApp numbers never hides a
+        # tenant's past conversations (issue #11). LEFT JOIN, not INNER, so the
+        # customers row can never drop a conversation from the Inbox: a
+        # conversation.customer_id FK guarantees a customer today, but the LEFT
+        # JOIN keeps the guarantee "every tenant conversation lists" independent
+        # of the customers table (a missing/renamed customer just reads name and
+        # phone NULL instead of vanishing the row).
+        "LEFT JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "LEFT JOIN LATERAL ("
-        "  SELECT content, kind FROM messages m WHERE m.tenant_id = conv.tenant_id AND m.conversation_id = conv.id "
+        "  SELECT content, kind, author, status, media_duration_sec, media_filename "
+        "  FROM messages m WHERE m.tenant_id = conv.tenant_id AND m.conversation_id = conv.id "
         "  ORDER BY m.sent_at DESC LIMIT 1"
         ") lm ON true "
         "WHERE conv.tenant_id = %s "
         "ORDER BY conv.last_message_at DESC NULLS LAST",
         (tenant_id,),
     ).fetchall()
-    return [
-        {
-            "conversation_id": str(conversation_id),
-            "customer_name": customer_name,
-            # phone_number seeds the new-chat default contact; tags drive the
-            # REGULAR badge + row tags on the Inbox.
-            "phone_number": phone_number,
-            "tags": list(tags or []),
-            "last_message_preview": last_message_preview,
-            # Lets the Inbox label a non-text last message ("Photo"/"Voice note"/…).
-            "last_message_kind": last_message_kind,
-            "last_message_at": last_message_at.isoformat() if last_message_at else None,
-            "unread_count": unread_count,
-            "ai_status": ai_status,
-            # Inbox row overrides (pin/mute/archive/mark-unread), all
-            # provider-side flags the app filters and sorts by.
-            "pinned": pinned,
-            "muted": muted,
-            "archived": archived,
-            "unread_marked": unread_marked,
-            # A pending AI draft awaiting the provider - but a blocked tenant
-            # (no active service or no address) reads false on every row, so
-            # the APPROVE badges, count and "For you" filter all go quiet
-            # together instead of claiming an approval the AI can't act on.
-            "needs_approval": has_pending_draft and not ai_blocked,
-        }
-        for (
-            conversation_id,
-            customer_name,
-            phone_number,
-            tags,
-            last_message_preview,
-            last_message_kind,
-            last_message_at,
-            unread_count,
-            ai_status,
-            pinned,
-            muted,
-            archived,
-            unread_marked,
-            has_pending_draft,
-        ) in rows
-    ]
+    result: list[dict[str, Any]] = []
+    for (
+        conversation_id,
+        customer_name,
+        phone_number,
+        photo_url,
+        tags,
+        last_message_preview,
+        last_message_kind,
+        last_message_author,
+        last_message_status,
+        last_message_duration_sec,
+        last_message_filename,
+        last_message_at,
+        unread_count,
+        ai_status,
+        pinned,
+        muted,
+        archived,
+        unread_marked,
+        has_pending_draft,
+    ) in rows:
+        # "From me" = the business side: an AI reply ('agent') or a message the
+        # owner sent themselves ('provider'). A customer/system last message is
+        # not ours and carries no delivery status we track.
+        last_message_from_me = last_message_author in ("agent", "provider")
+        result.append(
+            {
+                "conversation_id": str(conversation_id),
+                # Resolved server-side (override -> saved contact name ->
+                # WhatsApp push name -> first_name -> number), so the Inbox shows
+                # the same name as the contact sheet without any client logic.
+                "customer_name": customer_name,
+                # The contact's WhatsApp profile-photo URL for the row avatar;
+                # null -> the app draws the neutral silhouette placeholder.
+                "photo_url": photo_url,
+                # phone_number seeds the new-chat default contact; tags drive the
+                # REGULAR badge + row tags on the Inbox.
+                "phone_number": phone_number,
+                "tags": list(tags or []),
+                "last_message_preview": last_message_preview,
+                # Lets the Inbox label a non-text last message ("Photo"/"Voice note"/…).
+                "last_message_kind": last_message_kind,
+                # Inbox ticks (issue #5): whether the last message was ours and,
+                # if so, its delivery state ("sent"|"delivered"|"read"|"failed").
+                # None for an inbound/customer last message.
+                "last_message_from_me": last_message_from_me,
+                "last_message_status": last_message_status if last_message_from_me else None,
+                # Inbox media preview (issue #10): voice-note length in seconds
+                # and a document's file name, for the last message only. None
+                # for any non-media last message.
+                "last_message_duration_sec": last_message_duration_sec,
+                "last_message_filename": last_message_filename,
+                "last_message_at": last_message_at.isoformat() if last_message_at else None,
+                "unread_count": unread_count,
+                "ai_status": ai_status,
+                # Inbox row overrides (pin/mute/archive/mark-unread), all
+                # provider-side flags the app filters and sorts by.
+                "pinned": pinned,
+                "muted": muted,
+                "archived": archived,
+                "unread_marked": unread_marked,
+                # A pending AI draft awaiting the provider - but a blocked tenant
+                # (no active service or no address) reads false on every row, so
+                # the APPROVE badges, count and "For you" filter all go quiet
+                # together instead of claiming an approval the AI can't act on.
+                "needs_approval": has_pending_draft and not ai_blocked,
+            }
+        )
+    return result
 
 
 def handle_list_conversations_request(conn: psycopg.Connection, event: dict[str, Any]) -> dict[str, Any]:
@@ -124,7 +166,7 @@ def fetch_conversation_detail(
     conn: psycopg.Connection, tenant_id: str, conversation_id: str, presign_get: PresignGet | None = None
 ) -> dict[str, Any] | None:
     conv_row = conn.execute(
-        "SELECT conv.id, conv.customer_id, COALESCE(c.display_name, c.first_name) AS customer_name, conv.ai_status, "
+        f"SELECT conv.id, conv.customer_id, {resolved_name_sql('c')} AS customer_name, c.photo_url, conv.ai_status, "
         "conv.current_step, conv.completed_steps "
         "FROM conversations conv JOIN customers c ON c.id = conv.customer_id AND c.tenant_id = conv.tenant_id "
         "WHERE conv.tenant_id = %s AND conv.id = %s",
@@ -132,7 +174,7 @@ def fetch_conversation_detail(
     ).fetchone()
     if conv_row is None:
         return None
-    row_id, customer_id, customer_name, ai_status, current_step, completed_steps = conv_row
+    row_id, customer_id, customer_name, photo_url, ai_status, current_step, completed_steps = conv_row
 
     flow_step_rows = conn.execute(
         'SELECT key, required FROM flow_steps WHERE tenant_id = %s AND enabled = true ORDER BY "order"',
@@ -218,7 +260,10 @@ def fetch_conversation_detail(
     return {
         "conversation_id": str(row_id),
         "customer_id": str(customer_id),
+        # Resolved name (override -> saved contact -> push name -> number) +
+        # profile-photo URL for the chat header avatar (null -> silhouette).
         "customer_name": customer_name,
+        "photo_url": photo_url,
         "ai_status": ai_status,
         "messages": messages,
         "pending_draft": pending_draft,

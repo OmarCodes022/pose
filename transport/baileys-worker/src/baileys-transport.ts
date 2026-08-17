@@ -43,6 +43,11 @@ export interface BaileysAuthState {
   keys: Record<string, Record<string, unknown>>;
 }
 
+// How long a captured profile-photo URL is reused before the next inbound
+// message re-fetches it (6h). Long enough that a message burst costs one
+// lookup, short enough that a changed photo shows up the same day.
+const PHOTO_REFRESH_MS = 6 * 60 * 60 * 1000;
+
 export interface BaileysMessageKeyLike {
   remoteJid: string;
   id: string;
@@ -113,6 +118,10 @@ export interface BaileysSocketLike {
   sendPresenceUpdate(type: 'composing' | 'paused', jid?: string): Promise<void>;
   readMessages(keys: BaileysReadKey[]): Promise<void>;
   requestPairingCode(phoneNumber: string): Promise<string>;
+  // The contact's profile-picture URL, or throws (404 item-not-found) when they
+  // have no photo or hide it from us. Optional so test fakes can omit it; the
+  // real Baileys socket always provides it. 'image' = the full-size picture.
+  profilePictureUrl?(jid: string, type?: 'image' | 'preview'): Promise<string | undefined>;
   ev: {
     on(event: 'messages.upsert', handler: (arg: { messages: unknown[] }) => void): void;
     on(event: 'messages.update', handler: (updates: BaileysMessageUpdate[]) => void): void;
@@ -120,7 +129,25 @@ export interface BaileysSocketLike {
     on(event: 'connection.update', handler: (arg: BaileysConnectionUpdate) => void): void;
     on(event: 'creds.update', handler: () => void): void;
     on(event: 'call', handler: (calls: BaileysCallEvent[]) => void): void;
+    // Contact sync: 'contacts.upsert' carries new contacts, 'contacts.update'
+    // the partial deltas, and 'messaging-history.set' the initial address-book
+    // dump on link. All carry the owner's saved names, which we key by phone
+    // number for the avatar's saved-contact-name tier.
+    on(event: 'contacts.upsert', handler: (contacts: BaileysContact[]) => void): void;
+    on(event: 'contacts.update', handler: (contacts: BaileysContact[]) => void): void;
+    on(event: 'messaging-history.set', handler: (arg: { contacts?: BaileysContact[] }) => void): void;
   };
+}
+
+// One entry of a Baileys contacts.upsert / contacts.update batch. `name` is the
+// name the OWNER saved in their phone's address book (synced to the linked
+// device); `notify` is the contact's own push name. We keep only `name` for the
+// saved-contact-name precedence tier - the push name is captured per-message
+// from raw.pushName. Every field is optional (a partial update may omit any).
+export interface BaileysContact {
+  id?: string | null;
+  name?: string | null;
+  notify?: string | null;
 }
 
 export interface BaileysConnectionUpdate {
@@ -152,6 +179,15 @@ export class BaileysTransport implements Transport {
   private messageStatusHandler?: (update: MessageStatusUpdate) => Promise<void>;
   private missedCallHandler?: (event: MissedCallEvent) => Promise<void>;
   private conversationReadHandler?: (event: ConversationReadEvent) => Promise<void>;
+  // The owner's saved address-book name per customer phone number, learned from
+  // WhatsApp's contact sync (contacts.upsert/update). Feeds the contactName
+  // precedence tier for the avatar; empty until the first sync arrives.
+  private readonly savedContactNames = new Map<string, string>();
+  // Per-number profile-photo cache. profilePictureUrl is an on-demand network
+  // call (no event carries the actual URL - contacts.update only signals
+  // 'changed'), so cache it for the socket's life and refresh at most every
+  // PHOTO_REFRESH_MS, so a burst of messages does not fire a lookup each.
+  private readonly photoCache = new Map<string, { url?: string; at: number }>();
 
   constructor(
     private readonly tenantId: string,
@@ -181,6 +217,10 @@ export class BaileysTransport implements Transport {
     this.socket.ev.on('messages.upsert', (arg) => this.handleInboundUpsert(arg));
     this.socket.ev.on('messages.update', (updates) => this.handleMessagesUpdate(updates));
     this.socket.ev.on('chats.update', (updates) => this.handleChatsUpdate(updates));
+    this.socket.ev.on('contacts.upsert', (contacts) => this.ingestContacts(contacts));
+    this.socket.ev.on('contacts.update', (contacts) => this.ingestContacts(contacts));
+    // The initial address-book sync on link arrives here, not via contacts.*.
+    this.socket.ev.on('messaging-history.set', (arg) => this.ingestContacts(arg?.contacts ?? []));
     this.socket.ev.on('connection.update', (arg) => this.handleConnectionUpdate(arg));
     this.socket.ev.on('call', (calls) => this.handleCallEvents(calls));
   }
@@ -433,14 +473,25 @@ export class BaileysTransport implements Transport {
 
     const quotedWaMessageId = extractQuotedWaMessageId(content);
 
+    // Contact identity for the posé avatar + name (push name, the owner's saved
+    // contact name, profile-photo URL). Captured only for a real customer
+    // inbound: on a fromMe message the sender is the OWNER, so their pushName
+    // is not the customer's and the photo lookup is skipped entirely.
+    const identity = fromMe ? {} : await this.captureContactIdentity(fromPhoneNumber, raw.pushName);
+
     if (kind === 'text') {
       const text = content.conversation ?? content.extendedTextMessage?.text;
-      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, quotedWaMessageId, sentAt, fromMe };
+      return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text, quotedWaMessageId, sentAt, fromMe, ...identity };
     }
 
     const mediaS3Key = await this.downloadAndStoreInboundMedia(raw, waMessageId);
     const caption = kind === 'image' ? content.imageMessage?.caption : kind === 'document' ? content.documentMessage?.caption : undefined;
-    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, quotedWaMessageId, sentAt, fromMe };
+    // Inbox media preview (issue #10): a voice note carries its length, a
+    // document its file name. `?? undefined` keeps a real 0-second value as 0
+    // (nullish only replaces null/undefined) while dropping missing fields.
+    const mediaDurationSec = kind === 'audio' ? content.audioMessage?.seconds ?? undefined : undefined;
+    const mediaFilename = kind === 'document' ? content.documentMessage?.fileName ?? undefined : undefined;
+    return { tenantId: this.tenantId, waMessageId, fromPhoneNumber, kind, text: caption, mediaS3Key, mediaDurationSec, mediaFilename, quotedWaMessageId, sentAt, fromMe, ...identity };
   }
 
   private async downloadAndStoreInboundMedia(raw: RawBaileysMessage, waMessageId: string): Promise<string | undefined> {
@@ -449,6 +500,54 @@ export class BaileysTransport implements Transport {
     const key = `tenants/${this.tenantId}/inbound/${waMessageId}`;
     await this.mediaStore.upload(key, downloaded.bytes, downloaded.contentType);
     return key;
+  }
+
+  // The three identity signals for a customer inbound: their own push name, the
+  // owner's saved contact name (from the synced address book), and their
+  // profile-photo URL. Only the fields we actually have are returned, so a
+  // spread never overwrites a stored value with undefined downstream.
+  private async captureContactIdentity(
+    phoneNumber: string,
+    pushName?: string | null,
+  ): Promise<{ pushName?: string; contactName?: string; photoUrl?: string }> {
+    const identity: { pushName?: string; contactName?: string; photoUrl?: string } = {};
+    if (pushName) identity.pushName = pushName;
+    const contactName = this.savedContactNames.get(phoneNumber);
+    if (contactName) identity.contactName = contactName;
+    const photoUrl = await this.resolveProfilePhotoUrl(phoneNumber);
+    if (photoUrl) identity.photoUrl = photoUrl;
+    return identity;
+  }
+
+  // Records the owner's saved address-book names from a contacts.upsert/update
+  // batch, keyed by phone number. Only Contact.name (the saved label) is kept -
+  // Contact.notify is the contact's own push name, captured per-message. A
+  // contact whose jid has no resolvable number (e.g. a bare @lid) is skipped.
+  private ingestContacts(contacts: BaileysContact[]): void {
+    for (const contact of contacts) {
+      if (!contact?.id) continue;
+      const name = contact.name?.trim();
+      if (!name) continue;
+      const phoneNumber = resolvePhoneNumber(contact.id, null);
+      if (phoneNumber) this.savedContactNames.set(phoneNumber, name);
+    }
+  }
+
+  // The contact's profile-picture URL, cached per number and refreshed at most
+  // every PHOTO_REFRESH_MS. Baileys throws when the contact has no photo or
+  // hides it from us - a normal case, so a throw resolves to "no photo"
+  // (undefined) rather than an error, and the negative result is cached too.
+  private async resolveProfilePhotoUrl(phoneNumber: string): Promise<string | undefined> {
+    const cached = this.photoCache.get(phoneNumber);
+    if (cached && Date.now() - cached.at < PHOTO_REFRESH_MS) return cached.url;
+    let url: string | undefined;
+    try {
+      url = (await this.socket.profilePictureUrl?.(phoneNumberToJid(phoneNumber), 'image')) ?? undefined;
+    } catch {
+      url = undefined;
+    }
+    this.photoCache.set(phoneNumber, { url, at: Date.now() });
+    return url;
   }
 
   private handleConnectionUpdate(arg: BaileysConnectionUpdate): void {
@@ -588,14 +687,20 @@ function resolvePhoneNumber(remoteJid: string, remoteJidAlt?: string | null): st
 
 interface RawBaileysMessage {
   key?: { remoteJid?: string | null; remoteJidAlt?: string | null; id?: string | null; fromMe?: boolean | null };
+  // The sender's own WhatsApp profile / notify name, set by WhatsApp on the
+  // envelope of an inbound message. Only meaningful for a customer message -
+  // on a fromMe (owner) message this is the OWNER's name, so it is ignored there.
+  pushName?: string | null;
   message?: {
     conversation?: string;
     // contextInfo.stanzaId is the wa id of the message this one quotes/replies
     // to (present on extendedText and each media type when it is a reply).
     extendedTextMessage?: { text?: string; contextInfo?: BaileysContextInfo };
     imageMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
-    audioMessage?: { mimetype?: string; contextInfo?: BaileysContextInfo };
-    documentMessage?: { mimetype?: string; caption?: string; contextInfo?: BaileysContextInfo };
+    // seconds = voice-note/audio duration; fileName = document's original name.
+    // Both surfaced on the message for the Inbox media preview (issue #10).
+    audioMessage?: { mimetype?: string; seconds?: number | null; contextInfo?: BaileysContextInfo };
+    documentMessage?: { mimetype?: string; caption?: string; fileName?: string | null; contextInfo?: BaileysContextInfo };
     // A customer reacting to a message: `key.id` is the TARGET message,
     // `text` is the emoji ('' = removed), `senderTimestampMs` is when they
     // reacted (milliseconds; may arrive as a Long-like value).
