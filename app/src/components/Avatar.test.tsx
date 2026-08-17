@@ -22,9 +22,25 @@ describe('avatarTint', () => {
 });
 
 describe('Avatar', () => {
-  it('renders the initials', async () => {
+  it('renders a neutral photo placeholder by default (no initials)', async () => {
     await render(<Avatar name="Jamal B." />);
-    expect(screen.getByText('JB')).toBeTruthy();
+    expect(screen.getByTestId('avatar-placeholder')).toBeTruthy();
+    expect(screen.queryByTestId('avatar-photo')).toBeNull();
+    expect(screen.queryByText('JB')).toBeNull();
+  });
+
+  it('renders the photo as an Image when photoUrl is set', async () => {
+    await render(<Avatar name="Jamal B." photoUrl="https://example.com/p.jpg" />);
+    const image = screen.getByTestId('avatar-photo');
+    expect(image).toBeTruthy();
+    expect(image.props.source).toEqual({ uri: 'https://example.com/p.jpg' });
+    expect(screen.queryByTestId('avatar-placeholder')).toBeNull();
+  });
+
+  it('falls back to the placeholder when photoUrl is null', async () => {
+    await render(<Avatar name="Jamal" photoUrl={null} />);
+    expect(screen.getByTestId('avatar-placeholder')).toBeTruthy();
+    expect(screen.queryByTestId('avatar-photo')).toBeNull();
   });
 
   it('renders the status dot when a status colour is given', async () => {

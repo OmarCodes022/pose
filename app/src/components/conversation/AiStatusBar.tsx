@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client';
 import type { ConversationDetail } from '../../api/conversationDetail';
 import { resumeConversation, takeoverConversation } from '../../api/takeover';
 import { PressableScale, PulseDot } from '../anim';
+import { CalendarGlyph } from '../Glyphs';
 import '../../i18n';
 import { colors, fonts } from '../../theme';
 
@@ -27,6 +28,7 @@ export function AiStatusBar({
   blocked,
   client,
   onChanged,
+  onBookSession,
 }: {
   conversationId: string;
   aiStatus: ConversationDetail['ai_status'];
@@ -34,6 +36,7 @@ export function AiStatusBar({
   blocked: boolean;
   client: ApiClient;
   onChanged: () => void;
+  onBookSession?: () => void;
 }) {
   const { t } = useTranslation();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -76,6 +79,16 @@ export function AiStatusBar({
       <Text style={{ flex: 1, fontSize: 12.5, color: accent, fontFamily: fonts.bodySemibold }}>{t(labelKey)}</Text>
       {showTakeOver && (
         <StatusButton label={t('take_over')} variant="outline" onPress={() => void run(() => takeoverConversation(client, conversationId))} disabled={isSubmitting} />
+      )}
+      {showResume && onBookSession && (
+        <PressableScale
+          testID="qb-short"
+          onPress={onBookSession}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 11, borderRadius: 9, backgroundColor: colors.s2, borderWidth: 1, borderColor: colors.line2 }}
+        >
+          <CalendarGlyph color={colors.t2} size={13} />
+          <Text style={{ fontSize: 12.5, fontFamily: fonts.bodyBold, color: colors.tx }}>{t('qb_short')}</Text>
+        </PressableScale>
       )}
       {showResume && (
         <StatusButton label={t('resume_ai')} variant="filled" onPress={() => void run(() => resumeConversation(client, conversationId))} disabled={isSubmitting} />

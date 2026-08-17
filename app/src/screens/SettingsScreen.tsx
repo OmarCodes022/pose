@@ -83,7 +83,7 @@ export function SettingsScreen() {
   const subtitle = tenant?.role || t('app_profile_placeholder');
 
   // The blocked-AI gate, from the shared hook so every surface agrees.
-  const { reason: blockedReason } = useAiBlocked();
+  const { reason: blockedReason, noServices, noAddress } = useAiBlocked();
   const blockedTarget: 'Services' | 'Address' | null =
     blockedReason === 'services' ? 'Services' : blockedReason === 'address' ? 'Address' : null;
 
@@ -133,6 +133,8 @@ export function SettingsScreen() {
               client={client}
               tenant={tenant}
               blockedTarget={blockedTarget}
+              noServices={noServices}
+              noAddress={noAddress}
               onFinishSetup={(target) => navigation.navigate(target)}
             />
           </FadeSlideIn>
@@ -275,18 +277,23 @@ function ProfileEditSheet({
 
 // The AI kill-switch row. Normally a sage/amber icon + a toggle writing
 // ai_globally_paused; while the AI is blocked (setup incomplete) it becomes
-// the design's danger variant: "AI unavailable" title, the blocked-why
-// explainer, and a "Finish setup ›" route to the missing screen instead of
-// a toggle (prototype killRow* + pillAction).
+// the design's danger variant: a title naming the specific gap (services /
+// address / both, matching the inbox banner), the blocked-why explainer, and
+// a "Finish setup ›" route to the missing screen instead of a toggle
+// (prototype killRow* + pillAction).
 function KillSwitchCard({
   client,
   tenant,
   blockedTarget,
+  noServices,
+  noAddress,
   onFinishSetup,
 }: {
   client: ReturnType<typeof useApiClient>;
   tenant: TenantSettings;
   blockedTarget: 'Services' | 'Address' | null;
+  noServices: boolean;
+  noAddress: boolean;
   onFinishSetup: (target: 'Services' | 'Address') => void;
 }) {
   const { t } = useTranslation();
@@ -316,7 +323,13 @@ function KillSwitchCard({
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ fontSize: text.bubble, fontFamily: fonts.bodyBold, color: blocked ? colors.danger : colors.tx }}>
-          {blocked ? t('ai_unavail') : t('kill_switch')}
+          {blocked
+            ? noServices && noAddress
+              ? t('app_ai_blocked_both')
+              : noServices
+                ? t('app_ai_blocked_svc')
+                : t('app_ai_blocked_addr')
+            : t('kill_switch')}
         </Text>
         <Text style={{ fontSize: 12, color: colors.t2, marginTop: 1, lineHeight: 16.8, fontFamily: fonts.body }}>
           {blocked ? t('ai_blocked_why') : on ? t('app_kill_on_sub') : t('app_kill_off_sub')}

@@ -14,4 +14,10 @@ describe('Toast', () => {
     fireEvent.press(screen.getByText('Undo'));
     expect(onUndo).toHaveBeenCalledTimes(1);
   });
+
+  it('renders no Undo action for an informational toast (onUndo omitted)', async () => {
+    await render(<Toast msg="Booking created · AI paused" />);
+    expect(screen.getByText('Booking created · AI paused')).toBeTruthy();
+    expect(screen.queryByText('Undo')).toBeNull();
+  });
 });

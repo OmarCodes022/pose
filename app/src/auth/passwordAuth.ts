@@ -2,12 +2,18 @@
 // flow, called directly against the regional cognito-idp endpoint (plain
 // JSON POST - no SDK needed). fetchFn is injected so tests use a fake.
 //
-// HONEST-GAP NOTE: the deployed app client (infra/sam/template.yaml,
-// ProviderUserPoolClient.ExplicitAuthFlows) only enables ALLOW_USER_SRP_AUTH
-// and ALLOW_REFRESH_TOKEN_AUTH, so Cognito currently rejects this flow at
-// runtime with "flow not enabled". The screen surfaces that rejection as a
-// real error instead of faking success; the moment infra adds
-// ALLOW_USER_PASSWORD_AUTH this starts working with no app change.
+// STATUS: ALLOW_USER_PASSWORD_AUTH is enabled on the app client, both in
+// infra/sam/template.yaml (ProviderUserPoolClient.ExplicitAuthFlows) and on
+// the live dev client (verified against Cognito), so this flow works at
+// runtime. If a real password sign-in still fails it is not this code:
+//   - the user-pool has no UsernameConfiguration, so usernames are CASE
+//     SENSITIVE; two accounts differing only in email case can coexist and
+//     a case mismatch reads back as "Incorrect email or password". We do
+//     NOT auto-lowercase here, since that could target the wrong account.
+//   - a NEW_PASSWORD_REQUIRED / MFA challenge returns no tokens; the app has
+//     no challenge UI, so we surface it rather than faking a half sign-in.
+// The screen shows the real Cognito error in every case; success is never
+// faked.
 
 export interface PasswordSignInResult {
   accessToken: string;
@@ -56,8 +62,9 @@ function errorType(body: CognitoErrorBody): string {
 function mapError(body: CognitoErrorBody): PasswordAuthError {
   const type = errorType(body);
   const message = body.message ?? '';
-  // The disabled-flow rejection can arrive under more than one type; the
-  // message is the reliable signal, so check it first.
+  // Defensive only: the flow is enabled now, but if it were ever disabled
+  // again Cognito signals it in the message (under more than one type), so
+  // match on the message rather than a single type.
   if (/flow not enabled/i.test(message)) return new PasswordAuthError(type || 'FlowNotEnabled', MSG_FLOW_DISABLED);
   switch (type) {
     case 'NotAuthorizedException':
@@ -67,8 +74,8 @@ function mapError(body: CognitoErrorBody): PasswordAuthError {
       return new PasswordAuthError(type, MSG_NOT_CONFIRMED);
     case 'PasswordResetRequiredException':
       return new PasswordAuthError(type, MSG_RESET_REQUIRED);
-    case 'InvalidParameterException':
-      return new PasswordAuthError(type, MSG_FLOW_DISABLED);
+    // InvalidParameterException used to mean "flow not enabled"; now that the
+    // flow is on it means a malformed request, so fall through to generic.
     default:
       return new PasswordAuthError(type || 'Unknown', MSG_GENERIC);
   }

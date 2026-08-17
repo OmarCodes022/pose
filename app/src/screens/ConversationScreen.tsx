@@ -22,9 +22,13 @@ import { fetchConversationDetail, type ConversationMessage } from '../api/conver
 import type { ConversationSummary } from '../api/conversations';
 import { markConversationRead } from '../api/read';
 import { fetchTenantSettings } from '../api/tenant';
+import { createBooking, fetchBookings } from '../api/bookings';
+import { fetchServices } from '../api/services';
+import { sendManualMessage, takeoverConversation } from '../api/takeover';
 import { useAiBlocked } from '../hooks/useAiBlocked';
 import { useApiClient } from '../api/useApiClient';
 import { FadeSlideIn } from '../components/anim';
+import { ErrorState } from '../components/ErrorState';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Avatar } from '../components/Avatar';
 import { FlowProgress } from '../components/FlowProgress';
@@ -33,10 +37,14 @@ import { AiStatusBar } from '../components/conversation/AiStatusBar';
 import { ComposeBar } from '../components/conversation/ComposeBar';
 import { DateDivider, UnreadDivider } from '../components/conversation/dividers';
 import { MessageBubble } from '../components/conversation/MessageBubble';
+import { BookingSheet } from '../components/conversation/BookingSheet';
+import { callDirectionFor } from '../components/conversation/CallLogCard';
 import { dayKey, dayLabel, firstUnreadMessageId } from '../components/conversation/meta';
 import { TypingIndicator } from '../components/conversation/TypingIndicator';
 import { EditMessageSheet, ForwardSheet, MessageActionsSheet } from '../components/MessageActionsSheet';
 import type { InboxStackParamList } from '../navigation/types';
+import { Toast } from '../components/Toast';
+import { addressLine } from '../utils/address';
 import { colors, fonts } from '../theme';
 
 // Conversation, ported from the posé prototype (isConversation): sticky
@@ -71,7 +79,7 @@ function useKeyboardVisible(): boolean {
 }
 
 export function ConversationScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const route = useRoute<RouteProp<InboxStackParamList, 'Conversation'>>();
   const navigation = useNavigation<NativeStackNavigationProp<InboxStackParamList, 'Conversation'>>();
   const insets = useSafeAreaInsets();
@@ -94,6 +102,9 @@ export function ConversationScreen() {
   // (design: cardDone). Session-local UI feedback; the actual reply and any
   // auto-shared address arrive as real messages via the poll.
   const [showConfirmedPill, setShowConfirmedPill] = useState(false);
+  // In-chat booking sheet + its post-booking toast (FEATURES_HANDOFF §5).
+  const [qbOpen, setQbOpen] = useState(false);
+  const [bookedToast, setBookedToast] = useState(false);
 
   const keyboardVisible = useKeyboardVisible();
 
@@ -119,7 +130,7 @@ export function ConversationScreen() {
   const markedRef = useRef<string | null>(null);
 
   const queryKey = ['conversation', conversationId];
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey,
     queryFn: () => fetchConversationDetail(client, conversationId),
     // Poll while the thread is open so incoming messages, reactions, and
@@ -132,6 +143,14 @@ export function ConversationScreen() {
   // danger and the typing / flow / approval surfaces are all suppressed,
   // every one derived from the shared useAiBlocked hook per the design's rule.
   const { data: tenant } = useQuery({ queryKey: ['tenant'], queryFn: () => fetchTenantSettings(client), refetchOnWindowFocus: true });
+  // Services + the next fortnight of bookings feed the in-chat booking sheet,
+  // fetched only once it is opened.
+  const bkToday = new Date();
+  const fmtDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const bkFrom = fmtDay(bkToday);
+  const bkTo = fmtDay(new Date(bkToday.getFullYear(), bkToday.getMonth(), bkToday.getDate() + 13));
+  const { data: qbServices } = useQuery({ queryKey: ['services'], queryFn: () => fetchServices(client), enabled: qbOpen, refetchOnWindowFocus: false });
+  const { data: qbBookings } = useQuery({ queryKey: ['bookings', bkFrom, bkTo], queryFn: () => fetchBookings(client, bkFrom, bkTo), enabled: qbOpen, refetchOnWindowFocus: false });
   const aiGloballyPaused = tenant?.ai_globally_paused ?? false;
   const { blocked: aiBlocked } = useAiBlocked();
   const customerId = data?.customer_id;
@@ -165,6 +184,13 @@ export function ConversationScreen() {
     prevCount.current = messageCount;
   }, [messageCount]);
 
+  // The post-booking toast auto-dismisses (it carries no undo action).
+  useEffect(() => {
+    if (!bookedToast) return;
+    const id = setTimeout(() => setBookedToast(false), 3200);
+    return () => clearTimeout(id);
+  }, [bookedToast]);
+
   const header = (
     <ConversationHeader
       customerName={customerName}
@@ -197,13 +223,34 @@ export function ConversationScreen() {
       <View style={{ flex: 1, backgroundColor: colors.s0 }}>
         {header}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_load_error_conversation')}</Text>
+          <ErrorState error={error} onRetry={() => void refetch()} />
         </View>
       </View>
     );
   }
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey });
+
+  const addrLine = addressLine(tenant?.addr_street, tenant?.addr_zip, tenant?.addr_city);
+  // On confirm: create the real booking, optionally send the confirmation
+  // message, then take the conversation off the AI (so it cannot contradict a
+  // slot just committed). Refresh + toast after. (FEATURES_HANDOFF §5.)
+  const handleBookConfirm = ({ serviceId, startsAtISO, message, send }: { serviceId: string; startsAtISO: string; message: string; send: boolean }) => {
+    setQbOpen(false);
+    if (!customerId) return;
+    void (async () => {
+      try {
+        await createBooking(client, { customer_id: customerId, service_id: serviceId, starts_at: startsAtISO });
+        if (send && message.trim()) await sendManualMessage(client, conversationId, message.trim());
+        await takeoverConversation(client, conversationId);
+      } catch {
+        // Best-effort; the 6s poll reconciles the real thread + status.
+      }
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      setBookedToast(true);
+    })();
+  };
 
   const q = searchQuery.trim().toLowerCase();
   const visibleMessages = q ? data.messages.filter((m) => (m.content ?? '').toLowerCase().includes(q)) : data.messages;
@@ -253,14 +300,13 @@ export function ConversationScreen() {
     !!lastMessage &&
     lastMessage.author === 'customer' &&
     !lastMessage.deleted_at;
-  // Flow tracker chips only during a live booking (a current step exists)
-  // with the AI active - suppressed in manual, blocked, or kill-switch-off
-  // states (design: showFlow + the blocked-AI gate).
+  // The flow rail shows whenever the AI still owns the conversation and there
+  // is a flow to show - a completed flow still reads (n/n). Hidden on manual
+  // (the provider took over) and when the AI is gated. (FEATURES_HANDOFF §3.)
   const showFlow =
     !aiBlocked &&
     !aiGloballyPaused &&
-    (data.ai_status === 'auto' || data.ai_status === 'paused') &&
-    data.flow_progress.current_step !== null &&
+    data.ai_status !== 'manual' &&
     data.flow_progress.steps.length > 0;
   // The approval card is suppressed while the AI is blocked (it could not
   // have drafted anything actionable) - one boolean drives every surface.
@@ -292,6 +338,7 @@ export function ConversationScreen() {
           blocked={aiBlocked}
           client={client}
           onChanged={invalidate}
+          onBookSession={() => setQbOpen(true)}
         />
         <ScrollView
           ref={scrollRef}
@@ -302,9 +349,14 @@ export function ConversationScreen() {
           scrollEventThrottle={16}
         >
           {visibleMessages.map((message, i) => {
+            const prev = i > 0 ? visibleMessages[i - 1] : null;
             // A centred date pill precedes the first message of each new
             // calendar day (suppressed while searching, per design).
-            const showDay = !searchOpen && (i === 0 || dayKey(message.sent_at) !== dayKey(visibleMessages[i - 1].sent_at));
+            const showDay = !searchOpen && (!prev || dayKey(message.sent_at) !== dayKey(prev.sent_at));
+            // The author label prints once per run of same-sender messages; a
+            // day divider restarts the run, a call record interrupts it (§2).
+            const prevIsCall = !!prev && prev.kind === 'system' && callDirectionFor(prev.content) !== null;
+            const showLabel = !(prev && prev.author === message.author && dayKey(prev.sent_at) === dayKey(message.sent_at) && !prevIsCall);
             const quoted = message.quoted_wa_message_id ? byWaId.get(message.quoted_wa_message_id) : undefined;
             return (
               <Fragment key={message.message_id}>
@@ -315,6 +367,7 @@ export function ConversationScreen() {
                   quoted={quoted}
                   customerName={customerName}
                   edited={!!editedIds[message.message_id]}
+                  showLabel={showLabel}
                   onOpenMenu={setMenuFor}
                 />
               </Fragment>
@@ -348,6 +401,7 @@ export function ConversationScreen() {
             replyTo={replyingTo}
             onClearReply={() => setReplyingTo(null)}
             customerName={customerName}
+            onBookSession={() => setQbOpen(true)}
           />
         )}
       </KeyboardAvoidingView>
@@ -389,6 +443,20 @@ export function ConversationScreen() {
           onDone={invalidate}
         />
       )}
+      {qbOpen && (
+        <BookingSheet
+          visible={qbOpen}
+          customerName={customerName}
+          services={(qbServices ?? []).filter((s) => s.active)}
+          bookings={qbBookings ?? []}
+          addrLine={addrLine}
+          accessNotes={tenant?.addr_access_txt ?? undefined}
+          locale={i18n.language}
+          onClose={() => setQbOpen(false)}
+          onConfirm={handleBookConfirm}
+        />
+      )}
+      {bookedToast && <Toast msg={t('toast_booked')} bottom={insets.bottom + 20} />}
     </FadeSlideIn>
   );
 }

@@ -48,30 +48,68 @@ export function relativeRowTime(iso: string | null, now: Date = new Date()): str
   return i18n.t(WEEKDAY_KEYS_MON_FIRST[(then.getDay() + 6) % 7]);
 }
 
-// Inbox preview label keys for a non-text last message.
-const MEDIA_PREVIEW: Record<'image' | 'audio' | 'document' | 'location', { icon: string; key: string }> = {
-  image: { icon: '📷', key: 'att_photo' },
-  audio: { icon: '🎤', key: 'app_voice_note' },
-  document: { icon: '📄', key: 'att_doc' },
-  location: { icon: '📍', key: 'att_loc' },
+// Inbox preview label keys for a non-text last message. Clean text, no
+// emoji: the caption/filename in last_message_preview wins when present,
+// otherwise we show the localized kind label ("Photo" / "Voice note" / …).
+const MEDIA_PREVIEW: Record<'image' | 'audio' | 'document' | 'location', string> = {
+  image: 'att_photo',
+  audio: 'app_voice_note',
+  document: 'att_doc',
+  location: 'att_loc',
 };
 
-// The list-preview text for a conversation row. When the last message is a
-// known non-text kind we show a labelled preview ("📷 Photo", …). The
-// backend /conversations summary does NOT yet return the last message's
-// kind, so `last_message_kind` is usually absent; when it is, a non-text
-// message with no caption falls back to a generic "📎 Attachment" rather
-// than a blank row.
+// Seconds -> "m:ss" for a voice-note last-message preview (7 -> "0:07",
+// 75 -> "1:15"). Mirrors the thread's formatSeconds so the row and the
+// bubble read a duration the same way.
+function formatDuration(total: number): string {
+  const s = Math.max(0, Math.floor(total));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// The list-preview text for a conversation row. Media enrichment wins first:
+// a voice note shows its length ("0:07") from `last_message_duration_sec`,
+// and a document shows its `last_message_filename`. Otherwise the
+// caption/filename in `last_message_preview` wins, then a known non-text kind
+// shows a clean localized label ("Photo" / "Voice note" / "Document" /
+// "Location", no emoji). All enrichment fields are optional: when the backend
+// omits them the row degrades to the older behaviour, and a non-text message
+// with no caption and no known kind falls back to a generic "Attachment"
+// rather than a blank row.
 export function lastMessagePreview(c: ConversationSummary): string {
+  const kind: MessageKind | null | undefined = c.last_message_kind;
+  if (kind === 'audio' && typeof c.last_message_duration_sec === 'number' && c.last_message_duration_sec > 0) {
+    return formatDuration(c.last_message_duration_sec);
+  }
+  const filename = c.last_message_filename?.trim();
+  if (kind === 'document' && filename) return filename;
   const preview = c.last_message_preview?.trim();
   if (preview) return preview;
-  const kind: MessageKind | null | undefined = c.last_message_kind;
   if (kind && kind in MEDIA_PREVIEW) {
-    const media = MEDIA_PREVIEW[kind as keyof typeof MEDIA_PREVIEW];
-    return `${media.icon} ${i18n.t(media.key)}`;
+    return i18n.t(MEDIA_PREVIEW[kind as keyof typeof MEDIA_PREVIEW]);
   }
   if (kind === 'text' || kind === 'system') return '';
-  return `📎 ${i18n.t('app_attachment')}`;
+  return i18n.t('app_attachment');
+}
+
+// Read-receipt ticks for the row, WhatsApp-style, shown next to the time
+// only when my/the AI's message was the last one: ✓ (muted) once sent, ✓✓
+// (muted) once delivered, ✓✓ (sage accent) once the customer has read it.
+// Mirrors the chat bubble ticks (see conversation/meta.ts statusTicks and
+// MessageBubble). Returns null when the last message was inbound or the
+// backend has not provided the read-receipt fields, so the row renders no
+// ticks at all in those cases.
+function seenTicks(c: ConversationSummary): { text: string; color: string } | null {
+  if (!c.last_message_from_me) return null;
+  switch (c.last_message_status) {
+    case 'read':
+      return { text: '✓✓', color: colors.sage };
+    case 'delivered':
+      return { text: '✓✓', color: colors.t3 };
+    case 'sent':
+      return { text: '✓', color: colors.t3 };
+    default:
+      return null;
+  }
 }
 
 export function ConversationRow({
@@ -95,9 +133,10 @@ export function ConversationRow({
 }) {
   const { t } = useTranslation();
   const id = item.conversation_id;
-  const name = item.customer_name ?? t('app_unknown');
+  const name = item.customer_name ?? item.phone_number ?? t('app_unknown');
   const showBadge = unreadOn && item.unread_count > 0;
   const showDot = unreadOn && item.unread_count === 0;
+  const ticks = seenTicks(item);
   const press = usePressScale({ scale: 1, opacity: 0.55 });
   return (
     <Pressable onPress={onPress} onPressIn={press.onPressIn} onPressOut={press.onPressOut} testID={`conversation-${id}`}>
@@ -137,9 +176,20 @@ export function ConversationRow({
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>
-              {lastMessagePreview(item)}
-            </Text>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {/* WhatsApp-style: the seen ticks sit inline just before the last-message preview. */}
+              {ticks && (
+                <Text
+                  testID={`seen-ticks-${id}`}
+                  style={{ fontSize: 13, fontFamily: fonts.bodyBold, letterSpacing: -1.5, lineHeight: 14, color: ticks.color }}
+                >
+                  {ticks.text}
+                </Text>
+              )}
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 13.5, color: colors.t2, fontFamily: fonts.body }}>
+                {lastMessagePreview(item)}
+              </Text>
+            </View>
             {needsYou && (
               <View style={{ paddingVertical: 3, paddingHorizontal: 7, borderRadius: 7, backgroundColor: colors.amberDim }}>
                 <Text

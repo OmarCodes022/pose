@@ -94,7 +94,7 @@ describe('ServicesScreen', () => {
 
     await renderServices();
 
-    await waitFor(() => expect(screen.getByText('Could not load services.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('tapping a service navigates to edit it', async () => {

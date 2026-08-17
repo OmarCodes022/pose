@@ -20,6 +20,7 @@ import { AiPill, type AiPillState } from '../components/AiPill';
 import { Entrance, PulseDot, usePressScale } from '../components/anim';
 import { ApprovalBanner } from '../components/ApprovalBanner';
 import { ConversationRow } from '../components/ConversationRow';
+import { ErrorState } from '../components/ErrorState';
 import { Fab } from '../components/Fab';
 import { MessageGlyph, SearchGlyph } from '../components/Glyphs';
 import { ArchiveGlyph, MarkGlyph, MuteGlyph, PinGlyph } from '../components/InboxGlyphs';
@@ -72,7 +73,7 @@ export function InboxScreen() {
     [],
   );
 
-  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['conversations'],
     queryFn: () => fetchConversations(client),
     // Auto-refresh the list so new conversations, incoming messages, and unread
@@ -364,9 +365,7 @@ export function InboxScreen() {
             <ActivityIndicator color={colors.sage} />
           </View>
         ) : isError ? (
-          <Pressable onPress={() => void refetch()} style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_load_error_conversations')}</Text>
-          </Pressable>
+          <ErrorState error={error} onRetry={() => void refetch()} />
         ) : visible.length === 0 ? (
           searching ? (
             <Text style={{ paddingVertical: 38, paddingHorizontal: 24, textAlign: 'center', color: colors.t3, fontFamily: fonts.body, fontSize: 13.5 }}>
@@ -395,7 +394,7 @@ export function InboxScreen() {
                     muted={muted}
                     needsYou={needs}
                     onPress={() =>
-                      navigation.navigate('Conversation', { conversationId: id, customerName: item.customer_name ?? t('app_unknown') })
+                      navigation.navigate('Conversation', { conversationId: id, customerName: item.customer_name ?? item.phone_number ?? t('app_unknown') })
                     }
                   />
                 </SwipeActionsRow>

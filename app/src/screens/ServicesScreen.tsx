@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchServices, type Service } from '../api/services';
 import { useApiClient } from '../api/useApiClient';
 import { Entrance, PressableScale } from '../components/anim';
+import { ErrorState } from '../components/ErrorState';
 import { ScreenHeader } from '../components/ScreenHeader';
 import '../i18n';
 import type { SettingsStackParamList } from '../navigation/types';
@@ -49,7 +50,7 @@ export function ServicesScreen() {
   const insets = useSafeAreaInsets();
   const client = useApiClient();
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['services', 'all'],
     queryFn: () => fetchServices(client, true),
   });
@@ -68,7 +69,7 @@ export function ServicesScreen() {
           </Entrance>
         ) : isError ? (
           <Entrance style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_services')}</Text>
+            <ErrorState error={error} onRetry={() => void refetch()} />
           </Entrance>
         ) : services.length === 0 ? (
           // The design's blocked-AI empty state: a danger card naming the gap

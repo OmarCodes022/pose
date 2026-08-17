@@ -1,6 +1,6 @@
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { type ReactNode, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,9 @@ import { fetchCustomerDetail, useUpdateCustomer } from '../api/customer';
 import { fetchTenantSettings } from '../api/tenant';
 import { useApiClient } from '../api/useApiClient';
 import { PressScale, ScrIn } from '../components/anim';
+import { Avatar } from '../components/Avatar';
 import { BookingHistoryList } from '../components/BookingHistoryList';
+import { ErrorState } from '../components/ErrorState';
 import '../i18n';
 import type { InboxStackParamList } from '../navigation/types';
 import { colors, em, fonts, radius } from '../theme';
@@ -31,26 +33,6 @@ import { historyStats } from '../utils/bookingDisplay';
 
 // Stagger step (ms) between successive entrance elements.
 const STEP = 45;
-
-const TINTS = [
-  { dim: colors.sageDim, hue: colors.sage },
-  { dim: colors.clayDim, hue: colors.clay },
-  { dim: colors.amberDim, hue: colors.amber },
-  { dim: colors.blueDim, hue: colors.blue },
-] as const;
-
-function tintFor(name: string) {
-  let h = 0;
-  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return TINTS[h % TINTS.length];
-}
-
-function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
 
 // Design metaLine: `lang + ' · ' + since_label + ' ' + since` ("FR ·
 // client since mars 2023"). Language is the conversation's active
@@ -89,7 +71,7 @@ export function CustomerSheetScreen() {
   const { customerId, customerName } = route.params;
   const client = useApiClient();
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['customer', customerId],
     queryFn: () => fetchCustomerDetail(client, customerId),
   });
@@ -115,12 +97,15 @@ export function CustomerSheetScreen() {
   if (isError || !data) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.s0 }}>
-        <Text style={{ color: colors.t2, fontFamily: fonts.body }}>{t('app_err_load_customer')}</Text>
+        <ErrorState error={error} onRetry={() => void refetch()} />
       </View>
     );
   }
 
-  const name = data.display_name ?? customerName;
+  // Show the server-resolved name (override -> saved contact name -> WhatsApp
+  // push name -> number). Fall back to the raw override, then the route param,
+  // for a backend that predates the resolved_name field.
+  const name = data.resolved_name ?? data.display_name ?? customerName;
   // The four tiles are derived from the SAME booking rows the history
   // list renders (utils/bookingDisplay.historyStats), so the numbers can
   // never disagree with the rows below - checklist 8.
@@ -142,9 +127,12 @@ export function CustomerSheetScreen() {
         <ScrIn delay={STEP}>
           <ProfileHeader
             name={name}
+            photoUrl={data.photo_url}
             phone={data.phone_number}
             role={data.vip_note}
             metaLine={metaLineOf(data.active_language, data.created_at, t, sinceFmt)}
+            client={client}
+            customerId={customerId}
           />
         </ScrIn>
 
@@ -191,14 +179,77 @@ export function CustomerSheetScreen() {
   );
 }
 
-function ProfileHeader({ name, phone, role, metaLine }: { name: string; phone: string; role: string | null; metaLine: string }) {
-  const tint = tintFor(name);
+function ProfileHeader({
+  name,
+  photoUrl,
+  phone,
+  role,
+  metaLine,
+  client,
+  customerId,
+}: {
+  name: string;
+  photoUrl: string | null | undefined;
+  phone: string;
+  role: string | null;
+  metaLine: string;
+  client: ApiClient;
+  customerId: string;
+}) {
+  const queryClient = useQueryClient();
+  const mutation = useUpdateCustomer(client, customerId);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+
+  // Tap the name to rename the contact. Saved as display_name (optimistic via
+  // useUpdateCustomer), then the inbox is invalidated so the new name shows
+  // everywhere it's used - list rows, chat header, bookings.
+  function commit() {
+    setEditing(false);
+    const value = draft.trim();
+    if (!value || value === name) return;
+    mutation.mutate(
+      { display_name: value },
+      { onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['conversations'] }) },
+    );
+  }
+
   return (
     <View style={{ paddingTop: 22, paddingHorizontal: 18, paddingBottom: 4, alignItems: 'center' }}>
-      <View style={{ width: 82, height: 82, borderRadius: radius.round, backgroundColor: tint.dim, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontFamily: fonts.serifMedium, fontSize: 32, color: tint.hue }}>{initialsFor(name)}</Text>
-      </View>
-      <Text style={{ fontFamily: fonts.serifMedium, fontSize: 25, color: colors.tx, marginTop: 12 }}>{name}</Text>
+      {/* The contact's WhatsApp photo, or the neutral silhouette placeholder
+          when there is none (Avatar draws both). */}
+      <Avatar name={name} photoUrl={photoUrl} size={82} />
+      {/* editable name (tap to rename -> saved as the display_name override) */}
+      {editing ? (
+        <TextInput
+          testID="customer-name-input"
+          value={draft}
+          onChangeText={setDraft}
+          onBlur={commit}
+          onSubmitEditing={commit}
+          autoFocus
+          returnKeyType="done"
+          placeholder={phone}
+          placeholderTextColor={colors.t3}
+          style={{ fontFamily: fonts.serifMedium, fontSize: 25, color: colors.tx, marginTop: 12, textAlign: 'center', minWidth: 180, borderBottomWidth: 1, borderBottomColor: colors.line2, paddingVertical: 1 }}
+        />
+      ) : (
+        <Pressable
+          testID="customer-name-edit"
+          onPress={() => {
+            setDraft(name);
+            setEditing(true);
+          }}
+          hitSlop={8}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12 }}
+        >
+          <Text style={{ fontFamily: fonts.serifMedium, fontSize: 25, color: colors.tx }}>{name}</Text>
+          {/* View-drawn pencil affordance (the app draws glyphs with Views; no emoji). */}
+          <View style={{ width: 13, height: 13, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 12, height: 3.5, borderRadius: 1.5, backgroundColor: colors.t3, transform: [{ rotate: '-45deg' }] }} />
+          </View>
+        </Pressable>
+      )}
       {/* Design shows a "role" line here (e.g. "Regular · Paris 11e"); the API
           has no role field, so we surface the VIP note in that slot when set. */}
       {!!role && (

@@ -110,7 +110,7 @@ describe('BookingDetailScreen', () => {
 
     await renderBookingDetail();
 
-    await waitFor(() => expect(screen.getByText('Could not load this booking.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('presents the booking as a dismissable bottom sheet', async () => {

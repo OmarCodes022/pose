@@ -34,6 +34,22 @@ export function WhatsAppGlyph() {
   );
 }
 
+// Calendar glyph: a rounded body with a coloured header strip + two binding
+// tabs, tinted by `color`. Used by the in-chat "Book a session" entry points.
+export function CalendarGlyph({ color = colors.sage, size = 16 }: { color?: string; size?: number }) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'flex-end' }}>
+      <View style={{ position: 'absolute', top: 0, flexDirection: 'row', gap: size * 0.28 }}>
+        <View style={{ width: 1.6, height: size * 0.22, borderRadius: 1, backgroundColor: color }} />
+        <View style={{ width: 1.6, height: size * 0.22, borderRadius: 1, backgroundColor: color }} />
+      </View>
+      <View style={{ width: size * 0.82, height: size * 0.72, borderWidth: 1.5, borderColor: color, borderRadius: 3, overflow: 'hidden' }}>
+        <View style={{ height: size * 0.2, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 // SMS channel chip: blue-tinted rounded square with three dots.
 export function SmsGlyph() {
   return (

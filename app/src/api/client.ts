@@ -57,14 +57,28 @@ export function createApiClient(
     return (await response.json()) as T;
   }
 
+  // Every request funnels through here so a network-LEVEL failure - fetch
+  // itself REJECTS (RN's "TypeError: Network request failed", an AbortError,
+  // a DNS/connection failure), as opposed to resolving with a not-ok
+  // Response - is normalised to ApiError status 0, the offline sentinel the
+  // UI keys its "No connection" state on. A resolved-but-not-ok Response is
+  // untouched here: parse() still throws ApiError(response.status) for it.
+  async function doFetch(url: string, init?: RequestInit): Promise<Response> {
+    try {
+      return await fetchFn(url, init);
+    } catch {
+      throw new ApiError(0, 'network');
+    }
+  }
+
   return {
     async get<T>(path: string): Promise<T> {
-      const response = await fetchFn(`${baseUrl}${path}`, { headers: authHeaders() });
+      const response = await doFetch(`${baseUrl}${path}`, { headers: authHeaders() });
       return parse<T>(response, 'GET', path);
     },
 
     async post<T>(path: string, body: unknown): Promise<T> {
-      const response = await fetchFn(`${baseUrl}${path}`, {
+      const response = await doFetch(`${baseUrl}${path}`, {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -73,7 +87,7 @@ export function createApiClient(
     },
 
     async patch<T>(path: string, body: unknown): Promise<T> {
-      const response = await fetchFn(`${baseUrl}${path}`, {
+      const response = await doFetch(`${baseUrl}${path}`, {
         method: 'PATCH',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -82,7 +96,7 @@ export function createApiClient(
     },
 
     async delete(path: string): Promise<void> {
-      const response = await fetchFn(`${baseUrl}${path}`, { method: 'DELETE', headers: authHeaders() });
+      const response = await doFetch(`${baseUrl}${path}`, { method: 'DELETE', headers: authHeaders() });
       if (!response.ok) {
         throw new ApiError(response.status, await readErrorMessage(response, 'DELETE', path));
       }

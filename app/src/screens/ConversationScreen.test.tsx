@@ -254,7 +254,7 @@ describe('ConversationScreen', () => {
 
     await renderConversation();
 
-    await waitFor(() => expect(screen.getByText('Could not load this conversation.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('renders the flow progress steps when the conversation has a configured flow', async () => {
@@ -1372,7 +1372,7 @@ describe('ConversationScreen', () => {
     expect(screen.queryByText('Greeting')).toBeNull();
   });
 
-  it('hides the flow chips when no booking is in progress (no current step)', async () => {
+  it('shows the flow rail for a configured flow even with no current step (FEATURES §3: a completed flow still reads n/n)', async () => {
     (fetchConversationDetail as jest.Mock).mockResolvedValue({
       conversation_id: 'c1',
       customer_id: 'cust1',
@@ -1393,7 +1393,10 @@ describe('ConversationScreen', () => {
     await renderConversation();
 
     await waitFor(() => expect(screen.getByText('AI is replying')).toBeTruthy());
-    expect(screen.queryByText('Greeting')).toBeNull();
+    // The rail is gated on AI-ownership + a non-empty flow, not on an active
+    // current step (the empty-steps NO_FLOW_PROGRESS case stays hidden).
+    expect(screen.getByText('Greeting')).toBeTruthy();
+    expect(screen.getByText('Slot')).toBeTruthy();
   });
 
   it('shows the mic when the input is empty and the send arrow once there is text', async () => {

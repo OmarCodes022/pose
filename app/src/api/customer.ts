@@ -20,7 +20,20 @@ export interface CustomerBooking {
 
 export interface CustomerDetail {
   customer_id: string;
+  // display_name is the RAW manual override the owner set (nullable); it feeds
+  // the rename field. Use resolved_name for what to SHOW.
   display_name: string | null;
+  // The name to display, resolved server-side by precedence: override ->
+  // saved contact name -> WhatsApp push name -> first_name -> phone number.
+  // Optional: a backend that predates this feature omits it, so the screen
+  // falls back to display_name / the route's customerName.
+  resolved_name?: string | null;
+  // The contact's WhatsApp profile-photo URL for the avatar; null/absent ->
+  // the Avatar draws the neutral silhouette placeholder. wa_name/contact_name
+  // are the raw signals behind resolved_name (exposed for completeness).
+  photo_url?: string | null;
+  wa_name?: string | null;
+  contact_name?: string | null;
   phone_number: string;
   tags: string[];
   notes: string | null;

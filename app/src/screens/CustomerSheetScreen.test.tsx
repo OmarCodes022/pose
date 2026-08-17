@@ -89,6 +89,58 @@ describe('CustomerSheetScreen', () => {
     expect(screen.getByTestId('notes-input').props.value).toBe('Prefers evenings');
   });
 
+  it('shows the WhatsApp profile photo in the header when the API returns one', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({ photo_url: 'https://pps.whatsapp.net/jamal.jpg' }),
+    );
+
+    await renderCustomerSheet();
+
+    const photo = await screen.findByTestId('avatar-photo');
+    expect(photo.props.source).toEqual({ uri: 'https://pps.whatsapp.net/jamal.jpg' });
+    expect(screen.queryByTestId('avatar-placeholder')).toBeNull();
+  });
+
+  it('draws the neutral silhouette placeholder when there is no photo', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ photo_url: null }));
+
+    await renderCustomerSheet();
+
+    expect(await screen.findByTestId('avatar-placeholder')).toBeTruthy();
+    expect(screen.queryByTestId('avatar-photo')).toBeNull();
+  });
+
+  it('displays the server-resolved name (saved contact name) over the raw override', async () => {
+    // No manual override; the resolved name comes from the owner's saved
+    // contact name / WhatsApp push name.
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(
+      baseCustomer({ display_name: null, resolved_name: 'Maman' }),
+    );
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByText('Maman')).toBeTruthy());
+  });
+
+  it('renames the contact: the tap-to-edit field saves display_name as the override', async () => {
+    (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer({ display_name: null, resolved_name: 'Maman' }));
+
+    await renderCustomerSheet();
+
+    await waitFor(() => expect(screen.getByTestId('customer-name-edit')).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('customer-name-edit'));
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('customer-name-input'), 'Sofia M.');
+    });
+    await act(async () => {
+      fireEvent(screen.getByTestId('customer-name-input'), 'submitEditing');
+    });
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/customers/cust1', { display_name: 'Sofia M.' }));
+  });
+
   it('mounts the staggered scrIn entrance wrapper around the header', async () => {
     (fetchCustomerDetail as jest.Mock).mockResolvedValue(baseCustomer());
 
@@ -104,7 +156,7 @@ describe('CustomerSheetScreen', () => {
 
     await renderCustomerSheet();
 
-    await waitFor(() => expect(screen.getByText('Could not load this customer.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('shows the language + client-since meta line when the API provides them', async () => {
