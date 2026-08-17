@@ -1,6 +1,6 @@
 import type { ConversationMessage } from '../../api/conversationDetail';
 import { colors } from '../../theme';
-import { dayKey, dayLabel, firstUnreadMessageId, formatSeconds, messagePreview, quoteMeta, statusTicks, WAVE } from './meta';
+import { dayKey, dayLabel, firstUnreadMessageId, formatSeconds, inlineMeta, isRTLText, messagePreview, outerMeta, quoteMeta, statusTicks, WAVE } from './meta';
 
 function msg(overrides: Partial<ConversationMessage>): ConversationMessage {
   return {
@@ -89,6 +89,57 @@ describe('statusTicks', () => {
     expect(statusTicks(msg({ status: 'failed' }))).toEqual({ text: 'Failed', color: colors.danger, failed: true });
     expect(statusTicks(msg({ status: null, wa_message_id: 'wa1' }))).toEqual({ text: '✓✓', color: colors.t3 });
     expect(statusTicks(msg({ status: null, wa_message_id: null }))).toEqual({ text: '✓', color: colors.t3 });
+  });
+});
+
+describe('inlineMeta / outerMeta', () => {
+  it('places meta inline for every rendered bubble kind (and the tombstone), never outer', () => {
+    for (const kind of ['text', 'image', 'audio', 'document', 'location'] as const) {
+      expect(inlineMeta(msg({ kind }), false)).toBe(true);
+      expect(outerMeta(msg({ kind }), false)).toBe(false);
+    }
+    expect(inlineMeta(msg({ kind: 'text', content: null }), false)).toBe(true);
+    expect(inlineMeta(msg({ deleted_at: '2026-01-01T10:05:00Z' }), true)).toBe(true);
+  });
+});
+
+describe('isRTLText', () => {
+  it('detects Arabic and Hebrew content as right-to-left', () => {
+    expect(isRTLText('مرحبا، هل يمكنني الحجز غدا؟')).toBe(true);
+    expect(isRTLText('שלום, אני רוצה לקבוע תור')).toBe(true);
+    // A message that mixes RTL script with Latin/digits is still RTL overall.
+    expect(isRTLText('موعد الساعة 3 من فضلك')).toBe(true);
+  });
+
+  it('leaves Latin-script content, empty and missing text as not RTL', () => {
+    expect(isRTLText('Bonjour, je voudrais un rendez-vous')).toBe(false);
+    expect(isRTLText('Hello there')).toBe(false);
+    expect(isRTLText('')).toBe(false);
+    expect(isRTLText(null)).toBe(false);
+    expect(isRTLText(undefined)).toBe(false);
+  });
+
+  // #2 robustness: the direction is decided by the DOMINANT script, so a
+  // single foreign word (or bidi-weak digits/emoji/punctuation) can't flip a
+  // line the wrong way.
+  it('judges mixed lines by the dominant script and ignores bidi-weak content', () => {
+    // Mostly Arabic but opening with an LTR token: still RTL.
+    expect(isRTLText('OK مرحبا هل يمكنني الحجز غدا من فضلك')).toBe(true);
+    // Mostly Latin with one Arabic word: stays LTR (one word must not flip it).
+    expect(isRTLText('The Arabic word مرحبا means hello everyone')).toBe(false);
+    // Eastern Arabic-Indic digits are bidi-weak NUMBERS, not RTL letters, so a
+    // phone number typed in them must not force RTL (the presence-test bug).
+    expect(isRTLText('٠٥٥١٢٣٤٥٦٧')).toBe(false);
+    // Emoji / punctuation / ASCII-number-only carry no direction -> LTR.
+    expect(isRTLText('😀🎉👍')).toBe(false);
+    expect(isRTLText('!!!... ??')).toBe(false);
+    expect(isRTLText('12345')).toBe(false);
+    // A leading-Latin 50/50 line is not dominantly RTL (majority, not
+    // first-strong), so it stays LTR.
+    expect(isRTLText('hello مرحبا')).toBe(false);
+    // Cyrillic (a supported UI locale) counts as LTR, so ru + one Arabic word
+    // stays LTR.
+    expect(isRTLText('Здравствуйте مرحبا пожалуйста скажите')).toBe(false);
   });
 });
 

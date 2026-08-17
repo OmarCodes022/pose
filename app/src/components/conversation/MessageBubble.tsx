@@ -5,8 +5,8 @@ import { colors, em, fonts, radius, shadows } from '../../theme';
 import { CallLogCard, callDirectionFor } from './CallLogCard';
 import { DocCard } from './DocCard';
 import { LocationCard } from './LocationCard';
-import { BUBBLE, bubbleLabel, formatMessageTime, messagePreview, quoteMeta, statusTicks } from './meta';
-import { PhotoMessage, PhotoPlaceholder } from './PhotoMessage';
+import { BUBBLE, bubbleLabel, formatMessageTime, isRTLText, messagePreview, metaWidth, quoteMeta, statusTicks } from './meta';
+import { PHOTO_HEIGHT, PhotoMessage, PhotoPlaceholder } from './PhotoMessage';
 import { VoiceNote } from './VoiceNote';
 
 // One thread bubble, ported value-for-value from the prototype's message
@@ -21,17 +21,22 @@ export interface MessageBubbleProps {
   customerName?: string;
   /** Session-local edit marker (the API does not return the edited flag). */
   edited?: boolean;
+  /** False suppresses the author label (same-sender run dedup). Default true. */
+  showLabel?: boolean;
   onOpenMenu: (message: ConversationMessage) => void;
 }
 
-// Bubble padding varies by content: text 10/13, media 4, doc/audio 7/9.
+// Bubble padding varies by content: text 10/13, photo 4, doc/audio 7/9. The
+// non-photo media (audio / document / location / not-yet-loaded image) carry a
+// deeper bottom pad so the inline meta tucked at the bottom-right clears the body.
 function paddingFor(message: ConversationMessage, deleted: boolean) {
   if (deleted || message.kind === 'text' || message.kind === 'system') return { paddingVertical: 10, paddingHorizontal: 13 };
-  if (message.kind === 'location' || (message.kind === 'image' && message.media_url)) return { padding: 4 };
-  return { paddingVertical: 7, paddingHorizontal: 9 };
+  if (message.kind === 'image' && message.media_url) return { padding: 4 };
+  if (message.kind === 'location') return { padding: 4, paddingBottom: 20 };
+  return { paddingVertical: 7, paddingHorizontal: 9, paddingBottom: 20 };
 }
 
-export function MessageBubble({ message, quoted, customerName, edited, onOpenMenu }: MessageBubbleProps) {
+export function MessageBubble({ message, quoted, customerName, edited, showLabel = true, onOpenMenu }: MessageBubbleProps) {
   const { t } = useTranslation();
   const callDirection = message.kind === 'system' ? callDirectionFor(message.content) : null;
   if (callDirection) return <CallLogCard direction={callDirection} sentAt={message.sent_at} />;
@@ -41,6 +46,11 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
   const outgoing = b.align === 'flex-end';
   const isOwn = message.author !== 'customer';
   const deleted = !!message.deleted_at;
+  // RTL scripts (Arabic, Hebrew...) flip which side of the last line carries
+  // the trailing blank run the spacer below reserves - see MessageContent -
+  // so the inline meta overlay has to move to that same side or it lands on
+  // top of the text instead of the gap left for it.
+  const rtl = !deleted && message.kind === 'text' && isRTLText(message.content);
   const ticks = statusTicks(message);
   const bubbleRadius = {
     borderTopLeftRadius: radius.bubble,
@@ -49,9 +59,36 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
     borderBottomLeftRadius: outgoing ? radius.bubble : radius.tail,
   } as const;
 
+  // Time + delivery ticks render INSIDE every bubble, bottom-right. Text and
+  // the deleted tombstone sit on the last line behind a transparent spacer so
+  // wrapping text flows around them; a photo overlays its meta on the image
+  // behind a dark scrim; the other media (audio / document / location) tuck it
+  // into the bubble's bottom padding. (FEATURES_HANDOFF §1.)
+  const isPhoto = !deleted && message.kind === 'image' && !!message.media_url;
+  const time = formatMessageTime(message.sent_at);
+  const showTicks = isOwn && !deleted;
+  const showEdited = !!edited && !deleted;
+  const spacerWidth = metaWidth(time, showTicks, showEdited, t('edited'));
+  // On-bubble own meta is the light wash; incoming and the (transparent)
+  // tombstone use --t3; a photo's meta rides a light tint over the scrim.
+  // `fontStyle:'normal'` keeps the deleted-italic bubble from tilting the time.
+  const inlineTimeColor = deleted || !isOwn ? colors.t3 : 'rgba(240,232,214,0.5)';
+  const renderMeta = (timeColor: string) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <Text style={{ fontSize: 10, fontStyle: 'normal', color: timeColor, fontFamily: fonts.body, fontVariant: ['tabular-nums'] }}>{time}</Text>
+      {showEdited && <Text style={{ fontSize: 10, fontStyle: 'normal', color: timeColor, fontFamily: fonts.body }}>· {t('edited')}</Text>}
+      {showTicks &&
+        (ticks.failed ? (
+          <Text style={{ fontSize: 10, fontStyle: 'normal', fontFamily: fonts.bodyBold, color: ticks.color }}>{ticks.text}</Text>
+        ) : (
+          <Text style={{ fontSize: 11, fontStyle: 'normal', fontFamily: fonts.bodyBold, letterSpacing: -1.5, lineHeight: 11, color: ticks.color }}>{ticks.text}</Text>
+        ))}
+    </View>
+  );
+
   return (
     <View style={{ alignSelf: b.align, maxWidth: '83%', gap: 3 }}>
-      {label && !deleted && (
+      {label && !deleted && showLabel && (
         <Text
           style={{
             fontSize: 10,
@@ -82,28 +119,33 @@ export function MessageBubble({ message, quoted, customerName, edited, onOpenMen
         {deleted ? (
           <Text style={{ fontSize: 14.5, lineHeight: 21, fontStyle: 'italic', color: colors.t3, fontFamily: fonts.body }}>
             {t('msg_deleted')}
+            <View style={{ width: spacerWidth, height: 1 }} />
           </Text>
         ) : (
           <>
             {quoted && <QuotedSnippet message={quoted} customerName={customerName} />}
-            <MessageContent message={message} />
+            <MessageContent message={message} spacerWidth={spacerWidth} rtl={rtl} />
           </>
+        )}
+        {isPhoto ? (
+          // Overlaid on the photo, bottom-right, behind a rounded dark scrim so
+          // it reads over any image. The wrapper tracks the image's exact box
+          // and lets taps through to the lightbox.
+          <View pointerEvents="none" style={{ position: 'absolute', top: 4, left: 4, right: 4, height: PHOTO_HEIGHT, alignItems: 'flex-end', justifyContent: 'flex-end', padding: 6 }}>
+            <View testID={`meta-inline-${message.message_id}`} style={{ backgroundColor: 'rgba(0,0,0,0.35)', paddingVertical: 2, paddingHorizontal: 6, borderRadius: 8 }}>
+              {renderMeta('rgba(255,255,255,0.9)')}
+            </View>
+          </View>
+        ) : (
+          <View
+            testID={`meta-inline-${message.message_id}`}
+            style={{ position: 'absolute', bottom: 7, ...(rtl ? { left: 12 } : { right: 12 }) }}
+          >
+            {renderMeta(inlineTimeColor)}
+          </View>
         )}
       </Pressable>
       {!deleted && <ReactionChips reactions={message.reactions} align={b.align} />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: b.align }}>
-        <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>{formatMessageTime(message.sent_at)}</Text>
-        {edited && !deleted && <Text style={{ fontSize: 10, color: colors.t3, fontFamily: fonts.body }}>· {t('edited')}</Text>}
-        {isOwn && !deleted && (
-          ticks.failed ? (
-            <Text style={{ fontSize: 10, fontFamily: fonts.bodyBold, color: ticks.color, marginLeft: 1 }}>{ticks.text}</Text>
-          ) : (
-            <Text style={{ fontSize: 11, fontFamily: fonts.bodyBold, letterSpacing: -1.5, color: ticks.color, lineHeight: 11, marginLeft: 1 }}>
-              {ticks.text}
-            </Text>
-          )
-        )}
-      </View>
     </View>
   );
 }
@@ -165,8 +207,11 @@ export function ReactionChips({ reactions, align }: { reactions: ConversationMes
 }
 
 // Kind-specific bubble body. Media whose file is not ready yet (media_url
-// null while presigning) degrades to a labelled placeholder.
-function MessageContent({ message }: { message: ConversationMessage }) {
+// null while presigning) degrades to a labelled placeholder. `spacerWidth`
+// reserves last-line room for the inline meta on a text bubble; `rtl` flags
+// Arabic/Hebrew content so it renders right-to-left instead of the default
+// (wrong-way) LTR layout.
+function MessageContent({ message, spacerWidth, rtl }: { message: ConversationMessage; spacerWidth?: number; rtl?: boolean }) {
   const { t } = useTranslation();
   if (message.kind === 'image') {
     if (!message.media_url) return <PhotoPlaceholder caption={message.content} />;
@@ -183,7 +228,21 @@ function MessageContent({ message }: { message: ConversationMessage }) {
     return <LocationCard content={message.content} />;
   }
   const text = message.kind === 'text' ? (message.content ?? '') : `[${message.kind} attachment]`;
-  return <Text style={{ fontSize: 14.5, color: colors.tx, fontFamily: fonts.body, lineHeight: 21 }}>{text}</Text>;
+  return (
+    <Text
+      style={{
+        fontSize: 14.5,
+        color: colors.tx,
+        fontFamily: fonts.body,
+        lineHeight: 21,
+        writingDirection: rtl ? 'rtl' : 'auto',
+        textAlign: rtl ? 'right' : 'auto',
+      }}
+    >
+      {text}
+      {spacerWidth ? <View style={{ width: spacerWidth, height: 1 }} /> : null}
+    </Text>
+  );
 }
 
 // A labelled stand-in for a media message whose file isn't available yet.

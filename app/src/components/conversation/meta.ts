@@ -121,6 +121,63 @@ export function statusTicks(m: ConversationMessage): { text: string; color: stri
   }
 }
 
+// Where a message's time + delivery ticks render. Every rendered bubble now
+// carries its meta INSIDE it, bottom-right: text and the deleted tombstone on
+// the last line (behind a transparent spacer so wrapping text flows around
+// them), photos overlaid on the image behind a dark scrim, and the other media
+// (audio / document / location) tucked into the bubble's bottom padding.
+// Call-log rows return before a bubble is built, so they never reach here.
+export function inlineMeta(m: ConversationMessage, deleted: boolean): boolean {
+  return true;
+}
+
+// The old "meta in a row BELOW the bubble" placement, now effectively unused
+// (every bubble is inline). Kept exported as the inverse of inlineMeta.
+
+export function outerMeta(m: ConversationMessage, deleted: boolean): boolean {
+  return !inlineMeta(m, deleted);
+}
+
+// Width (px) of the transparent inline spacer appended to an inline-meta
+// bubble's last line, so wrapping text flows around the absolutely-positioned
+// meta instead of under it. Ported verbatim from renderVals(): ~5.6px per time
+// char, +15 when ticks show, +the edited marker (~5.4px/char + 7) when edited,
+// +10 slack. Locale-sensitive via the passed-in edited label.
+export function metaWidth(time: string, hasStatus: boolean, isEdited: boolean, editedLabel: string): number {
+  return Math.round(time.length * 5.6 + (hasStatus ? 15 : 0) + (isEdited ? editedLabel.length * 5.4 + 7 : 0) + 10);
+}
+
+// Whether a string's DOMINANT script is right-to-left. Message content is
+// free-form customer/provider text in any language, independent of the app's
+// own (LTR-only) UI locale, so direction is judged from the text itself.
+//
+// A plain "any RTL char present" test is not robust enough for real chat
+// text (issue #2): the eastern Arabic-Indic DIGITS (U+0660-0669 and
+// U+06F0-06F9) live inside the Arabic block, so a phone number typed in those
+// digits - or a mostly-Latin line carrying a single Arabic word - would
+// wrongly flip the whole bubble RTL. Instead we COUNT strong-directional
+// letters and let the majority win: bidi-weak characters (digits, punctuation,
+// whitespace, emoji, symbols) carry no direction and are ignored, so a line
+// reads RTL only when RTL letters actually outnumber LTR ones. This keeps a
+// line that is mostly RTL but starts with an LTR char RTL, while leaving
+// "mostly Latin + one Arabic word" - and digit/emoji/punctuation-only strings
+// - LTR.
+//
+// RTL letters: Hebrew, Arabic (minus the two digit runs), Syriac, Thaana,
+// N'Ko, Samaritan/Mandaic/Arabic-Extended, and the Hebrew/Arabic presentation
+// forms. LTR letters: Latin (+ its extensions), Greek, Cyrillic, CJK, kana and
+// Hangul - covering the app's own locales (en/fr/es/pt/ru) and its customers.
+const RTL_LETTER = /[\u0590-\u065F\u066A-\u06EF\u06FA-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/g;
+const LTR_LETTER = /[A-Za-z\u00C0-\u024F\u0370-\u052F\u1E00-\u1EFF\u1100-\u11FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g;
+
+export function isRTLText(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const rtl = (text.match(RTL_LETTER) || []).length;
+  if (rtl === 0) return false;
+  const ltr = (text.match(LTR_LETTER) || []).length;
+  return rtl > ltr;
+}
+
 // The 22-bar waveform every voice-note/recording view draws (design: WAVE).
 export const WAVE = [6, 10, 15, 8, 12, 17, 9, 7, 13, 18, 10, 6, 14, 8, 11, 16, 7, 10, 5, 9, 13, 7] as const;
 

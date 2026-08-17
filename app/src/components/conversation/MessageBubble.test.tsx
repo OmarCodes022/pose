@@ -115,6 +115,54 @@ describe('MessageBubble', () => {
   });
 });
 
+describe('RTL content', () => {
+  // Regression coverage for #2: an Arabic/Hebrew received message used to
+  // render LTR (wrong alignment) with the inline time/ticks drawn on top of
+  // the text, because the bottom-right overlay always assumed the spacer
+  // trick's reserved gap was on the right - which only holds for LTR.
+  function metaWrapperStyle(id: string) {
+    return Object.assign({}, ...[screen.getByTestId(`meta-inline-${id}`).props.style].flat(Infinity));
+  }
+
+  it('renders Arabic text right-to-left and moves the inline meta to the left so it never sits over the text', async () => {
+    const arabic = 'مرحبا، هل يمكنني الحجز غدا؟';
+    await render(<MessageBubble message={msg({ message_id: 'rtl-ar', author: 'customer', content: arabic })} onOpenMenu={onOpenMenu} />);
+
+    const textNode = screen.getByText(arabic);
+    expect(textNode.props.style).toEqual(expect.objectContaining({ writingDirection: 'rtl', textAlign: 'right' }));
+
+    const metaStyle = metaWrapperStyle('rtl-ar');
+    expect(metaStyle.left).toBe(12);
+    expect(metaStyle.right).toBeUndefined();
+  });
+
+  it('renders Hebrew text right-to-left too', async () => {
+    const hebrew = 'שלום, אני רוצה לקבוע תור';
+    await render(<MessageBubble message={msg({ message_id: 'rtl-he', author: 'customer', content: hebrew })} onOpenMenu={onOpenMenu} />);
+
+    expect(screen.getByText(hebrew).props.style).toEqual(expect.objectContaining({ writingDirection: 'rtl', textAlign: 'right' }));
+  });
+
+  it('leaves LTR (e.g. French) text alone, with the inline meta at its usual bottom-right', async () => {
+    await render(<MessageBubble message={msg({ message_id: 'ltr-fr', author: 'customer', content: 'Bonjour, je voudrais un rendez-vous' })} onOpenMenu={onOpenMenu} />);
+
+    const textNode = screen.getByText('Bonjour, je voudrais un rendez-vous');
+    expect(textNode.props.style).toEqual(expect.objectContaining({ writingDirection: 'auto', textAlign: 'auto' }));
+
+    const metaStyle = metaWrapperStyle('ltr-fr');
+    expect(metaStyle.right).toBe(12);
+    expect(metaStyle.left).toBeUndefined();
+  });
+
+  it('does not flip an outgoing Arabic reply either, regardless of who sent it', async () => {
+    const arabic = 'شكرا لك';
+    await render(<MessageBubble message={msg({ message_id: 'rtl-out', author: 'agent', content: arabic })} onOpenMenu={onOpenMenu} />);
+
+    expect(screen.getByText(arabic).props.style).toEqual(expect.objectContaining({ writingDirection: 'rtl' }));
+    expect(metaWrapperStyle('rtl-out').left).toBe(12);
+  });
+});
+
 describe('QuotedSnippet', () => {
   it('borders the quote in the quoted author colour and shows their label', async () => {
     await render(<QuotedSnippet message={msg({ author: 'customer', content: 'quel horaire ?' })} customerName="Jamal B." />);
@@ -159,6 +207,29 @@ describe('attachment bodies', () => {
       />,
     );
     expect(screen.getByLabelText('Play voice note')).toBeTruthy();
+  });
+
+  it('overlays inline time + ticks on a photo bubble', async () => {
+    await render(
+      <MessageBubble
+        message={msg({ message_id: 'img', author: 'agent', kind: 'image', media_url: 'https://example.test/p.jpg', content: null, status: 'read' })}
+        onOpenMenu={onOpenMenu}
+      />,
+    );
+    expect(screen.getByTestId('meta-inline-img')).toBeTruthy();
+    expect(screen.getByText(/^\d{2}:\d{2}$/)).toBeTruthy();
+    expect(screen.getByText('✓✓')).toBeTruthy();
+  });
+
+  it('tucks inline time into an audio bubble', async () => {
+    await render(
+      <MessageBubble
+        message={msg({ message_id: 'aud', kind: 'audio', media_url: 'https://example.test/n.ogg', author: 'customer', content: null })}
+        onOpenMenu={onOpenMenu}
+      />,
+    );
+    expect(screen.getByTestId('meta-inline-aud')).toBeTruthy();
+    expect(screen.getByText(/^\d{2}:\d{2}$/)).toBeTruthy();
   });
 
   it('tints the missed call card danger and an incoming call sage', async () => {
