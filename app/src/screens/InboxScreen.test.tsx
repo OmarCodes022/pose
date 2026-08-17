@@ -148,7 +148,7 @@ describe('InboxScreen', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText(/Could not load conversations/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   });
 
   it('navigates to the conversation screen with the right params when a row is pressed', async () => {
@@ -302,7 +302,7 @@ describe('InboxScreen - media last-message labels', () => {
     mockClient(
       jest.fn().mockResolvedValue({
         conversations: [
-          { conversation_id: 'c1', customer_name: 'Photo', last_message_preview: null, last_message_kind: 'image', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c1', customer_name: 'Alice', last_message_preview: null, last_message_kind: 'image', last_message_at: null, unread_count: 0, ai_status: 'auto' },
           { conversation_id: 'c2', customer_name: 'Voice', last_message_preview: null, last_message_kind: 'audio', last_message_at: null, unread_count: 0, ai_status: 'auto' },
           { conversation_id: 'c3', customer_name: 'Doc', last_message_preview: null, last_message_kind: 'document', last_message_at: null, unread_count: 0, ai_status: 'auto' },
           { conversation_id: 'c4', customer_name: 'Loc', last_message_preview: null, last_message_kind: 'location', last_message_at: null, unread_count: 0, ai_status: 'auto' },
@@ -312,10 +312,29 @@ describe('InboxScreen - media last-message labels', () => {
 
     await renderInbox();
 
-    await waitFor(() => expect(screen.getByText('📷 Photo')).toBeTruthy());
-    expect(screen.getByText('🎤 Voice note')).toBeTruthy();
-    expect(screen.getByText('📄 Document')).toBeTruthy();
-    expect(screen.getByText('📍 Location')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Photo')).toBeTruthy());
+    expect(screen.getByText('Voice note')).toBeTruthy();
+    expect(screen.getByText('Document')).toBeTruthy();
+    expect(screen.getByText('Location')).toBeTruthy();
+  });
+
+  it('shows a voice-note length and a document filename on the list', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Voice', last_message_preview: null, last_message_kind: 'audio', last_message_duration_sec: 7, last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c2', customer_name: 'Doc', last_message_preview: null, last_message_kind: 'document', last_message_filename: 'devis.pdf', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByText('0:07')).toBeTruthy());
+    expect(screen.getByText('devis.pdf')).toBeTruthy();
+    // The generic kind labels are replaced by the richer previews.
+    expect(screen.queryByText('Voice note')).toBeNull();
+    expect(screen.queryByText('Document')).toBeNull();
   });
 
   it('prefers a real text caption over the kind label', async () => {
@@ -330,7 +349,7 @@ describe('InboxScreen - media last-message labels', () => {
     await renderInbox();
 
     await waitFor(() => expect(screen.getByText('voici la photo')).toBeTruthy());
-    expect(screen.queryByText('📷 Photo')).toBeNull();
+    expect(screen.queryByText('Photo')).toBeNull();
   });
 
   it('falls back to a generic attachment label when the preview is empty and no kind is provided', async () => {
@@ -347,7 +366,27 @@ describe('InboxScreen - media last-message labels', () => {
     await renderInbox();
 
     await waitFor(() => expect(screen.getByText('Jamal')).toBeTruthy());
-    expect(screen.getByText('📎 Attachment')).toBeTruthy();
+    expect(screen.getByText('Attachment')).toBeTruthy();
+  });
+});
+
+describe('InboxScreen - delivery ticks', () => {
+  it('renders sage read ticks for an outgoing last message, and none for an incoming one', async () => {
+    mockClient(
+      jest.fn().mockResolvedValue({
+        conversations: [
+          { conversation_id: 'c1', customer_name: 'Read', last_message_preview: 'a bientot', last_message_from_me: true, last_message_status: 'read', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+          { conversation_id: 'c2', customer_name: 'Inbound', last_message_preview: 'bonjour', last_message_from_me: false, last_message_status: 'read', last_message_at: null, unread_count: 0, ai_status: 'auto' },
+        ],
+      }),
+    );
+
+    await renderInbox();
+
+    await waitFor(() => expect(screen.getByTestId('seen-ticks-c1')).toBeTruthy());
+    expect(screen.getByTestId('seen-ticks-c1')).toHaveStyle({ color: '#A8C6A0' });
+    // No ticks on an inbound last message.
+    expect(screen.queryByTestId('seen-ticks-c2')).toBeNull();
   });
 });
 
