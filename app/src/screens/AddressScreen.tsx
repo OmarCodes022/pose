@@ -38,17 +38,21 @@ export function AddressScreen() {
   const [access, setAccess] = useState('');
   const [visibility, setVisibility] = useState<Visibility>('private');
   // Sync the editable fields from freshly-fetched tenant data during render
-  // (the React-recommended pattern) rather than a setState-in-effect: when
-  // the query resolves or is invalidated after a save, `data` changes
-  // identity and we adopt the server values.
+  // (the React-recommended pattern) rather than a setState-in-effect. Crucial
+  // subtlety: a tenant refetch - this screen's own per-field save invalidation,
+  // another screen, or window focus - changes `data`'s identity while the
+  // provider may still be typing an as-yet-unsaved field. Adopt the new server
+  // value for a field ONLY when its on-screen value still equals what we last
+  // synced from the server (i.e. it carries no unsaved edit), so a refetch can
+  // never wipe a field mid-entry (the "address keeps disappearing" bug).
   const [syncedData, setSyncedData] = useState(data);
   if (data !== syncedData) {
+    if (street === (syncedData?.addr_street ?? '')) setStreet(data?.addr_street ?? '');
+    if (city === (syncedData?.addr_city ?? '')) setCity(data?.addr_city ?? '');
+    if (zip === (syncedData?.addr_zip ?? '')) setZip(data?.addr_zip ?? '');
+    if (access === (syncedData?.addr_access_txt ?? '')) setAccess(data?.addr_access_txt ?? '');
+    if (visibility === (syncedData?.address_visibility ?? 'private')) setVisibility(data?.address_visibility ?? 'private');
     setSyncedData(data);
-    setStreet(data?.addr_street ?? '');
-    setCity(data?.addr_city ?? '');
-    setZip(data?.addr_zip ?? '');
-    setAccess(data?.addr_access_txt ?? '');
-    setVisibility(data?.address_visibility ?? 'private');
   }
 
   async function save(update: TenantSettingsUpdate) {
