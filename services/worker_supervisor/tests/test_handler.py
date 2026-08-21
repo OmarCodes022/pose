@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from shared.db import tenant_scope
 
 from worker_supervisor.handler import handler, lambda_handler
-from worker_supervisor.supervisor import process_stop_event
+from worker_supervisor.supervisor import process_stop_event, sweep_stale_sessions
 
 CURRENT_ARN = "arn:aws:ecs:eu-west-1:123456789012:task/rdv-workers-dev/current"
 NEW_ARN = "arn:aws:ecs:eu-west-1:123456789012:task/rdv-workers-dev/relaunched"
@@ -118,3 +118,79 @@ def test_recent_launch_is_crash_loop_guarded(db_conn):
     assert result["reason"] == "crash_loop_guard"
     task_id, _, _ = _read_session(db_conn, tenant_id)
     assert task_id == CURRENT_ARN  # unchanged
+
+
+# --- Liveness sweep: only sessions with real credentials -------------------
+
+def _seed_session(conn, tenant_id, *, status, has_creds, seen_seconds_ago, launched_seconds_ago=3600):
+    with tenant_scope(conn, tenant_id):
+        conn.execute(
+            "INSERT INTO tenants (id, business_name, languages, default_language, timezone) "
+            "VALUES (%s, 'Chez Test', %s, 'fr', 'Europe/Paris')",
+            (tenant_id, Jsonb(["fr"])),
+        )
+        conn.execute(
+            "INSERT INTO wa_sessions (tenant_id, worker_task_id, status, auth_state_enc, "
+            "link_launched_at, last_seen_at) VALUES (%s, %s, %s, %s, "
+            "now() - make_interval(secs => %s), now() - make_interval(secs => %s))",
+            (
+                tenant_id,
+                CURRENT_ARN,
+                status,
+                b"encrypted-creds" if has_creds else None,
+                launched_seconds_ago,
+                seen_seconds_ago,
+            ),
+        )
+
+
+def _sweep(conn):
+    launched, stopped = [], []
+
+    def fake_relaunch(tid):
+        launched.append(tid)
+        return NEW_ARN
+
+    def fake_stop(tid, arn):
+        stopped.append((tid, arn))
+
+    sweep_stale_sessions(conn, fake_relaunch, fake_stop)
+    return launched, stopped
+
+
+def test_sweep_relaunches_a_wedged_linked_session(db_conn):
+    # The real outage: linked, real creds, silent for days, task still up.
+    tenant_id = str(uuid.uuid4())
+    _seed_session(db_conn, tenant_id, status="linked", has_creds=True, seen_seconds_ago=3 * 86400)
+
+    launched, stopped = _sweep(db_conn)
+
+    assert tenant_id in launched
+    # The wedged task must be stopped explicitly: it writes nothing, so the
+    # ownership fence can never retire it on its own.
+    assert (tenant_id, CURRENT_ARN) in stopped
+
+
+def test_sweep_ignores_an_abandoned_pairing_attempt(db_conn):
+    # Regression: a link that was never completed sits at 'connecting'
+    # forever with NO stored credentials. Relaunching it starts a WhatsApp
+    # connection nobody asked for - and the first version of this sweep did
+    # exactly that for every dead test tenant in the stack at once.
+    tenant_id = str(uuid.uuid4())
+    _seed_session(db_conn, tenant_id, status="connecting", has_creds=False, seen_seconds_ago=30 * 86400)
+
+    launched, stopped = _sweep(db_conn)
+
+    # Assert about THIS tenant only: the sweep is global by nature, and a
+    # shared database may hold other stale sessions that legitimately match.
+    assert tenant_id not in launched
+    assert tenant_id not in [tid for tid, _ in stopped]
+
+
+def test_sweep_leaves_a_beating_session_alone(db_conn):
+    tenant_id = str(uuid.uuid4())
+    _seed_session(db_conn, tenant_id, status="linked", has_creds=True, seen_seconds_ago=30)
+
+    launched, _ = _sweep(db_conn)
+
+    assert tenant_id not in launched

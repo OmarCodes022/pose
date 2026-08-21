@@ -64,6 +64,12 @@ HEARTBEAT_STALE_SECONDS = 300
 # Extra staleness skip reasons for the liveness sweep.
 SKIP_FRESH_HEARTBEAT = "heartbeat_fresh"
 
+# Blast-radius guard. One tenant losing its worker is the case this exists
+# for; a dozen at once means the query matched something it should not, so
+# stop and let a human look rather than launching a fleet. Sized well above
+# any plausible real incident for a single-digit-tenant dev stack.
+MAX_RELAUNCHES_PER_SWEEP = 3
+
 # tenant_id -> the newly launched task's ARN. Injected so the AWS
 # ecs:RunTask wiring stays in handler.py and the decision logic here
 # stays unit-testable without boto3 (mirrors api's WorkerLauncher).
@@ -185,18 +191,36 @@ def sweep_stale_sessions(
             row = conn.execute(
                 "SELECT worker_task_id, status, "
                 "EXTRACT(EPOCH FROM (now() - last_seen_at)), "
-                "EXTRACT(EPOCH FROM (now() - link_launched_at)) "
+                "EXTRACT(EPOCH FROM (now() - link_launched_at)), "
+                "auth_state_enc IS NOT NULL "
                 "FROM wa_sessions WHERE tenant_id = %s",
                 (tenant_id,),
             ).fetchone()
             if row is None:
                 continue
 
-            worker_task_id, status, seconds_since_seen, seconds_since_launch = row
+            worker_task_id, status, seconds_since_seen, seconds_since_launch, has_credentials = row
             if status not in RELAUNCHABLE_STATUSES:
+                continue
+            # Stored credentials are what separates a session that WANTS a
+            # worker from one that merely looks like it. An abandoned
+            # pairing attempt sits at 'connecting' forever with no creds:
+            # nobody ever completed the link, so relaunching it would start
+            # a WhatsApp connection nobody asked for, again every sweep.
+            # Found the hard way - without this the first sweep resurrected
+            # a worker for every dead test tenant in the stack at once.
+            if not has_credentials:
                 continue
             if not is_stale(seconds_since_seen, seconds_since_launch):
                 continue
+            if len(results) >= MAX_RELAUNCHES_PER_SWEEP:
+                logger.error(
+                    "worker_supervisor sweep capped at %d relaunches; skipping tenant=%s and any others. "
+                    "More than a few stale sessions at once means the selection is wrong, not that the fleet died.",
+                    MAX_RELAUNCHES_PER_SWEEP,
+                    tenant_id,
+                )
+                break
 
             # Stop the wedged task explicitly. The ownership fence cannot
             # retire this one on its own: fencing only bites when a worker
