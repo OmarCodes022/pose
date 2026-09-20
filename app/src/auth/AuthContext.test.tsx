@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Button, Text, View } from 'react-native';
+import { RefreshRejectedError, RefreshUnavailableError } from './refreshTokens';
 import { AuthProvider, useAuth, type AuthDeps } from './AuthContext';
 import type { TokenSet } from './tokenStorage';
 
@@ -91,15 +92,16 @@ describe('AuthProvider', () => {
     expect(deps.saveTokens).toHaveBeenCalled();
   });
 
-  it('signs out and clears storage when refresh fails', async () => {
-    const expiringTokens: TokenSet = {
-      accessToken: 'old-access',
-      idToken: 'old-id',
-      refreshToken: 'stored-refresh',
-      expiresAt: Date.now() - 1_000,
-    };
-    const refresh = jest.fn().mockRejectedValue(new Error('refresh token revoked'));
-    const deps = makeDeps({ loadTokens: jest.fn().mockResolvedValue(expiringTokens), refreshClient: { refresh } });
+  const expiredStored: TokenSet = {
+    accessToken: 'old-access',
+    idToken: 'old-id',
+    refreshToken: 'stored-refresh',
+    expiresAt: Date.now() - 1_000,
+  };
+
+  it('signs out and clears storage when cognito rejects the refresh token', async () => {
+    const refresh = jest.fn().mockRejectedValue(new RefreshRejectedError('revoked'));
+    const deps = makeDeps({ loadTokens: jest.fn().mockResolvedValue(expiredStored), refreshClient: { refresh } });
 
     await render(
       <AuthProvider deps={deps}>
@@ -109,6 +111,39 @@ describe('AuthProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('status').props.children).toBe('signedOut'));
     expect(deps.clearTokens).toHaveBeenCalled();
+  });
+
+  it('keeps the session when the refresh cannot reach cognito', async () => {
+    // The silent-logout bug: a cold start with no network yet threw here,
+    // and the session was cleared even though the refresh token had weeks
+    // of life left. Offline must never cost the user their login.
+    const refresh = jest.fn().mockRejectedValue(new RefreshUnavailableError('offline'));
+    const deps = makeDeps({ loadTokens: jest.fn().mockResolvedValue(expiredStored), refreshClient: { refresh } });
+
+    await render(
+      <AuthProvider deps={deps}>
+        <TestHarness />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('status').props.children).toBe('signedIn'));
+    expect(deps.clearTokens).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session when refresh fails with an unexpected error', async () => {
+    // Anything not explicitly a rejection is treated as transient: losing a
+    // valid session is worse than briefly holding a stale token.
+    const refresh = jest.fn().mockRejectedValue(new Error('boom'));
+    const deps = makeDeps({ loadTokens: jest.fn().mockResolvedValue(expiredStored), refreshClient: { refresh } });
+
+    await render(
+      <AuthProvider deps={deps}>
+        <TestHarness />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('status').props.children).toBe('signedIn'));
+    expect(deps.clearTokens).not.toHaveBeenCalled();
   });
 
   it('completeSignIn saves the new tokens and moves to signedIn', async () => {

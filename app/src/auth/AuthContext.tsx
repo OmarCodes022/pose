@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { cognitoConfig } from './cognitoConfig';
-import { createCognitoTokenRefreshClient, type TokenRefreshClient } from './refreshTokens';
+import { createCognitoTokenRefreshClient, RefreshRejectedError, type TokenRefreshClient } from './refreshTokens';
 import { computeExpiresAt, msUntilRefresh, needsRefresh } from './tokenExpiry';
 import { clearTokens, loadTokens, saveTokens, type TokenSet } from './tokenStorage';
 
@@ -86,7 +86,18 @@ export function AuthProvider({ children, deps }: { children: ReactNode; deps?: A
         if (cancelled) return;
         setTokens(next);
         setStatus('signedIn');
-      } catch {
+      } catch (error) {
+        if (cancelled) return;
+        if (!(error instanceof RefreshRejectedError)) {
+          // Could not reach Cognito (offline, cold start before the network
+          // is up, a 5xx). The stored refresh token is good for 30 days, so
+          // keep the session: the proactive timer and the foreground
+          // listener below will retry. Signing out here is what silently
+          // logged the owner out after a restart.
+          setTokens(stored);
+          setStatus('signedIn');
+          return;
+        }
         await resolvedDeps.clearTokens();
         if (cancelled) return;
         setStatus('signedOut');
@@ -101,8 +112,9 @@ export function AuthProvider({ children, deps }: { children: ReactNode; deps?: A
 
   // Refresh against a given refresh token and swap in the new tokens.
   // Shared by the proactive timer and the foreground listener below.
-  // On failure the refresh token is dead (revoked/expired), so clear
-  // and sign out rather than leaving a stale session that only 401s.
+  // Only a refusal from Cognito ends the session; a network failure
+  // leaves it alone, because the next timer tick or foreground event
+  // will try again and the refresh token stays valid for 30 days.
   const refreshWith = useCallback(
     async (refreshToken: string) => {
       try {
@@ -116,7 +128,8 @@ export function AuthProvider({ children, deps }: { children: ReactNode; deps?: A
         await resolvedDeps.saveTokens(next);
         setTokens(next);
         setStatus('signedIn');
-      } catch {
+      } catch (error) {
+        if (!(error instanceof RefreshRejectedError)) return; // transient: keep the session, retry later
         await resolvedDeps.clearTokens();
         setTokens(null);
         setStatus('signedOut');
