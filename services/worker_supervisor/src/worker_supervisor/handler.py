@@ -18,7 +18,7 @@ from typing import Any
 import boto3
 from shared.db import get_connection
 
-from .supervisor import Relauncher, process_stop_event
+from .supervisor import Relauncher, TaskStopper, process_stop_event, sweep_stale_sessions
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -57,9 +57,39 @@ def _worker_relauncher(ecs: Any) -> Relauncher:
     return relaunch
 
 
+def _task_stopper(ecs: Any) -> TaskStopper:
+    cluster_arn = os.environ["WORKER_CLUSTER_ARN"]
+
+    def stop(tenant_id: str, task_arn: str | None) -> None:
+        if not task_arn:
+            return
+        ecs.stop_task(cluster=cluster_arn, task=task_arn, reason="wedged worker replaced by supervisor")
+
+    return stop
+
+
+def _is_scheduled_tick(event: dict[str, Any]) -> bool:
+    """A scheduled EventBridge tick, as opposed to an ECS state change.
+
+    Matched on the event envelope rather than absence of a detail, so a
+    malformed ECS event is never mistaken for a sweep trigger.
+    """
+    return event.get("detail-type") == "Scheduled Event" or event.get("source") == "aws.events"
+
+
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     ecs = boto3.client("ecs")
     relaunch = _worker_relauncher(ecs)
+
+    # Two triggers, one function: an ECS STOPPED event means a task DIED,
+    # while the scheduled tick catches the case no event ever reports - a
+    # task that is still RUNNING but has stopped serving its number.
+    if _is_scheduled_tick(event):
+        with get_connection() as conn:
+            relaunched = sweep_stale_sessions(conn, relaunch, _task_stopper(ecs))
+        logger.info("worker_supervisor sweep relaunched=%d", len(relaunched))
+        return {"action": "swept", "relaunched": relaunched}
+
     with get_connection() as conn:
         result = process_stop_event(conn, event, relaunch)
     logger.info("worker_supervisor tick action=%s reason=%s", result.get("action"), result.get("reason"))

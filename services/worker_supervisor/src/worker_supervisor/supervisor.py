@@ -53,10 +53,32 @@ SKIP_NOT_RELAUNCHABLE = "status_not_relaunchable"
 SKIP_SUPERSEDED = "superseded_task"
 SKIP_CRASH_LOOP = "crash_loop_guard"
 
+# How long a session may go without a heartbeat before the supervisor
+# treats its worker as dead. The worker beats every 60s (index.ts
+# HEARTBEAT_INTERVAL_MS), so this allows five consecutive misses before
+# acting: long enough that a slow query or a brief DB blip is never
+# mistaken for a wedged worker, short enough that a real outage is
+# measured in minutes rather than days.
+HEARTBEAT_STALE_SECONDS = 300
+
+# Extra staleness skip reasons for the liveness sweep.
+SKIP_FRESH_HEARTBEAT = "heartbeat_fresh"
+
+# Blast-radius guard. One tenant losing its worker is the case this exists
+# for; a dozen at once means the query matched something it should not, so
+# stop and let a human look rather than launching a fleet. Sized well above
+# any plausible real incident for a single-digit-tenant dev stack.
+MAX_RELAUNCHES_PER_SWEEP = 3
+
 # tenant_id -> the newly launched task's ARN. Injected so the AWS
 # ecs:RunTask wiring stays in handler.py and the decision logic here
 # stays unit-testable without boto3 (mirrors api's WorkerLauncher).
 Relauncher = Callable[[str], str]
+
+# (tenant_id, task_arn) -> None. Best-effort StopTask for the wedged
+# worker the sweep is replacing. Separate from Relauncher so the boto3
+# wiring stays in handler.py.
+TaskStopper = Callable[[str, str | None], None]
 
 
 @dataclass
@@ -123,6 +145,118 @@ def evaluate_relaunch(
     ):
         return SKIP_CRASH_LOOP
     return RELAUNCH
+
+
+def is_stale(seconds_since_seen: float | None, seconds_since_launch: float | None) -> bool:
+    """True when a session that wants a worker has stopped beating. Pure.
+
+    A never-stamped last_seen_at (None) counts as stale only once the
+    launch grace period has passed, so a worker still booting - or one
+    running an image from before heartbeats existed, whose first beat has
+    not landed yet - is not killed out from under itself.
+    """
+    if seconds_since_launch is not None and seconds_since_launch < HEARTBEAT_STALE_SECONDS:
+        return False
+    if seconds_since_seen is None:
+        return True
+    return seconds_since_seen >= HEARTBEAT_STALE_SECONDS
+
+
+def sweep_stale_sessions(
+    conn: psycopg.Connection, relaunch: Relauncher, stop_task: TaskStopper
+) -> list[dict]:
+    """Relaunch the worker for every session whose heartbeat has gone stale.
+
+    The gap this closes: the STOPPED-event path only ever fires for a task
+    that DIED. A worker that hangs - process up, ECS task RUNNING, socket
+    never reconnected - emits no event at all, so the tenant's WhatsApp
+    goes quietly dark and nothing notices. Observed in dev: a 503 close
+    whose reconnect never completed left the session at 'connecting' for
+    three days with the task still RUNNING.
+
+    Tenant enumeration then per-tenant tenant_scope mirrors
+    booking_sweeper.sweep_all_tenants, so every read stays inside RLS.
+    """
+    results: list[dict] = []
+    tenant_ids = [row[0] for row in conn.execute("SELECT id FROM tenants WHERE status = 'active'").fetchall()]
+
+    for raw_tenant_id in tenant_ids:
+        tenant_id = str(raw_tenant_id)
+        with tenant_scope(conn, tenant_id):
+            # Same per-tenant serialization the API's link endpoint and the
+            # stop-event path take, so a sweep can never race a relink into
+            # two live workers for one WhatsApp account.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (tenant_id,))
+
+            row = conn.execute(
+                "SELECT worker_task_id, status, "
+                "EXTRACT(EPOCH FROM (now() - last_seen_at)), "
+                "EXTRACT(EPOCH FROM (now() - link_launched_at)), "
+                "auth_state_enc IS NOT NULL "
+                "FROM wa_sessions WHERE tenant_id = %s",
+                (tenant_id,),
+            ).fetchone()
+            if row is None:
+                continue
+
+            worker_task_id, status, seconds_since_seen, seconds_since_launch, has_credentials = row
+            if status not in RELAUNCHABLE_STATUSES:
+                continue
+            # Stored credentials are what separates a session that WANTS a
+            # worker from one that merely looks like it. An abandoned
+            # pairing attempt sits at 'connecting' forever with no creds:
+            # nobody ever completed the link, so relaunching it would start
+            # a WhatsApp connection nobody asked for, again every sweep.
+            # Found the hard way - without this the first sweep resurrected
+            # a worker for every dead test tenant in the stack at once.
+            if not has_credentials:
+                continue
+            if not is_stale(seconds_since_seen, seconds_since_launch):
+                continue
+            if len(results) >= MAX_RELAUNCHES_PER_SWEEP:
+                logger.error(
+                    "worker_supervisor sweep capped at %d relaunches; skipping tenant=%s and any others. "
+                    "More than a few stale sessions at once means the selection is wrong, not that the fleet died.",
+                    MAX_RELAUNCHES_PER_SWEEP,
+                    tenant_id,
+                )
+                break
+
+            # Stop the wedged task explicitly. The ownership fence cannot
+            # retire this one on its own: fencing only bites when a worker
+            # WRITES, and a hung worker writes nothing, so without this it
+            # would linger and fight the replacement.
+            try:
+                stop_task(tenant_id, worker_task_id)
+            except Exception:  # noqa: BLE001 - never block the relaunch
+                logger.warning("failed to stop wedged worker tenant=%s arn=%s", tenant_id, worker_task_id, exc_info=True)
+
+            new_task_arn = relaunch(tenant_id)
+            conn.execute(
+                "UPDATE wa_sessions "
+                "SET worker_task_id = %s, link_launched_at = now(), last_seen_at = now(), status = 'connecting' "
+                "WHERE tenant_id = %s",
+                (new_task_arn, tenant_id),
+            )
+
+        logger.info(
+            "worker_supervisor relaunched stale tenant=%s wedged=%s new=%s status=%s idle_s=%s",
+            tenant_id,
+            worker_task_id,
+            new_task_arn,
+            status,
+            round(seconds_since_seen) if seconds_since_seen is not None else None,
+        )
+        results.append(
+            {
+                "action": "relaunched",
+                "reason": "stale_heartbeat",
+                "tenant_id": tenant_id,
+                "task_arn": new_task_arn,
+            }
+        )
+
+    return results
 
 
 def process_stop_event(

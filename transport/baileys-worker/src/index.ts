@@ -344,6 +344,10 @@ export function classifyDisconnect(outcome: ConnectionState, wasLinked: boolean,
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 60_000;
+// Liveness beat interval. Must stay well under the supervisor's staleness
+// threshold (worker_supervisor.HEARTBEAT_STALE_SECONDS) so a few dropped
+// beats - a slow query, a brief DB blip - never look like a dead worker.
+export const HEARTBEAT_INTERVAL_MS = 60_000;
 // After this many consecutive reconnects that never re-open the socket,
 // stop trying. A session that will not come back on its own (revoked
 // device, dead network) should not reconnect forever - that burns the
@@ -454,6 +458,21 @@ async function main(log: Logger): Promise<void> {
     log.warn('superseded: wa_sessions row is owned by another task; exiting', { context });
     process.exit(0);
   };
+  // Liveness beat. Everything else here writes only on a state change, so
+  // a healthy but quiet session and a wedged one look identical in the row
+  // (both simply stop updating). Beating on a timer separates them: the
+  // supervisor treats a session whose last_seen_at has gone stale as dead
+  // and relaunches it. Fenced like every other write, so a superseded task
+  // cannot keep a dead session looking alive - and its own failed beat is
+  // what retires it when no other write ever comes.
+  const heartbeat = setInterval(() => {
+    void sessions
+      .touch(tenantId)
+      .then((accepted) => exitIfSuperseded(accepted, 'heartbeat'))
+      .catch((error: unknown) => log.warn('heartbeat failed', { error: String(error) }));
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref();
+
   const queue = new SqsQueueClient(new SQSClient({}), inboundQueueUrl, outboundQueueUrl, sendResultQueueUrl, notifQueueUrl);
   const mediaStore = new S3MediaStore(new S3Client({}), mediaBucketName);
 

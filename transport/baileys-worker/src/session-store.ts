@@ -104,6 +104,9 @@ export interface SessionRepository {
   updateQrCode(tenantId: string, qrCode: string): Promise<boolean>;
   updatePairingCode(tenantId: string, pairingCode: string): Promise<boolean>;
   clearAuthState(tenantId: string): Promise<boolean>;
+  /** Liveness beat: moves last_seen_at so the supervisor can tell a live
+   * worker from a wedged one. Fenced like every other write. */
+  touch(tenantId: string): Promise<boolean>;
 }
 
 export class EncryptedPgSessionRepository implements SessionRepository {
@@ -272,6 +275,21 @@ export class EncryptedPgSessionRepository implements SessionRepository {
       [tenantId, pairingCode],
     );
     return true;
+  }
+
+  // Liveness beat. A wedged worker is the failure this exists for: the
+  // process stays up and the ECS task stays RUNNING, but the socket never
+  // reconnects, so nothing else here ever writes and the session sits at
+  // 'connecting' forever with nobody serving the number (observed: a 503
+  // close whose reconnect never completed, silent for three days). Only
+  // the row's recorded worker may beat, so a superseded task cannot keep
+  // a dead session looking alive.
+  async touch(tenantId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE wa_sessions SET last_seen_at = now() WHERE tenant_id = $1${this.fence(2)}`,
+      [tenantId, ...this.fenceParams()],
+    );
+    return this.accepted(result);
   }
 
   // SQL fragment + params appending the ownership fence to an UPDATE's

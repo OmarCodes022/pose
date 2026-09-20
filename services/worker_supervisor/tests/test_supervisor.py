@@ -6,6 +6,7 @@ import pytest
 
 from worker_supervisor.supervisor import (
     CRASH_LOOP_WINDOW_SECONDS,
+    HEARTBEAT_STALE_SECONDS,
     RELAUNCH,
     SKIP_CRASH_LOOP,
     SKIP_DELIBERATE,
@@ -15,6 +16,7 @@ from worker_supervisor.supervisor import (
     SessionState,
     evaluate_relaunch,
     extract_tenant_id,
+    is_stale,
     process_stop_event,
     should_relaunch,
 )
@@ -157,3 +159,36 @@ def test_process_skips_deliberate_stop_without_db():
     assert result["action"] == "skipped"
     assert result["reason"] == SKIP_DELIBERATE
     assert result["tenant_id"] == TENANT
+
+
+# --- Liveness sweep: the wedged-worker case -------------------------------
+# A task that HANGS never emits an ECS STOPPED event, so the stop-event path
+# above can never see it. These cover the heartbeat staleness decision that
+# catches it instead.
+
+def test_fresh_heartbeat_is_not_stale():
+    assert is_stale(seconds_since_seen=10.0, seconds_since_launch=99999.0) is False
+
+
+def test_heartbeat_just_under_threshold_is_not_stale():
+    assert is_stale(HEARTBEAT_STALE_SECONDS - 1, 99999.0) is False
+
+
+def test_heartbeat_past_threshold_is_stale():
+    assert is_stale(HEARTBEAT_STALE_SECONDS + 1, 99999.0) is True
+
+
+def test_long_silence_is_stale():
+    # The observed dev outage: three days with the task still RUNNING.
+    assert is_stale(3 * 24 * 3600.0, 99999.0) is True
+
+
+def test_never_stamped_heartbeat_is_stale_once_grace_passed():
+    assert is_stale(None, 99999.0) is True
+
+
+def test_recent_launch_is_never_stale():
+    # A worker still booting, or one on an image predating heartbeats whose
+    # first beat has not landed, must not be killed out from under itself.
+    assert is_stale(None, 5.0) is False
+    assert is_stale(99999.0, 5.0) is False

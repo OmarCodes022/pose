@@ -386,6 +386,25 @@ describe('EncryptedPgSessionRepository ownership fencing', () => {
     await expect(repo.updateStatus('t1', 'disconnected')).resolves.toBe(false);
     await expect(repo.updatePairingCode('t1', 'CODE1234')).resolves.toBe(false);
     await expect(repo.clearAuthState('t1')).resolves.toBe(false);
+    // The heartbeat is fenced too, so a superseded worker cannot keep a
+    // dead session looking alive - and, since a wedged task writes nothing
+    // else, the failed beat is what retires it.
+    await expect(repo.touch('t1')).resolves.toBe(false);
+  });
+
+  it('touch moves only last_seen_at, so a beat never disturbs the session state', async () => {
+    const pg = new FakePg();
+    const repo = new EncryptedPgSessionRepository(pg, new FakeKmsClient());
+    await repo.save('tenant-1', { creds: { registered: true }, keys: {} }, 'linked');
+    const before = pg.rows.get('tenant-1');
+    const status = before?.status;
+    const creds = before?.auth_state_enc;
+
+    await expect(repo.touch('tenant-1')).resolves.toBe(true);
+
+    const after = pg.rows.get('tenant-1');
+    expect(after?.status).toBe(status);
+    expect(after?.auth_state_enc).toBe(creds);
   });
 
   it('stays unfenced (historical upserts, always accepted) when no task ARN is known', async () => {
