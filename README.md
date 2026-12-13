@@ -32,14 +32,16 @@ An AI receptionist for independent service providers who live in WhatsApp.
 
 ## 📸 Screenshots
 
-<!--
-Drop three PNGs into docs/screenshots/ and uncomment:
 <p align="center">
   <img src="docs/screenshots/inbox.png" width="250" alt="Inbox" />
   <img src="docs/screenshots/conversation.png" width="250" alt="Conversation with approval card" />
   <img src="docs/screenshots/calendar.png" width="250" alt="Calendar" />
 </p>
--->
+<p align="center">
+  <img src="docs/screenshots/customer.png" width="250" alt="Customer profile" />
+  <img src="docs/screenshots/settings.png" width="250" alt="Settings" />
+</p>
+<p align="center"><sub>Screenshots from the Android app with demo data.</sub></p>
 
 ## 🌟 Highlights
 
