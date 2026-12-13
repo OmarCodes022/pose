@@ -1,85 +1,86 @@
-# posé · AI receptionist for WhatsApp
+<div align="center">
 
-**An AI agent that answers your customers on WhatsApp, books their appointments, and hands control back to you the moment it matters.**
+<!-- Logo: drop a square PNG at docs/logo.png and uncomment -->
+<!-- <img src="docs/logo.png" width="96" alt="posé logo" /> -->
 
-Built for independent service providers (massage therapists, hairdressers, beauticians) who get hundreds of WhatsApp messages a day. The agent greets customers, presents services and prices, books a slot in the provider's real calendar, collects details, and asks the customer to reconfirm before the appointment. The provider runs everything from a mobile app: a WhatsApp-style inbox, a customer CRM, a calendar, and full control over how the AI behaves.
+# posé
 
-> Full auto by default. From the customer's pre-appointment confirmation onwards, nothing is sent without the provider's approval.
+### Your WhatsApp, answered. Your calendar, filled. You stay in control.
 
-<!-- Screenshots of the app (inbox, conversation with approval card, calendar) go here -->
+An AI receptionist for independent service providers who live in WhatsApp.
 
-## Features
+![Expo](https://img.shields.io/badge/Expo_57-000020?logo=expo&logoColor=white)
+![React Native](https://img.shields.io/badge/React_Native-20232A?logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Python](https://img.shields.io/badge/Python_3.12-3776AB?logo=python&logoColor=white)
+![AWS Lambda](https://img.shields.io/badge/AWS_Lambda-FF9900?logo=awslambda&logoColor=white)
+![Amazon Bedrock](https://img.shields.io/badge/Amazon_Bedrock-01A88D?logo=amazonwebservices&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-4169E1?logo=postgresql&logoColor=white)
 
-**AI agent**
-- Runs a provider-defined conversation flow: greeting, service choice, slot booking, details, reconfirmation.
-- **Draft and approval engine**: once approval is required, the agent drafts and the provider approves, edits, regenerates or rejects. Every draft version is stored.
-- Tool-calling loop on **Amazon Bedrock** (`converse` API), with tools that read services, check availability and create bookings.
-- **Language whitelist and booking rules enforced in code**, not only in the prompt.
-- Layered prompt-injection defenses and a global AI kill switch.
+</div>
 
-**Mobile app (React Native + Expo)**
-- **Inbox**: conversation list, unread filter, WhatsApp connection status, take over or resume the AI per conversation.
-- **Conversation view**: text, images, audio and documents; edit and delete messages; the approval card inline.
-- **Customer sheet**: call, open chat, block, booking stats and visit history.
-- **Calendar**: day and week views, create, confirm, reschedule and cancel bookings.
-- **Services, hours and flow editor**: full CRUD, reordering, enable and disable.
-- **Settings**: booking rules, address, AI tone toggles, data export and delete-everything.
-- Google sign-in through Cognito, WhatsApp linking from the app.
+---
 
-**Platform**
-- **Multi-tenant** Postgres with row-level security: every query is tenant-scoped.
-- **WhatsApp transport** on Baileys, one isolated worker per provider on ECS Fargate, launched on demand and supervised automatically.
-- Booking state machine swept by a dedicated Lambda (no LLM involved).
-- Push notifications to the provider for approvals and new bookings.
+## ✨ How it works
 
-## Architecture
-
-```
- Customer on WhatsApp
-        |
-        v
- Baileys worker (ECS Fargate, one per provider)
-        |   SQS
-        v
- agent_runner Lambda  <-->  Amazon Bedrock (converse + tools)
-        |
-        v
- Postgres (RDS, row-level security)  <--  booking_sweeper Lambda
-        ^
-        |   REST + WebSocket (API Gateway)
- api Lambda  <-->  Mobile app (Expo)  <--  notifier Lambda (push)
-```
-
-| Path | What |
+| | |
 |---|---|
-| `app/` | React Native + Expo mobile app |
-| `services/api/` | REST and WebSocket API Lambda |
-| `services/agent_runner/` | Bedrock tool loop that drives each conversation |
-| `services/booking_sweeper/` | Booking state machine sweeps |
-| `services/notifier/` | Push notification fan-out |
-| `services/worker_supervisor/` | Relaunches WhatsApp workers when they stop |
-| `services/shared/` | Tenant-scoped DB access and config loading |
-| `transport/baileys-worker/` | Node/TypeScript WhatsApp transport |
-| `db/` | Postgres migrations and row-level security policies |
-| `infra/sam/` | AWS SAM templates: Lambdas, SQS, Cognito, RDS, networking |
-| `SPEC.md` | Full product and system specification |
-| `ROADMAP.md` | Feature status and what is left to build |
+| 💬 **A customer messages you** | on your normal WhatsApp number. |
+| 🤖 **posé replies and books** | presents your services and prices, finds a free slot, books it in your calendar. |
+| ✋ **You approve when it matters** | when the customer reconfirms, the AI pauses and drafts. You approve, edit, regenerate or reject. |
+| 📱 **You see everything in the app** | inbox, customers, calendar and every AI setting, live. |
 
-**Why Python and TypeScript?** The Lambda services are Python. The WhatsApp transport is TypeScript because Baileys is Node-only; it runs on Fargate and talks to everything else through SQS, so the two never mix.
+## 📸 Screenshots
 
-## Running it
+<!--
+Drop three PNGs into docs/screenshots/ and uncomment:
+<p align="center">
+  <img src="docs/screenshots/inbox.png" width="250" alt="Inbox" />
+  <img src="docs/screenshots/conversation.png" width="250" alt="Conversation with approval card" />
+  <img src="docs/screenshots/calendar.png" width="250" alt="Calendar" />
+</p>
+-->
 
-Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node 20+, `aws-sam-cli`, Postgres 16 for local tests.
+## 🌟 Highlights
+
+| | |
+|---|---|
+| 🗓️ **Real bookings** in your calendar, never edited or cancelled by the AI | ✅ **Human approval** with full draft history |
+| 🌍 **Language whitelist** enforced in code, not just the prompt | 🛑 **Kill switch** plus take over any conversation |
+| 🔒 **Multi-tenant** Postgres with row-level security | 🔁 **Self-healing** WhatsApp worker per provider |
+| 🔔 **Push and realtime** updates | 🗣️ **App in 5 languages** |
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    C(["💬 Customer"]) <--> W["WhatsApp worker<br/>Fargate, one per provider"]
+    W -- SQS --> A["Agent<br/>Lambda"]
+    A <--> B{{"Amazon Bedrock"}}
+    A -- SQS --> W
+    A <--> D[("Postgres + RLS")]
+    S["Booking sweeper<br/>Lambda"] <--> D
+    API["API<br/>REST + WebSocket"] <--> D
+    APP(["📱 posé app"]) <--> API
+    N["Notifier"] -- push --> APP
+    A --> N
+    S --> N
+```
+
+## 📚 Docs
+
+| | |
+|---|---|
+| [Features](docs/FEATURES.md) | Everything that works today, and what is not built yet |
+| [Architecture](docs/ARCHITECTURE.md) | Components, message flow, RLS, the WhatsApp worker lifecycle |
+| [Development](docs/DEVELOPMENT.md) | Setup, tests, app config, migrations, deploying to your own AWS account |
+| [SPEC.md](SPEC.md) | Full product and system specification |
+| [ROADMAP.md](ROADMAP.md) | Redesign status and roadmap |
+
+## 🚀 Quick start
 
 ```bash
-make test        # Python (pytest), worker (vitest) and app (jest) test suites
-make lint        # ruff on the Python services
-make build       # SAM build
-make deploy      # deploy the stack to your AWS account
+make test     # Python services + WhatsApp worker
+make lint
+make deploy   # SAM build + deploy (see docs/DEVELOPMENT.md first)
 ```
-
-To run the app against your own deployment, set the API, WebSocket and Cognito values in `app/app.json` under `extra`. Database migrations live in `db/`; Python tests that need a database run when `TEST_DATABASE_URL` is set.
-
-## Status
-
-The app, API, agent, WhatsApp worker and infrastructure run end to end on a dev environment. See [ROADMAP.md](./ROADMAP.md) for what is still missing (SMS channel, UI translations, a few edit screens).
